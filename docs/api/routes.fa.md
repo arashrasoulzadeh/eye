@@ -24,6 +24,7 @@
 | `/analytics/funnel/suggested` | مدیر |
 | `/analytics/retention` | مدیر |
 | `/analytics/views` | مدیر |
+| `/analytics/views/` | مدیر |
 | `/analytics/session-events` | مدیر |
 | `/analytics/devices` | مدیر |
 | `/analytics/top-n` | مدیر |

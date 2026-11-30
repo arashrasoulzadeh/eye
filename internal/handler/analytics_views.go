@@ -4,9 +4,12 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/arashrasoulzadeh/eye/internal/model"
 	"gorm.io/gorm"
@@ -14,56 +17,127 @@ import (
 
 type AnalyticsViewsHandler struct{ DB *gorm.DB }
 
+type analyticsViewInput struct {
+	Name  string `json:"name"`
+	Query string `json:"query"`
+}
+
 func (h *AnalyticsViewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/analytics/views"), "/")
+	const root = "/analytics/views"
+	var id string
+	if r.URL.Path != root && r.URL.Path != root+"/" {
+		if !strings.HasPrefix(r.URL.Path, root+"/") {
+			http.NotFound(w, r)
+			return
+		}
+		id = strings.TrimPrefix(r.URL.Path, root+"/")
+		if id == "" || strings.Contains(id, "/") || len(id) > 128 {
+			http.NotFound(w, r)
+			return
+		}
+	}
 	tenantID := r.URL.Query().Get("tenant_id")
-	if tenantID == "" {
+	if strings.TrimSpace(tenantID) == "" {
 		http.Error(w, "tenant_id is required", http.StatusBadRequest)
 		return
 	}
-	if r.Method == http.MethodGet && path == "" {
-		var views []model.AnalyticsView
-		if err := h.DB.Where("tenant_id = ?", tenantID).Order("updated_at desc").Find(&views).Error; err != nil {
-			http.Error(w, err.Error(), 500)
+	db := h.DB.WithContext(r.Context())
+	writeJSON := func(value any) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(value)
+	}
+	writeError := func(err error) {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			http.Error(w, "saved report not found", http.StatusNotFound)
 			return
 		}
-		json.NewEncoder(w).Encode(views)
+		http.Error(w, "saved report operation failed", http.StatusInternalServerError)
+	}
+	if id == "" && r.Method == http.MethodGet {
+		views := []model.AnalyticsView{}
+		if err := db.Where("tenant_id = ?", tenantID).Order("updated_at DESC, id ASC").Find(&views).Error; err != nil {
+			writeError(err)
+			return
+		}
+		writeJSON(views)
 		return
 	}
-	if r.Method == http.MethodDelete && path != "" {
-		if err := h.DB.Where("id = ? AND tenant_id = ?", path, tenantID).Delete(&model.AnalyticsView{}).Error; err != nil {
-			http.Error(w, err.Error(), 500)
+	if id != "" && r.Method == http.MethodDelete {
+		result := db.Where("id = ? AND tenant_id = ?", id, tenantID).Delete(&model.AnalyticsView{})
+		if result.Error != nil {
+			writeError(result.Error)
+			return
+		}
+		if result.RowsAffected == 0 {
+			writeError(gorm.ErrRecordNotFound)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if (r.Method != http.MethodPost && r.Method != http.MethodPut) || (r.Method == http.MethodPut && path == "") {
+	if !((id == "" && r.Method == http.MethodPost) || (id != "" && r.Method == http.MethodPut)) {
+		if id == "" {
+			w.Header().Set("Allow", "GET, POST")
+		} else {
+			w.Header().Set("Allow", "PUT, DELETE")
+		}
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	var view model.AnalyticsView
-	if err := json.NewDecoder(r.Body).Decode(&view); err != nil {
-		http.Error(w, err.Error(), 400)
-		return
-	}
-	view.TenantID = tenantID
-	if r.Method == http.MethodPut {
-		view.ID = path
-	}
-	if view.ID == "" {
-		raw := make([]byte, 16)
-		if _, err := rand.Read(raw); err != nil {
-			http.Error(w, err.Error(), 500)
+	r.Body = http.MaxBytesReader(w, r.Body, 65536)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	var input analyticsViewInput
+	if err := dec.Decode(&input); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "saved report is too large", http.StatusRequestEntityTooLarge)
 			return
 		}
-		view.ID = hex.EncodeToString(raw)
-		view.CreatedAt = time.Now().Unix()
-	}
-	view.UpdatedAt = time.Now().Unix()
-	if err := h.DB.Save(&view).Error; err != nil {
-		http.Error(w, err.Error(), 500)
+		http.Error(w, "invalid saved report", http.StatusBadRequest)
 		return
 	}
-	json.NewEncoder(w).Encode(view)
+	if err := dec.Decode(new(any)); err != io.EOF {
+		http.Error(w, "expected one JSON object", http.StatusBadRequest)
+		return
+	}
+	input.Name = strings.TrimSpace(input.Name)
+	if input.Name == "" || utf8.RuneCountInString(input.Name) > 100 || strings.TrimSpace(input.Query) == "" || len(input.Query) > 32768 {
+		http.Error(w, "name and query are required and must be within length limits", http.StatusBadRequest)
+		return
+	}
+	now := time.Now().Unix()
+	if r.Method == http.MethodPost {
+		raw := make([]byte, 16)
+		if _, err := rand.Read(raw); err != nil {
+			writeError(err)
+			return
+		}
+		view := model.AnalyticsView{ID: hex.EncodeToString(raw), TenantID: tenantID, Name: input.Name, Query: input.Query, CreatedAt: now, UpdatedAt: now}
+		if err := db.Create(&view).Error; err != nil {
+			writeError(err)
+			return
+		}
+		writeJSON(view)
+		return
+	}
+	// Update only an existing report within the selected tenant; never upsert
+	// by a caller-provided ID or allow changing its owner or creation time.
+	var view model.AnalyticsView
+	err := db.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&model.AnalyticsView{}).Where("id = ? AND tenant_id = ?", id, tenantID).
+			Updates(map[string]any{"name": input.Name, "query": input.Query, "updated_at": now})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return tx.Where("id = ? AND tenant_id = ?", id, tenantID).First(&view).Error
+	})
+	if err != nil {
+		writeError(err)
+		return
+	}
+	writeJSON(view)
 }
