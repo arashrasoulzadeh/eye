@@ -130,6 +130,11 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/healthz", handler.HealthHandler{})
+	mux.Handle("/readyz", handler.ReadinessHandler{Ping: func(ctx context.Context) error {
+		pool, err := db.DB()
+		if err != nil { return err }
+		return pool.PingContext(ctx)
+	}})
 	// Phase 14: audit log for admin actions. Audit must sit INSIDE AdminAuth
 	// so a request that fails authentication is never logged as an action —
 	// only requests that actually passed admin auth reach it. See

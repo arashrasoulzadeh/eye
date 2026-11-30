@@ -5,6 +5,7 @@ Extracted from server route registrations. Consult handlers for HTTP methods, re
 | Route | Authentication wrapper |
 |---|---|
 | `/healthz` | Public |
+| `/readyz` | Public |
 | `/admin-sessions` | See handler |
 | `/tenants` | Admin |
 | `/tenants/` | Admin |

@@ -7,6 +7,7 @@ on:
       - ".github/workflows/e2e-compose.yml"
       - "Dockerfile"
       - "docker-compose.yml"
+      - "docker-compose.postgres.yml"
       - "server/**"
       - "internal/**"
 
@@ -19,13 +20,16 @@ jobs:
     env:
       ADMIN_KEY: e2e-admin-key
       API_KEY_SALT: e2e-api-salt
+      EYE_SERVER_IMAGE: eye-e2e-server:${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
+      - name: Build current commit image
+        run: docker build -t "$EYE_SERVER_IMAGE" .
       - name: Start API
-        run: docker compose up -d --build server
+        run: docker compose up -d --no-build --pull never server
       - name: Wait for health
         run: |
-          for i in $(seq 1 30); do curl --fail --silent http://127.0.0.1:8080/healthz && exit 0; sleep 2; done
+          for i in $(seq 1 60); do curl --fail --silent http://127.0.0.1:8080/healthz && curl --fail --silent http://127.0.0.1:8080/readyz | jq -e '.status == "ready"' && exit 0; sleep 2; done
           docker compose logs server
           exit 1
       - name: Exercise tenant session ingest flow

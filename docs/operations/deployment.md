@@ -23,3 +23,5 @@ Run deploy/backup/postgres-backup.sh daily and restore-drill.sh monthly against 
 ## Security and verification
 
 Use a non-owner database role. Enable PostgreSQL RLS only after tenant-context integration tests pass. Verify health, authenticated session creation, ingestion and metrics after deployment. Configure Prometheus rules and Alertmanager receivers.
+
+Use `/healthz` for process liveness and `/readyz` for database readiness. The readiness check returns HTTP 503 when the database cannot respond within two seconds; it does not expose database error details. A successful readiness response does not establish broker or ingestion health.
