@@ -21,7 +21,7 @@ services:
     ports: ["8080:8080", "50052:50052"]
     volumes: ["eye-data:/data", "eye-models:/models"]
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/readyz >/dev/null || exit 1"]
       interval: 10s
       timeout: 3s
       retries: 5

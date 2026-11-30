@@ -130,6 +130,12 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/healthz", handler.HealthHandler{})
+	sqlDB, err := db.DB()
+	if err != nil {
+		logger.Error("database readiness initialization failed", "err", err)
+		os.Exit(1)
+	}
+	mux.Handle("/readyz", handler.ReadinessHandler{Check: sqlDB.PingContext})
 	// Phase 14: audit log for admin actions. Audit must sit INSIDE AdminAuth
 	// so a request that fails authentication is never logged as an action —
 	// only requests that actually passed admin auth reach it. See
@@ -395,7 +401,14 @@ func main() {
 	if origins == "" && !strings.EqualFold(os.Getenv("EYE_ENV"), "production") {
 		origins = "*"
 	}
-	if err := http.ListenAndServe(cfg.Addr(), handler.Observability(cors(origins, mux))); err != nil {
+	// Bound header reads without imposing a write timeout on long-lived SSE streams.
+	httpServer := &http.Server{
+		Addr: cfg.Addr(),
+		Handler: handler.Observability(cors(origins, mux)),
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout: 60 * time.Second,
+	}
+	if err := httpServer.ListenAndServe(); err != nil {
 		logger.Error("server stopped", "err", err)
 		os.Exit(1)
 	}

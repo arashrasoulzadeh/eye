@@ -2,7 +2,7 @@
 
 ## Health
 
-GET /healthz is unauthenticated and returns JSON {"status":"ok"}. Other methods return 405.
+GET /healthz is unauthenticated and returns JSON {"status":"ok"} when the HTTP process is alive. GET /readyz checks database connectivity with a two-second deadline: HTTP 200 with {"status":"ok"} or HTTP 503 with {"status":"unavailable"}. Both routes reject other methods with 405. Readiness does not expose database error details.
 
 ## Sessions
 

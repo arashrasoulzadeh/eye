@@ -23,3 +23,5 @@ Run deploy/backup/postgres-backup.sh daily and restore-drill.sh monthly against 
 ## Security and verification
 
 Use a non-owner database role. Enable PostgreSQL RLS only after tenant-context integration tests pass. Verify health, authenticated session creation, ingestion and metrics after deployment. Configure Prometheus rules and Alertmanager receivers.
+
+Use `/healthz` for process liveness and `/readyz` for database-backed readiness. Compose and the Kubernetes server readiness probe now require an image containing `/readyz`; update the image and manifests together. Readiness checks database connectivity, not broker or end-to-end ingestion success.
