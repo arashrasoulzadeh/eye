@@ -41,8 +41,9 @@ if [[ "${WAIT_FOR_IMAGE:-true}" == "true" && -n "${GITHUB_SHA:-}" ]]; then
   for attempt in {1..60}; do
     "${COMPOSE[@]}" pull --quiet server admin collector >/dev/null 2>&1 || true
     server_revision="$(docker image inspect "${EYE_SERVER_IMAGE:-ghcr.io/arashrasoulzadeh/eye-server:latest}" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true)"
+    collector_revision="$(docker image inspect "${EYE_COLLECTOR_IMAGE:-ghcr.io/arashrasoulzadeh/eye-collector:latest}" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true)"
     admin_revision="$(docker image inspect "${EYE_ADMIN_IMAGE:-ghcr.io/arashrasoulzadeh/eye-admin:latest}" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true)"
-    if [[ "$server_revision" == "$GITHUB_SHA" || "$server_revision" == "${GITHUB_SHA:0:7}" ]] && [[ "$admin_revision" == "sha-${GITHUB_SHA}" || "$admin_revision" == "sha-${GITHUB_SHA:0:7}" ]]; then
+    if [[ "$server_revision" == "$GITHUB_SHA" || "$server_revision" == "${GITHUB_SHA:0:7}" ]] && [[ "$collector_revision" == "$GITHUB_SHA" || "$collector_revision" == "${GITHUB_SHA:0:7}" ]] && [[ "$admin_revision" == "sha-${GITHUB_SHA}" || "$admin_revision" == "sha-${GITHUB_SHA:0:7}" ]]; then
       break
     fi
     if [[ "$attempt" -eq 60 ]]; then
@@ -59,19 +60,11 @@ if [[ -n "${MODEL_IMAGE:-}" ]]; then
 fi
 # This deliberately does not run `down`, `down -v`, prune, or remove volumes.
 # Compose recreates containers when the image changes while preserving volumes.
-"${COMPOSE[@]}" up -d --no-build
-
-for attempt in {1..30}; do
-  if "${COMPOSE[@]}" ps --status running --services | grep -qx server && "${COMPOSE[@]}" ps --status running --services | grep -qx admin; then
-    "${COMPOSE[@]}" ps
-    echo "Eye is running from prebuilt images: admin http://127.0.0.1:3003, API http://127.0.0.1:8080"
-    exit 0
-  fi
-  if [[ "$attempt" -eq 30 ]]; then
-    "${COMPOSE[@]}" ps
-    "${COMPOSE[@]}" logs --tail=80 server admin >&2 || true
-    echo "Eye services did not become running" >&2
-    exit 1
-  fi
-  sleep 2
-done
+if ! "${COMPOSE[@]}" up -d --no-build --wait --wait-timeout "${DEPLOY_HEALTH_TIMEOUT:-120}"; then
+  "${COMPOSE[@]}" ps
+  "${COMPOSE[@]}" logs --tail=80 server admin collector >&2 || true
+  echo "Eye services did not become healthy; inspect the logs before retrying." >&2
+  exit 1
+fi
+"${COMPOSE[@]}" ps
+echo "Eye services passed configured health checks: admin http://127.0.0.1:3003, API http://127.0.0.1:8080"

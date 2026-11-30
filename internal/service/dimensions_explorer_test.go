@@ -200,3 +200,28 @@ func TestDimensionSummaryBackpressureCancellation(t *testing.T) {
  _,err:=q.AnalyzeDimensions(ctx,DimensionInput{Tenant:"t1",From:0,To:200,Operation:"count",Summary:true})
  if err!=context.Canceled{t.Fatalf("expected cancellation under backpressure, got %v",err)}
 }
+
+func TestDimensionTrendAndCategoryOrdering(t *testing.T) {
+ db:=newTestDB_dashboard_cache_test(t)
+ events:=[]model.Event{
+  {EventID:"order-a",TenantID:"t1",EventName:"view",ClientTS:100,Dims:`{"category":"b"}`},
+  {EventID:"order-b",TenantID:"t1",EventName:"click",ClientTS:3600000,Dims:`{"category":"a"}`},
+  {EventID:"order-c",TenantID:"t1",EventName:"click",ClientTS:3600001,Dims:`{"category":"a"}`},
+  {EventID:"order-d",TenantID:"t1",EventName:"view",ClientTS:3600002,Dims:`{"category":"b"}`},
+ }
+ if err:=db.Create(&events).Error;err!=nil{t.Fatal(err)}
+ q:=&QueryService{DB:db}
+ for _,tc:=range []struct{name string;full bool;split string}{
+  {"database",true,""},{"bounded",false,""},{"split",true,"@event"},
+ }{
+  t.Run(tc.name,func(t *testing.T){
+   got,err:=q.AnalyzeDimensions(context.Background(),DimensionInput{Tenant:"t1",From:0,To:7199999,Operation:"count",FullRange:tc.full,TimeBucket:"hour",Split:tc.split})
+   if err!=nil{t.Fatal(err)}
+   if len(got.Rows)<2||got.Rows[0].Group!="1970-01-01 00:00"{t.Fatalf("unexpected first bucket: %+v",got.Rows)}
+   for i:=1;i<len(got.Rows);i++{a,b:=got.Rows[i-1],got.Rows[i];if a.Group>b.Group||(a.Group==b.Group&&a.Split>b.Split){t.Fatalf("unordered trend: %+v",got.Rows)}}
+  })
+ }
+ got,err:=q.AnalyzeDimensions(context.Background(),DimensionInput{Tenant:"t1",From:0,To:7199999,Operation:"count",Group:"@event"})
+ if err!=nil{t.Fatal(err)}
+ if len(got.Rows)!=2||got.Rows[0].Group!="click"||got.Rows[1].Group!="view"{t.Fatalf("categorical tie ordering: %+v",got.Rows)}
+}
