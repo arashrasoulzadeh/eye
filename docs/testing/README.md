@@ -18,7 +18,7 @@ tests/
 
 ### Run All Tests
 ```bash
-go test ./tests/... -v
+go test ./... -v
 ```
 
 ### Coverage
@@ -29,20 +29,9 @@ go tool cover -func=coverage.out
 go tool cover -html=coverage.out -o coverage.html
 ```
 
-### Current Coverage (internal packages)
-```
-github.com/arashrasoulzadeh/eye/internal/service/ratelimit.go:      100.0%
-github.com/arashrasoulzadeh/eye/internal/service/tenant_ratelimit.go: 100.0%
-github.com/arashrasoulzadeh/eye/internal/service/webhook_retry.go:    100.0%
-github.com/arashrasoulzadeh/eye/internal/service/sampling.go:        100.0%
-github.com/arashrasoulzadeh/eye/internal/service/schema_validate.go:  88.2%
-github.com/arashrasoulzadeh/eye/internal/service/stream.go:          88.9%
-github.com/arashrasoulzadeh/eye/internal/service/stream_pipeline.go:  72.7%
-github.com/arashrasoulzadeh/eye/internal/storage/timescale.go:       81.8%
-github.com/arashrasoulzadeh/eye/internal/service/snapshot.go:        76.5%
-...
-Total: ~61% of statements
-```
+### Coverage interpretation
+
+Use the coverage report from the exact commit under review. Historical sample values are not release evidence.
 
 ### Key Test Files
 
@@ -165,37 +154,23 @@ func BenchmarkUpsertAggregateCount(b *testing.B) {
 }
 ```
 
-### Typical Results
-```
-BenchmarkIngestService-8           123456  9876 ns/op  4321 B/op  12 allocs/op
-BenchmarkUpsertAggregateCount-8     56789  18765 ns/op  8921 B/op  23 allocs/op
-BenchmarkChannelStreamPublish-8    234567  5432 ns/op  2109 B/op  8 allocs/op
-BenchmarkQueryEvents-8              12345  87654 ns/op  45678 B/op  89 allocs/op
-```
+### Analytics benchmarks and race checks
 
-## CI/CD Pipeline
-
-```yaml
-# .github/workflows/test.yml
-- Go tests (with coverage)
-- Web SDK tests (Vitest)
-- Admin tests (Vitest)
-- Build verification (go build, npm run build)
-- Lint (golangci-lint, eslint)
-```
-
-## Performance Testing
-
-### Load Test (vegeta)
 ```bash
-echo "POST http://localhost:8080/ingest" | vegeta attack -rate=1000 -duration=30s | vegeta report
+go test -race ./internal/service -run '^(TestDimensionSummary|TestExplorer)' -count=1
+go test ./internal/service -run '^$' -bench '^BenchmarkDimensionSummary' -benchmem -count=3 -benchtime=1s
 ```
 
-### Expected Results (SQLite dev)
-- 1000 req/s: ~95% success, p99 < 50ms
-- 5000 req/s: ~80% success (rate limited), p99 < 200ms
+CI uploads `analytics-benchmarks.txt` as the `analytics-benchmarks` artifact. Compare runs using identical hardware, Go versions, data and database configuration.
 
-### Production (TimescaleDB)
-- 10,000+ req/s sustained
-- p99 < 50ms
-- Horizontal scaling via collector replicas
+## CI/CD pipeline
+
+The [CI workflow](https://github.com/arashrasoulzadeh/eye/blob/main/.github/workflows/ci.yml) runs Go builds and tests, targeted race tests, analytics benchmarks, server coverage, SDK checks, admin lint and build, deployment script checks, and strict bilingual documentation validation. The separate Docker Compose E2E workflow checks the integrated stack.
+
+## Production performance verification
+
+Run authenticated ingestion and representative analytics queries against an isolated staging deployment with the same PostgreSQL/TimescaleDB version, indexes and configuration as production. Use synthetic or approved sanitized events; never load-test the production database without an approved plan.
+
+Record the commit, image digests, hardware, dataset size, tenant distribution, event rate, concurrent readers, cache state, request success rate, p50/p95/p99 latency, CPU, RSS, database connections and queue depth. Compare cold and warm runs with the last known release. Verify tenant isolation and exact aggregate counts against a known fixture.
+
+No throughput, latency or coverage target is considered achieved without measurements from that deployment. SQLite benchmark results alone do not establish production readiness.

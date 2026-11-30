@@ -58,12 +58,13 @@ jobs:
         run: go test ./... -v
 
       - name: Analytics concurrency race tests
-        run: go test -race ./internal/service -run '^TestDimensionSummary' -count=1
+        run: go test -race ./internal/service -run '^(TestDimensionSummary|TestExplorer)' -count=1
 
       - name: Analytics performance measurements
         run: |
           set -o pipefail
-          go test ./internal/service -run '^$' -bench '^BenchmarkDimensionSummary$' -benchmem -count=3 -benchtime=1s | tee analytics-benchmarks.txt
+          go test ./internal/service -run '^$' -bench '^BenchmarkDimensionSummary' -benchmem -count=3 -benchtime=1s | tee analytics-benchmarks.txt
+          grep -q '^BenchmarkDimensionSummary' analytics-benchmarks.txt
           cat analytics-benchmarks.txt >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
@@ -168,7 +169,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.23'
+          go-version-file: sdk-go/go.mod
 
       - name: Test
         run: go test -v
@@ -184,11 +185,14 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install mkdocs
+      - name: Install documentation dependencies
         run: pip install -r docs/requirements.txt
 
+      - name: Validate bilingual coverage
+        run: python docs/check_coverage.py
+
+      - name: Bundle fonts
+        run: python docs/fetch_fonts.py
+
       - name: Build
-        run: |
-          python docs/check_coverage.py
-          python docs/fetch_fonts.py
-          mkdocs build --strict
+        run: mkdocs build --strict

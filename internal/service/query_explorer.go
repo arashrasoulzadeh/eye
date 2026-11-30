@@ -97,6 +97,44 @@ func compileExplorer(input, dialect string) (string, []any, error) {
  return strings.Join(parts," "),args,nil
 }
 
+// acquireExplorerRead uses the same bounded queue, per-tenant concurrency
+// and shared database read budget as event filtering and counting.
+func (q *QueryService) acquireExplorerRead(ctx context.Context, tenant string) (func(), error) {
+ if err := ctx.Err(); err != nil { return nil, err }
+ q.gateOnce.Do(func() { q.queue = make(chan struct{}, 128); q.tenants = make(map[string]int) })
+ select {
+ case q.queue <- struct{}{}:
+ default: return nil, fmt.Errorf("query queue full")
+ }
+ q.tenantMu.Lock()
+ if q.tenants[tenant] >= 4 {
+  q.tenantMu.Unlock()
+  <-q.queue
+  return nil, fmt.Errorf("tenant query limit reached")
+ }
+ q.tenants[tenant]++
+ q.tenantMu.Unlock()
+ releaseQueue := func() {
+  q.tenantMu.Lock()
+  q.tenants[tenant]--
+  if q.tenants[tenant] == 0 { delete(q.tenants, tenant) }
+  q.tenantMu.Unlock()
+  <-q.queue
+ }
+ select {
+ case analyticsReadGate <- struct{}{}:
+  if err := ctx.Err(); err != nil {
+   <-analyticsReadGate
+   releaseQueue()
+   return nil, err
+  }
+  return func() { <-analyticsReadGate; releaseQueue() }, nil
+ case <-ctx.Done():
+  releaseQueue()
+  return nil, ctx.Err()
+ }
+}
+
 func (q *QueryService) Explore(ctx context.Context, tenant, input string, from, to int64) (ExplorerResult,error) {
  result:=ExplorerResult{Rows:[][]any{}}
  if tenant=="" { return result,fmt.Errorf("select a tenant") }
@@ -105,6 +143,8 @@ func (q *QueryService) Explore(ctx context.Context, tenant, input string, from, 
  if err!=nil { return result,err }
  ctx,cancel:=context.WithTimeout(ctx,5*time.Second); defer cancel()
  start:=time.Now()
+ release,err:=q.acquireExplorerRead(ctx,tenant)
+ if err!=nil { return result,err }; defer release()
  err=q.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
   if q.SetTenantContext!=nil { if err:=q.SetTenantContext(tx,tenant);err!=nil{return err} }
   scope:="SELECT event_id, tenant_id, session_id, user_id, event_name, client_ts, ingest_ts, payload, dims, source, is_aggregated, aggregation_id, experiment_id, variant FROM events WHERE tenant_id = ?"
@@ -133,8 +173,10 @@ func (q *QueryService) Explore(ctx context.Context, tenant, input string, from, 
  func (q *QueryService) ExplorerProperties(ctx context.Context, tenant string) ([]string,error) {
   if tenant=="" {return nil,fmt.Errorf("select a tenant")}
   ctx,cancel:=context.WithTimeout(ctx,5*time.Second);defer cancel()
+  release,err:=q.acquireExplorerRead(ctx,tenant)
+  if err!=nil {return nil,err};defer release()
   keys:=map[string]bool{}
-  err:=q.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+  err=q.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
    if q.SetTenantContext!=nil {if err:=q.SetTenantContext(tx,tenant);err!=nil{return err}}
    var events []model.Event
    if err:=tx.Select("payload","dims").Where("tenant_id = ?",tenant).Order("client_ts DESC").Limit(200).Find(&events).Error;err!=nil{return err}
