@@ -22,7 +22,7 @@ services:
   admin:
     depends_on:
       server:
-        condition: service_started
+        condition: service_healthy
 
 volumes:
   eye-postgres:
