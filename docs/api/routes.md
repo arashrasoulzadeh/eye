@@ -24,6 +24,7 @@ Extracted from server route registrations. Consult handlers for HTTP methods, re
 | `/analytics/funnel/suggested` | Admin |
 | `/analytics/retention` | Admin |
 | `/analytics/views` | Admin |
+| `/analytics/views/` | PUT, DELETE | Admin authentication; update or delete a saved report within the selected tenant |
 | `/analytics/session-events` | Admin |
 | `/analytics/devices` | Admin |
 | `/analytics/top-n` | Admin |
