@@ -8,7 +8,7 @@ Supported functions: `COUNT, SUM, AVG, MIN, MAX, ROUND, LOWER, UPPER, COALESCE, 
 
 Fields: `event_id, tenant_id, session_id, user_id, type, event_name, timestamp, client_ts, ingest_ts, payload, dims, source, is_aggregated, aggregation_id, experiment_id, variant`.
 
-Use single quotes for strings. Escape an apostrophe by doubling it. Use explicit AS aliases. Property names can be referenced as `payload.country` or `dims.country`; unqualified custom properties fall back from payload to dimensions.
+Use single or double quotes for string values. Escape the matching quote by doubling it (for example, `'it''s'` or `"a""b"`). Both forms are bound as query parameters; double quotes do not denote SQL identifiers in this dialect. Use explicit AS aliases. Property names can be referenced as `payload.country` or `dims.country`; unqualified custom properties fall back from payload to dimensions.
 
 ```sql
 SELECT dims.country, COUNT(*) AS total FROM events

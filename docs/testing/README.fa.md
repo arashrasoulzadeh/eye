@@ -3,7 +3,7 @@
 ## آزمون سرور
 
 ```bash
-go test ./tests/... -v
+go test ./... -v
 go test ./tests/server -coverpkg=./internal/... -coverprofile=coverage.out
 go tool cover -func=coverage.out
 ```
@@ -25,3 +25,12 @@ go test ./tests/server -bench=. -benchmem -benchtime=10s
 ```
 
 نتایج به سخت‌افزار، پایگاه داده و بار وابسته‌اند؛ اعداد نمونه تضمین عملکرد نیستند.
+
+## کنترل هم‌زمانی و جداسازی داده‌ها
+
+```bash
+go test -race ./internal/service -run '^(TestDimensionSummary|TestExplorer)' -count=1
+go test ./internal/service -run '^$' -bench '^BenchmarkDimensionSummary' -benchmem -count=3 -benchtime=1s
+```
+
+نتایج بنچمارک CI در خروجی `analytics-benchmarks` ثبت می‌شوند. برای تأیید آمادگی تولید، آزمون PostgreSQL/TimescaleDB، جداسازی مستأجران، بار واقعی و تأخیر صدک‌های ۵۰، ۹۵ و ۹۹ را در محیط آزمایشی اندازه‌گیری کنید. نتایج SQLite جایگزین این آزمون‌ها نیستند.
