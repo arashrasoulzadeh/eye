@@ -14,6 +14,8 @@ import (
 )
 
 const ingestQueueBatchSize = 10
+const ingestQueueDrainTimeout = 10 * time.Second
+const ingestQueueReadinessMaxAge = 30 * time.Second
 
 // IngestQueue uses the existing pending-event table as a durable buffer.
 type IngestQueue struct {
@@ -21,6 +23,8 @@ type IngestQueue struct {
 	SetTenantContext func(*gorm.DB, string) error
 	Sessions         *LiveSessionHub
 	depth            atomic.Int64
+	lastDrainSuccess atomic.Int64
+	drainFailed      atomic.Bool
 }
 
 func (q *IngestQueue) Depth() int { return int(q.depth.Load()) }
@@ -53,22 +57,50 @@ func (q *IngestQueue) Enqueue(events []*model.Event, aggregate bool) ([]*model.E
 	return accepted, nil
 }
 
+// CheckReady reports whether the durable queue has completed a recent drain.
+// Empty queues count as success; a nonempty backlog is not itself a failure.
+func (q *IngestQueue) CheckReady(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	last := q.lastDrainSuccess.Load()
+	if q.drainFailed.Load() || last == 0 || time.Since(time.Unix(0, last)) > ingestQueueReadinessMaxAge {
+		return fmt.Errorf("ingest queue worker not ready")
+	}
+	return nil
+}
+
 func (q *IngestQueue) Run(ctx context.Context, logger *slog.Logger) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	defer q.drainFailed.Store(true)
 	for {
+		if ctx.Err() != nil {
+			return
+		}
+		drainCtx, cancel := context.WithTimeout(ctx, ingestQueueDrainTimeout)
+		err := q.Drain(drainCtx)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			logger.Error("ingest queue drain failed", "err", err)
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := q.Drain(ctx); err != nil && ctx.Err() == nil {
-				logger.Error("ingest queue drain failed", "err", err)
-			}
 		}
 	}
 }
 
-func (q *IngestQueue) Drain(ctx context.Context) error {
+func (q *IngestQueue) Drain(ctx context.Context) (err error) {
+	defer func() {
+		if err != nil || ctx.Err() != nil {
+			q.drainFailed.Store(true)
+			return
+		}
+		q.lastDrainSuccess.Store(time.Now().UnixNano())
+		q.drainFailed.Store(false)
+	}()
 	var depth int64
 	if err := q.DB.WithContext(ctx).Model(&model.PendingStreamEvent{}).Where("decode_error IS NULL").Count(&depth).Error; err != nil {
 		return err
