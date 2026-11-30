@@ -2,7 +2,7 @@
 
 ## Health
 
-GET /healthz is unauthenticated and returns JSON {"status":"ok"}. Other methods return 405.
+`GET /healthz` is unauthenticated and returns JSON `{"status":"ok"}` for process liveness. `GET /readyz` checks database connectivity with a two-second request deadline and requires a successful durable ingest queue drain within the previous 30 seconds. It returns HTTP 200 with `{"status":"ready"}` or HTTP 503 with `{"status":"not_ready"}`; dependency details are not exposed. Both endpoints reject other methods with 405. An empty queue counts as a successful drain.
 
 ## Sessions
 
