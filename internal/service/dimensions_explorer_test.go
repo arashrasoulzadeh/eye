@@ -1,5 +1,5 @@
 package service
-import ("testing";"reflect";"context";"sync";"sync/atomic";"fmt";"gorm.io/driver/sqlite";"gorm.io/gorm";"github.com/arashrasoulzadeh/eye/internal/model")
+import ("strings";"testing";"reflect";"context";"sync";"sync/atomic";"fmt";"gorm.io/driver/sqlite";"gorm.io/gorm";"github.com/arashrasoulzadeh/eye/internal/model")
 func TestDimensionValues(t *testing.T){
  if got:=dimensionValues([]any{"a","b","a"},true);!reflect.DeepEqual(got,[]string{"a","b"}){t.Fatal(got)}
  if got:=dimensionValues(nil,true);!reflect.DeepEqual(got,[]string{"(missing)"}){t.Fatal(got)}
@@ -224,4 +224,37 @@ func TestDimensionTrendAndCategoryOrdering(t *testing.T) {
  got,err:=q.AnalyzeDimensions(context.Background(),DimensionInput{Tenant:"t1",From:0,To:7199999,Operation:"count",Group:"@event"})
  if err!=nil{t.Fatal(err)}
  if len(got.Rows)!=2||got.Rows[0].Group!="click"||got.Rows[1].Group!="view"{t.Fatalf("categorical tie ordering: %+v",got.Rows)}
+}
+
+func TestDimensionSummarySharesExplorerBudget(t *testing.T) {
+ q:=&QueryService{DB:newTestDB_dashboard_cache_test(t)}
+ ctx:=context.Background()
+ var releases []func()
+ defer func(){for _,release:=range releases{release()}}()
+ for i:=0;i<4;i++{release,err:=q.acquireExplorerRead(ctx,"a");if err!=nil{t.Fatal(err)};releases=append(releases,release)}
+ for _,summary:=range []bool{false,true}{
+  _,err:=q.AnalyzeDimensions(ctx,DimensionInput{Tenant:"a",From:0,To:200,Operation:"count",Summary:summary})
+  if err==nil||err.Error()!="tenant query limit reached"{t.Fatalf("summary=%v: %v",summary,err)}
+ }
+ if _,err:=q.AnalyzeDimensions(ctx,DimensionInput{Tenant:"b",From:0,To:200,Operation:"count",Summary:true});err!=nil{t.Fatal(err)}
+}
+
+func TestDimensionRetainedStringBudgets(t *testing.T) {
+ db:=newTestDB_dashboard_cache_test(t)
+ var events []model.Event
+ for i:=0;i<40;i++{
+  value:=fmt.Sprintf("%02d",i)
+  // Use 120 KiB of plain text per distinct value; the JSON is below the per-event limit.
+  value+=strings.Repeat("x",120*1024)
+  raw:=fmt.Sprintf("{\"key\":%q}",value)
+  events=append(events,model.Event{EventID:fmt.Sprintf("large-%d",i),TenantID:"a",EventName:"click",ClientTS:int64(i+1),Dims:raw})
+ }
+ if err:=db.CreateInBatches(&events,5).Error;err!=nil{t.Fatal(err)}
+ q:=&QueryService{DB:db}
+ got,err:=q.AnalyzeDimensions(context.Background(),DimensionInput{Tenant:"a",From:0,To:100,Operation:"count",Group:"key"})
+ if err!=nil{t.Fatal(err)}
+ if !got.Truncated||got.Matched!=40||len(got.Rows)>=40{t.Fatalf("group budget: matched=%d rows=%d truncated=%v",got.Matched,len(got.Rows),got.Truncated)}
+ got,err=q.AnalyzeDimensions(context.Background(),DimensionInput{Tenant:"a",From:0,To:100,Operation:"distinct",Group:"@event",Metric:"key"})
+ if err!=nil{t.Fatal(err)}
+ if !got.Truncated||got.Matched!=40||len(got.Rows)!=1||got.Rows[0].Value>=40{t.Fatalf("distinct budget: %+v",got.Rows)}
 }
