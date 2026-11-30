@@ -2,6 +2,9 @@ package test
 
 import (
  "context"
+ "encoding/json"
+ "fmt"
+ "strings"
  "os"
  "testing"
  "time"
@@ -81,4 +84,27 @@ func TestPostgresQueryExplorer(t *testing.T) {
  result, err = q.Explore(context.Background(), tenantA, "SELECT event_id FROM events WHERE tenant_id = '"+tenantB+"'", 0, 0)
  if err != nil { t.Fatal(err) }
  if len(result.Rows) != 0 { t.Fatalf("cross-tenant query returned rows: %#v", result.Rows) }
+}
+
+func TestQueryExplorerResourceLimits(t *testing.T) {
+ db,err:=gorm.Open(sqlite.Open(":memory:"),&gorm.Config{})
+ if err!=nil{t.Fatal(err)}
+ pool,err:=db.DB();if err!=nil{t.Fatal(err)};defer pool.Close();pool.SetMaxOpenConns(1)
+ if err:=db.AutoMigrate(&model.Event{});err!=nil{t.Fatal(err)}
+ var events []model.Event
+ for i:=0;i<20;i++{
+  events=append(events,model.Event{EventID:fmt.Sprintf("large-%d",i),TenantID:"a",ClientTS:int64(i+1),Payload:fmt.Sprintf("{\"large\":%q}",strings.Repeat("x",150*1024)),Dims:"{}"})
+ }
+ many:=map[string]int{};for i:=0;i<600;i++{many[fmt.Sprintf("key_%04d",i)]=i}
+ raw,err:=json.Marshal(many);if err!=nil{t.Fatal(err)}
+ events=append(events,model.Event{EventID:"many",TenantID:"a",ClientTS:100,Payload:string(raw),Dims:"{}"},model.Event{EventID:"other",TenantID:"b",ClientTS:101,Payload:`{"aaa_private":1}`,Dims:"{}"})
+ if err:=db.CreateInBatches(&events,5).Error;err!=nil{t.Fatal(err)}
+ q:=&service.QueryService{DB:db}
+ result,err:=q.Explore(context.Background(),"a","SELECT payload FROM events ORDER BY timestamp ASC",0,0)
+ if err!=nil{t.Fatal(err)}
+ if !result.Truncated||len(result.Rows)==0||len(result.Rows)>=20{t.Fatalf("unexpected result: rows=%d truncated=%v",len(result.Rows),result.Truncated)}
+ encoded,err:=json.Marshal(result.Rows);if err!=nil{t.Fatal(err)}
+ if len(encoded)>2*1024*1024+2{t.Fatalf("result too large: %d bytes",len(encoded))}
+ keys,err:=q.ExplorerProperties(context.Background(),"a");if err!=nil{t.Fatal(err)}
+ if len(keys)!=500||keys[0]!="payload.key_0000"||keys[499]!="payload.key_0499"{t.Fatalf("unexpected discovery: count=%d",len(keys))}
 }
