@@ -194,6 +194,7 @@ func main() {
 	mux.Handle("/analytics/funnel/suggested", adminAuth(&handler.SuggestedFunnelHandler{Svc: analyticsSvc}))
 	mux.Handle("/analytics/retention", adminAuth(&handler.RetentionHandler{Svc: analyticsSvc}))
 	mux.Handle("/analytics/views", adminAuth(&handler.AnalyticsViewsHandler{DB: db}))
+	mux.Handle("/analytics/views/", adminAuth(&handler.AnalyticsViewsHandler{DB: db}))
 	mux.Handle("/analytics/session-events", adminAuth(&handler.SessionEventsHandler{Svc: analyticsSvc}))
 	mux.Handle("/analytics/devices", adminAuth(&handler.DeviceBreakdownHandler{Svc: analyticsSvc}))
 	mux.Handle("/analytics/top-n", adminAuth(&handler.TopNHandler{Svc: analyticsSvc}))
