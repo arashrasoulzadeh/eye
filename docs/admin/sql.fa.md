@@ -8,7 +8,7 @@
 
 فیلدها: `event_id, tenant_id, session_id, user_id, type, event_name, timestamp, client_ts, ingest_ts, payload, dims, source, is_aggregated, aggregation_id, experiment_id, variant`.
 
-برای رشته‌ها از نقل‌قول تکی استفاده کنید و برای درج آن در رشته، آن را دو بار بنویسید. نام مستعار را با AS مشخص کنید. ویژگی‌ها با `payload.country` یا `dims.country` قابل ارجاع هستند؛ ویژگی بدون پیشوند ابتدا در payload و سپس در dims جستجو می‌شود.
+برای مقدار رشته‌ای می‌توانید از نقل‌قول تکی یا دوتایی استفاده کنید. برای درج همان علامت در رشته، آن را دو بار بنویسید. هر دو شکل به‌عنوان پارامتر پرس‌وجو ارسال می‌شوند؛ نقل‌قول دوتایی در این گویش برای نام فیلد نیست. نام مستعار را با AS مشخص کنید. ویژگی‌ها با `payload.country` یا `dims.country` قابل ارجاع هستند؛ ویژگی بدون پیشوند ابتدا در payload و سپس در dims جستجو می‌شود.
 
 ```sql
 SELECT dims.country, COUNT(*) AS total FROM events
