@@ -56,6 +56,41 @@ func Load() (*Config, error) {
 		_ = viper.MergeInConfig()
 	}
 	viper.AutomaticEnv()
+	// AutomaticEnv alone does not make environment-only keys visible to Unmarshal.
+	// Bind every declared setting, including options without defaults.
+	for _, key := range []string{
+		"port",
+		"db_path",
+		"db_driver",
+		"database_url",
+		"cors_origins",
+		"api_key_ttl_hours",
+		"broker_url",
+		"broker_stream",
+		"broker_group",
+		"broker_consumer",
+		"enable_postgres_rls",
+		"admin_key",
+		"api_key_salt",
+		"retention_hours",
+		"snapshot_dir",
+		"pii_fields",
+		"pii_detection",
+		"schema_mode",
+		"dead_letter_notify_url",
+		"smtp_host",
+		"smtp_port",
+		"smtp_from",
+		"smtp_user",
+		"smtp_password",
+		"otlp_exporter_endpoint",
+		"geoip_database_path",
+		"model_registry_dir",
+	} {
+		if err := viper.BindEnv(key); err != nil {
+			return nil, fmt.Errorf("bind configuration key %s: %w", key, err)
+		}
+	}
 	viper.SetDefault("port", 8080)
 	viper.SetDefault("db_path", "eye.db")
 	viper.SetDefault("db_driver", "sqlite")
@@ -72,39 +107,39 @@ func Load() (*Config, error) {
 	if err := viper.Unmarshal(c); err != nil {
 		return nil, err
 	}
-	if value, ok := secretFromFile("ADMIN_KEY", c.AdminKey); ok {
-		c.AdminKey = value
-	}
-	if value, ok := secretFromFile("API_KEY_SALT", c.APIKeySalt); ok {
-		c.APIKeySalt = value
-	}
-	// Viper's AutomaticEnv only resolves keys that have been bound or have a
-	// default. Keep DATABASE_URL explicit because production Compose injects it
-	// as an environment variable and an empty URL must never silently select the
-	// SQLite fallback when DB_DRIVER=postgres.
-	if value := strings.TrimSpace(os.Getenv("DATABASE_URL")); value != "" {
-		c.DatabaseURL = value
-	}
-	if value, ok := secretFromFile("DATABASE_URL", c.DatabaseURL); ok {
-		c.DatabaseURL = value
+	// An explicitly configured secret file must not silently fall back to an
+	// environment value or development default when the mount is broken.
+	for _, secret := range []struct {
+		name string
+		value *string
+	}{
+		{"ADMIN_KEY", &c.AdminKey},
+		{"API_KEY_SALT", &c.APIKeySalt},
+		{"DATABASE_URL", &c.DatabaseURL},
+	} {
+		value, err := secretFromFile(secret.name, *secret.value)
+		if err != nil {
+			return nil, err
+		}
+		*secret.value = value
 	}
 	return c, nil
 }
 
-func secretFromFile(name, current string) (string, bool) {
+func secretFromFile(name, current string) (string, error) {
 	path := strings.TrimSpace(os.Getenv(name + "_FILE"))
 	if path == "" {
-		return current, false
+		return current, nil
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return current, false
+		return "", fmt.Errorf("cannot read configured %s_FILE", name)
 	}
 	value := strings.TrimSpace(string(data))
 	if value == "" {
-		return current, false
+		return "", fmt.Errorf("configured %s_FILE is empty", name)
 	}
-	return value, true
+	return value, nil
 }
 
 func (c *Config) Addr() string { return fmt.Sprintf(":%d", c.Port) }

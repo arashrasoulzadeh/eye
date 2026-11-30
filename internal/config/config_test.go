@@ -102,3 +102,56 @@ func TestValidateForProductionAcceptsConfiguredCredentials(t *testing.T) {
 		t.Fatalf("expected configured production credentials to pass: %v", err)
 	}
 }
+
+
+func TestLoadBindsEnvironmentOnlySettings(t *testing.T) {
+	t.Setenv("CORS_ORIGINS", "https://analytics.example.test")
+	t.Setenv("ENABLE_POSTGRES_RLS", "true")
+	t.Setenv("BROKER_URL", "redis://broker:6379")
+	t.Setenv("API_KEY_TTL_HOURS", "72")
+	t.Setenv("PII_DETECTION", "true")
+	t.Setenv("OTLP_EXPORTER_ENDPOINT", "http://otel:4318")
+	t.Setenv("DATABASE_URL", "postgres://example.test/eye")
+	t.Setenv("DATABASE_URL_FILE", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.CORSOrigins != "https://analytics.example.test" ||
+		!cfg.EnablePostgresRLS || cfg.BrokerURL != "redis://broker:6379" ||
+		cfg.APIKeyTTLHours != 72 || !cfg.PIIDetection ||
+		cfg.OTLPEndpoint != "http://otel:4318" ||
+		cfg.DatabaseURL != "postgres://example.test/eye" {
+		t.Fatal("one or more environment-only settings were not loaded")
+	}
+}
+
+func TestLoadRejectsUnavailableExplicitSecretFiles(t *testing.T) {
+	for _, name := range []string{"ADMIN_KEY", "API_KEY_SALT", "DATABASE_URL"} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(name, "existing-fallback")
+			path := filepath.Join(t.TempDir(), "secret")
+			t.Setenv(name+"_FILE", path)
+			if _, err := Load(); err == nil {
+				t.Fatal("missing explicit secret file silently accepted")
+			}
+			if err := os.WriteFile(path, []byte("  \n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Load(); err == nil {
+				t.Fatal("empty explicit secret file silently accepted")
+			}
+			if err := os.WriteFile(path, []byte("mounted-secret\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			actual := map[string]string{"ADMIN_KEY": cfg.AdminKey, "API_KEY_SALT": cfg.APIKeySalt, "DATABASE_URL": cfg.DatabaseURL}[name]
+			if actual != "mounted-secret" {
+				t.Fatal("mounted secret did not override fallback")
+			}
+		})
+	}
+}
