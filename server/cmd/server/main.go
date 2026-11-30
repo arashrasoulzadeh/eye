@@ -130,11 +130,6 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/healthz", handler.HealthHandler{})
-	mux.Handle("/readyz", handler.ReadinessHandler{Ping: func(ctx context.Context) error {
-		pool, err := db.DB()
-		if err != nil { return err }
-		return pool.PingContext(ctx)
-	}})
 	// Phase 14: audit log for admin actions. Audit must sit INSIDE AdminAuth
 	// so a request that fails authentication is never logged as an action —
 	// only requests that actually passed admin auth reach it. See
@@ -251,6 +246,16 @@ func main() {
 	streamCtx, cancelStream := context.WithCancel(context.Background())
 	defer cancelStream()
 	go ingestQueue.Run(streamCtx, logger)
+	mux.Handle("/readyz", handler.ReadinessHandler{Ping: func(ctx context.Context) error {
+		pool, err := db.DB()
+		if err != nil {
+			return err
+		}
+		if err := pool.PingContext(ctx); err != nil {
+			return err
+		}
+		return ingestQueue.CheckReady(ctx)
+	}})
 	mux.Handle("/ingest/stream", handler.TenantIngestAuth(cfg.AdminKey, adminSvc.VerifyAPIKey, lookupSessionTenant, &handler.IngestHandler{Svc: streamPipeline, Sampler: sampler, Limiter: liveLimiter}))
 	mux.Handle("/aggregate-counts", adminAuth(&handler.AggregateCountsHandler{DB: db}))
 
@@ -401,7 +406,14 @@ func main() {
 	if origins == "" && !strings.EqualFold(os.Getenv("EYE_ENV"), "production") {
 		origins = "*"
 	}
-	if err := http.ListenAndServe(cfg.Addr(), handler.Observability(cors(origins, mux))); err != nil {
+	// Bound header reads while preserving long-lived SSE responses.
+	httpServer := &http.Server{
+		Addr: cfg.Addr(),
+		Handler: handler.Observability(cors(origins, mux)),
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout: 60 * time.Second,
+	}
+	if err := httpServer.ListenAndServe(); err != nil {
 		logger.Error("server stopped", "err", err)
 		os.Exit(1)
 	}
