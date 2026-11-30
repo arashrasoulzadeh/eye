@@ -24,6 +24,7 @@
 | `/analytics/funnel/suggested` | مدیر |
 | `/analytics/retention` | مدیر |
 | `/analytics/views` | مدیر |
+| `/analytics/views/` | PUT, DELETE | احراز هویت مدیر؛ ویرایش یا حذف گزارش ذخیره‌شده در مستأجر انتخاب‌شده |
 | `/analytics/session-events` | مدیر |
 | `/analytics/devices` | مدیر |
 | `/analytics/top-n` | مدیر |
