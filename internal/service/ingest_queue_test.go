@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/arashrasoulzadeh/eye/internal/model"
 	"github.com/arashrasoulzadeh/eye/internal/repository"
@@ -88,5 +89,70 @@ func TestBothIngestPathsQueueBeforePersisting(t *testing.T) {
 	count, err := GetAggregateCount(db, "tenant", "click", "null")
 	if err != nil || count != 1 {
 		t.Fatalf("stream aggregate = %d, error = %v", count, err)
+	}
+}
+
+func TestIngestQueueReadinessTracksDrainAndRecovery(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.SetMaxOpenConns(1)
+	defer pool.Close()
+	if err := db.AutoMigrate(&model.PendingStreamEvent{}, &model.Event{}, &model.Session{}, &model.EventBucket{}, &model.AggregateCount{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	q := &IngestQueue{DB: db}
+	if q.CheckReady(ctx) == nil {
+		t.Fatal("worker reported ready before first drain")
+	}
+	if err := q.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.CheckReady(ctx); err != nil {
+		t.Fatalf("idle queue should be ready: %v", err)
+	}
+	q.lastDrainSuccess.Store(time.Now().Add(-ingestQueueReadinessMaxAge-time.Second).UnixNano())
+	if q.CheckReady(ctx) == nil {
+		t.Fatal("stale worker reported ready")
+	}
+	if err := q.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	events := []*model.Event{{EventID: "readiness-test", TenantID: "tenant", EventName: "click", IngestTS: time.Now(), Dims: "{}"}}
+	if accepted, err := q.Enqueue(events, true); err != nil || len(accepted) != 1 {
+		t.Fatalf("enqueue: %d %v", len(accepted), err)
+	}
+	if err := db.Migrator().DropTable(&model.EventBucket{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Drain(ctx); err == nil {
+		t.Fatal("expected persistence failure")
+	}
+	if q.CheckReady(ctx) == nil {
+		t.Fatal("failed drain reported ready")
+	}
+	var pending int64
+	if err := db.Model(&model.PendingStreamEvent{}).Count(&pending).Error; err != nil || pending != 1 {
+		t.Fatalf("failed drain lost event: %d %v", pending, err)
+	}
+	if err := db.AutoMigrate(&model.EventBucket{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.CheckReady(ctx); err != nil {
+		t.Fatalf("recovered worker not ready: %v", err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if q.CheckReady(canceled) == nil {
+		t.Fatal("canceled readiness request reported ready")
 	}
 }
