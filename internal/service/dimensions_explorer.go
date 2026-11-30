@@ -190,7 +190,8 @@ func (q *QueryService) analyzeDimensions(ctx context.Context,in DimensionInput)(
  for _,p:=range profiles{out.Profiles=append(out.Profiles,*p)};sort.Slice(out.Profiles,func(i,j int)bool{a,b:=out.Profiles[i],out.Profiles[j];if a.Present!=b.Present{return a.Present>b.Present};return a.Key<b.Key})
  for k:=range keys{out.Keys=append(out.Keys,k)};sort.Strings(out.Keys);sort.Strings(out.Types)
  for _,b:=range buckets{if in.Operation=="stddev"&&b.n>0{b.row.Value=math.Sqrt(b.m2/float64(b.n))};if len(b.samples)>0{sort.Float64s(b.samples);p:=map[string]float64{"median":.5,"p90":.9,"p95":.95,"p99":.99}[in.Operation];pos:=p*float64(len(b.samples)-1);lo:=int(pos);hi:=int(math.Ceil(pos));b.row.Value=b.samples[lo]+(b.samples[hi]-b.samples[lo])*(pos-float64(lo))};if in.Operation=="avg"&&b.n>0{b.row.Value/=float64(b.n)};if in.Operation=="distinct"{b.row.Value=float64(len(b.distinct))};out.Rows=append(out.Rows,b.row)}
- sort.Slice(out.Rows,func(i,j int)bool{a,b:=out.Rows[i],out.Rows[j];if a.Value!=b.Value{return a.Value>b.Value};if a.Group!=b.Group{return a.Group<b.Group};return a.Split<b.Split})
+ // Time series must remain chronological; categorical tables remain ranked by metric.
+  sort.Slice(out.Rows,func(i,j int)bool{a,b:=out.Rows[i],out.Rows[j];if in.TimeBucket!=""{if a.Group!=b.Group{return a.Group<b.Group};return a.Split<b.Split};if a.Value!=b.Value{return a.Value>b.Value};if a.Group!=b.Group{return a.Group<b.Group};return a.Split<b.Split})
  if len(out.Rows)>1000{out.Rows=out.Rows[:1000];out.Truncated=true};return out,err
 }
 
