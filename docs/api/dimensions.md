@@ -53,3 +53,5 @@ Rows contain group, split, value, count and valid. Result fields also include ke
 | Returned associations | 10 |
 
 Inspect truncated. Correlation is not causation. Full-range execution still has time and memory limits.
+
+All dimension requests share the event-query read budget: at most four admitted database reads per tenant and eight active reads globally per server process. Uncached requests may be rejected when the queue or tenant limit is reached. Streamed aggregation retains at most 2 MiB of group/split label bytes and 4 MiB of distinct-value string bytes (in addition to entry-count limits); `truncated` indicates partial results. These are retained-data budgets, not total process-memory limits.
