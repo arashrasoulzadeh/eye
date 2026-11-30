@@ -31,6 +31,9 @@ func TestExplorerReadBudget(t *testing.T) {
 		release()
 		t.Fatal("tenant limit was bypassed")
 	}
+	if _, err := q.CountContext(ctx, EventFilter{TenantID: "tenant-a"}); err == nil || err.Error() != "tenant query limit reached" {
+		t.Fatalf("standard query did not share the explorer tenant limit: %v", err)
+	}
 	release, err := q.acquireExplorerRead(ctx, "tenant-b")
 	if err != nil {
 		t.Fatal(err)
