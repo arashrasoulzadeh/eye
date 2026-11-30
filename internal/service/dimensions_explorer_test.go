@@ -64,6 +64,26 @@ func TestCombinedDimensionSummaryTrend(t *testing.T) {
  if len(got.Rows)!=2||got.Rows[0].Group!="1970-01-01 00:00"||got.Rows[0].Count!=1||got.Rows[1].Group!="1970-01-01 01:00"||got.Rows[1].Count!=2{t.Fatalf("unexpected buckets: %+v",got.Rows)}
 }
 
+func TestDimensionTrendOrderingAcrossExecutionPaths(t *testing.T) {
+ db:=newTestDB_dashboard_cache_test(t)
+ events:=[]model.Event{
+ {EventID:"early",TenantID:"t1",EventName:"click",ClientTS:100,Dims:`{"platform":"web"}`},
+ {EventID:"late1",TenantID:"t1",EventName:"click",ClientTS:3600000,Dims:`{"platform":"web"}`},
+ {EventID:"late2",TenantID:"t1",EventName:"click",ClientTS:3600001,Dims:`{"platform":"web"}`},
+ }
+ if err:=db.Create(&events).Error;err!=nil{t.Fatal(err)}
+ q:=&QueryService{DB:db}
+ for _,tc:=range []struct{name string;full bool;split string}{
+ {"database",true,""},{"bounded",false,""},{"split",true,"platform"},
+ }{
+ t.Run(tc.name,func(t *testing.T){
+ got,err:=q.AnalyzeDimensions(context.Background(),DimensionInput{Tenant:"t1",From:0,To:7199999,Operation:"count",FullRange:tc.full,TimeBucket:"hour",Split:tc.split})
+ if err!=nil{t.Fatal(err)}
+ if len(got.Rows)!=2||got.Rows[0].Group!="1970-01-01 00:00"||got.Rows[0].Count!=1||got.Rows[1].Group!="1970-01-01 01:00"||got.Rows[1].Count!=2{t.Fatalf("unexpected trend: %+v",got.Rows)}
+ })
+ }
+}
+
 func TestDimensionSummaryCacheIsolation(t *testing.T) {
  db:=newTestDB_dashboard_cache_test(t)
  events:=[]model.Event{
