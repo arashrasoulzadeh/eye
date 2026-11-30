@@ -26,3 +26,5 @@ The compiler recognizes WHERE, JOIN, INNER, LEFT, ON, EXISTS, AND, OR, NOT, IS N
 - Tenant scope is mandatory; optional time bounds apply to client timestamps.
 
 Source: [compiler](https://github.com/arashrasoulzadeh/eye/blob/main/internal/service/query_explorer.go).
+
+SQL results also have a 2 MiB serialized row-data budget; rows are not split, and `truncated` is set if the next complete row exceeds the remaining budget. Property discovery skips JSON fields larger than 256 KiB and retains at most 500 sorted keys. Reads share the per-tenant and global analytics concurrency limits.
