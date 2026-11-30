@@ -1,6 +1,6 @@
 # Configuration reference
 
-Configuration struct keys and source defaults. A struct key does not guarantee direct environment binding. Never commit secrets.
+Configuration struct keys and source defaults. All listed keys are explicitly bound to their uppercase environment variable names (for example, `ENABLE_POSTGRES_RLS`). Never commit secrets.
 
 | Key | Source default |
 |---|---|
@@ -33,3 +33,5 @@ Configuration struct keys and source defaults. A struct key does not guarantee d
 | `model_registry_dir` | `"./models"` |
 
 ADMIN_KEY, API_KEY_SALT and DATABASE_URL support the _FILE suffix.
+
+An explicitly configured secret-file path that is unreadable or empty causes configuration loading to fail, rather than silently using an environment fallback or development default. Verify tenant isolation and the database role before enabling RLS.
