@@ -86,6 +86,12 @@ func main() {
 		logger.Info("database migrations completed")
 		return
 	}
+	ingestDB, closeIngestDB, err := openIngestDatabase(context.Background(), db, cfg)
+	if err != nil {
+		logger.Error("ingestion database preparation failed", "err", err)
+		os.Exit(1)
+	}
+	defer closeIngestDB()
 	geoIP, err := service.OpenGeoIP(cfg.GeoIPDatabasePath)
 	if err != nil {
 		logger.Error("geoip database open failed", "path", cfg.GeoIPDatabasePath, "err", err)
@@ -227,7 +233,7 @@ func main() {
 	mux.Handle("/settings", adminAuth(&handler.SettingsHandler{Svc: settingsSvc}))
 	liveLimiter := &service.LiveRateLimiter{Provider: settingsSvc}
 
-	ingestQueue := &service.IngestQueue{DB: db, SetTenantContext: svc.SetTenantContext, Sessions: liveSessions, MinPerDrain: cfg.IngestDrainMinEvents}
+	ingestQueue := &service.IngestQueue{DB: ingestDB, SetTenantContext: svc.SetTenantContext, Sessions: liveSessions, MinPerDrain: cfg.IngestDrainMinEvents}
 	queuedIngest := *svc
 	queuedIngest.Queue = ingestQueue
 	ih := &handler.IngestHandler{Svc: &queuedIngest, Sampler: sampler, Limiter: liveLimiter}
@@ -253,6 +259,9 @@ func main() {
 		if err := pool.PingContext(ctx); err != nil {
 			return err
 		}
+		ingestPool, err := ingestDB.DB()
+		if err != nil { return err }
+		if err := ingestPool.PingContext(ctx); err != nil { return err }
 		return ingestQueue.CheckReady(ctx)
 	}})
 	mux.Handle("/ingest/stream", handler.TenantIngestAuth(cfg.AdminKey, adminSvc.VerifyAPIKey, lookupSessionTenant, &handler.IngestHandler{Svc: streamPipeline, Sampler: sampler, Limiter: liveLimiter}))
