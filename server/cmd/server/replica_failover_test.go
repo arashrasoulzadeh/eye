@@ -488,6 +488,15 @@ backend query_nodes
 		return status == http.StatusServiceUnavailable && backend == ""
 	})
 	if _, err := docker(ctx, "start", b.name); err != nil { t.Fatal(err) }
+	// Docker may allocate different published host ports on restart.
+	// HAProxy resolves the container name internally, but direct metrics
+	// scrapes must use the current host mapping, not the pre-restart port.
+	bHTTP, err := docker(ctx, "port", b.name, "8080/tcp")
+	if err != nil { t.Fatal(err) }
+	bGRPC, err := docker(ctx, "port", b.name, "50052/tcp")
+	if err != nil { t.Fatal(err) }
+	b.http, b.grpc = "http://" + bHTTP, bGRPC
+	wait("restarted backend directly ready", func() bool { return ready(b) && grpcReady(b) })
 	wait("original backend rejoins load balancer", func() bool {
 		status, backend := probe()
 		return status == http.StatusOK && backend == "b"
@@ -657,6 +666,9 @@ backend query_nodes
 		raw, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))
 		if err != nil || res.StatusCode != http.StatusOK { t.Fatalf("metrics scrape: %d %v", res.StatusCode, err) }
 		// CounterVec does not emit a series until its label is first used.
+		if !strings.Contains(string(raw), "# TYPE ingest_events_total counter") {
+			t.Fatal("ingestion metrics missing from survivor scrape")
+		}
 		const prefix = `ingest_events_total{status="sampled"} `
 		for _, line := range strings.Split(string(raw), "\n") {
 			if strings.HasPrefix(line, prefix) {
