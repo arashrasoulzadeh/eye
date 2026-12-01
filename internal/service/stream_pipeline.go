@@ -43,6 +43,15 @@ type StreamIngestPipeline struct {
 // but queues accepted events for async processing instead of writing them
 // inline.
 func (p *StreamIngestPipeline) Ingest(events []map[string]any) (int, int) {
+	return p.ingestForTenant("", events)
+}
+
+func (p *StreamIngestPipeline) IngestForTenant(tenantID string, events []map[string]any) (int, int) {
+	if tenantID == "" { return 0, len(events) }
+	return p.ingestForTenant(tenantID, events)
+}
+
+func (p *StreamIngestPipeline) ingestForTenant(tenantID string, events []map[string]any) (int, int) {
 	accepted, rejected := 0, 0
 	var queued []*model.Event
 	for _, e := range events {
@@ -63,7 +72,7 @@ func (p *StreamIngestPipeline) Ingest(events []map[string]any) (int, int) {
 			continue
 		}
 		sess, err := p.Repo.GetSession(sid)
-		if err != nil {
+		if err != nil || (tenantID != "" && sess.TenantID != tenantID) {
 			rejected++
 			continue
 		}
