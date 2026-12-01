@@ -33,6 +33,30 @@ jobs:
           grep -q 'EyeIntelligencePipelineFailed' deploy/k8s/prometheus-rules.yaml
           grep -q 'EyeIntelligencePipelineStuck' deploy/k8s/prometheus-rules.yaml
 
+      - name: Validate Helm server readiness
+        run: |
+          set -euo pipefail
+          helm template readiness-check deploy/helm/eye \
+            --set server.adminKey=ci-admin \
+            --set server.apiKeySalt=ci-salt \
+            --set server.replicas=2 \
+            --set dependencies.postgres.enabled=true \
+            --set dependencies.postgres.password=ci-postgres \
+            --set server.databaseMigrationMode=external > "$RUNNER_TEMP/eye-helm.yaml"
+          python -m pip install PyYAML
+          python - <<'PY'
+          import os
+          import yaml
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "eye-helm.yaml")) as f:
+              docs = list(yaml.safe_load_all(f))
+          deployment = next(d for d in docs if d and d.get("kind") == "Deployment" and d["metadata"]["name"] == "readiness-check-eye-server")
+          assert deployment["spec"]["replicas"] == 2
+          server = next(c for c in deployment["spec"]["template"]["spec"]["containers"] if c["name"] == "server")
+          assert server["readinessProbe"]["httpGet"] == {"path": "/readyz", "port": "http"}
+          assert server["readinessProbe"]["timeoutSeconds"] >= 3
+          assert server["livenessProbe"]["httpGet"] == {"path": "/healthz", "port": "http"}
+          PY
+
   go-test:
     name: Go Tests
     runs-on: ubuntu-latest
