@@ -156,3 +156,31 @@ func TestIngestQueueReadinessTracksDrainAndRecovery(t *testing.T) {
 		t.Fatal("canceled readiness request reported ready")
 	}
 }
+
+func TestIngestQueueDrainLimit(t *testing.T) {
+	for _, tc := range []struct{ depth, want int64 }{
+		{-1, 0}, {0, 0}, {1, 1}, {10, 1}, {11, 2}, {101, 11},
+		{4999, 500}, {5000, 500}, {1000000, 500}, {1<<63-1, 500},
+	} {
+		if got := ingestQueueDrainLimit(tc.depth); got != tc.want {
+			t.Errorf("depth %d: got %d want %d", tc.depth, got, tc.want)
+		}
+	}
+}
+
+func TestQueuedEventCannotUpdateOtherTenantSession(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil { t.Fatal(err) }
+	pool, err := db.DB()
+	if err != nil { t.Fatal(err) }
+	defer pool.Close()
+	if err := db.AutoMigrate(&model.Session{}); err != nil { t.Fatal(err) }
+	if err := db.Create(&model.Session{ID: "session-b", TenantID: "tenant-b", EventCount: 7}).Error; err != nil { t.Fatal(err) }
+	session, err := updateQueuedEventCounts(db, &model.Event{TenantID: "tenant-a", SessionID: "session-b"}, true)
+	if err != nil || session != nil { t.Fatalf("foreign session update: %v %v", session, err) }
+	var stored model.Session
+	if err := db.First(&stored, "id = ?", "session-b").Error; err != nil { t.Fatal(err) }
+	if stored.EventCount != 7 { t.Fatalf("foreign tenant count changed: %d", stored.EventCount) }
+	session, err = updateQueuedEventCounts(db, &model.Event{TenantID: "tenant-b", SessionID: "session-b"}, true)
+	if err != nil || session == nil || session.EventCount != 8 { t.Fatalf("legitimate update: %+v %v", session, err) }
+}
