@@ -35,7 +35,7 @@ func RunIngestReceiptRetentionJob(ctx context.Context, db *gorm.DB, retention ti
 	if retention <= 0 {
 		return
 	}
-	ticker := time.NewTicker(time.Minute)
+	ticker := time.NewTicker(10*time.Second)
 	defer ticker.Stop()
 	for {
 		select {
@@ -43,7 +43,7 @@ func RunIngestReceiptRetentionJob(ctx context.Context, db *gorm.DB, retention ti
 			return
 		case <-ticker.C:
 		}
-		work, cancel := context.WithTimeout(ctx, 10*time.Second)
+		work, cancel := context.WithTimeout(ctx, 5*time.Second)
 		cutoff := time.Now().Add(-retention)
 		var total int64
 		for i := 0; i < receiptCleanupMaxBatches; i++ {
