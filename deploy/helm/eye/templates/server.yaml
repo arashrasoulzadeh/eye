@@ -27,6 +27,10 @@ spec:
               value: {{ if .Values.dependencies.postgres.enabled }}"postgres"{{ else }}"sqlite"{{ end }}
             - name: DB_MIGRATION_MODE
               value: {{ .Values.server.databaseMigrationMode | quote }}
+            - name: INGEST_DRAIN_MIN_EVENTS
+              value: {{ .Values.server.ingestDrainMinEvents | quote }}
+            - name: INGEST_DRAIN_ADAPTIVE_MAX_EVENTS
+              value: {{ .Values.server.ingestDrainAdaptiveMaxEvents | quote }}
             - name: MATERIALIZED_QUOTA_USAGE
               value: {{ .Values.server.materializedQuotaUsage | quote }}
             - name: ENABLE_POSTGRES_RLS

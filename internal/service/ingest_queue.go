@@ -19,6 +19,7 @@ import (
 const ingestQueueBatchSize = 50
 const ingestQueueEnqueueBatchSize = 50
 const ingestQueueMaxPerDrain = 500
+const ingestQueueAdaptiveMaxPerDrain = 2000
 const ingestQueueDrainSoftBudget = 2 * time.Second
 const ingestQueueDrainTimeout = 10 * time.Second
 const ingestQueueReadinessMaxAge = 30 * time.Second
@@ -31,6 +32,10 @@ type IngestQueue struct {
 	// MinPerDrain optionally raises the legacy ten-percent target, without
 	// exceeding the observed depth or the fixed per-cycle cap.
 	MinPerDrain int
+	// AdaptiveMaxPerDrain opts into draining the observed backlog up to
+	// a configured ceiling, rather than a fixed percentage. The existing
+	// time budgets and transaction batch size still apply. Zero disables.
+	AdaptiveMaxPerDrain int
 	// EnforceQuotas counts committed and pending events at admission.
 	EnforceQuotas bool
 	// MaterializedQuotaUsage requires the opt-in PostgreSQL trigger schema.
@@ -311,6 +316,9 @@ func ingestQueueDrainLimit(depth int64) int64 {
 func (q *IngestQueue) drainLimit(depth int64) int64 {
 	if depth <= 0 {
 		return 0
+	}
+	if q.AdaptiveMaxPerDrain > 0 {
+		return min(depth, int64(min(q.AdaptiveMaxPerDrain, ingestQueueAdaptiveMaxPerDrain)))
 	}
 	return min(depth, ingestQueueMaxPerDrain, max(ingestQueueDrainLimit(depth), int64(q.MinPerDrain)))
 }

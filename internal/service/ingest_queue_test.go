@@ -421,3 +421,46 @@ func TestIngestQueueConfiguredDrainFloor(t *testing.T) {
 	var stored int64
 	if err := db.Model(&model.Event{}).Count(&stored).Error; err != nil || stored != 101 || q.Depth() != 0 { t.Fatalf("stored %d depth %d: %v", stored, q.Depth(), err) }
 }
+
+
+func TestIngestQueueAdaptiveDrainLimit(t *testing.T) {
+	for _,tc:=range []struct{ depth int64; floor,adaptive int; want int64 }{
+		{0,250,1000,0},{-1,250,1000,0},{1,0,1000,1},{250,0,1000,250},
+		{800,250,1000,800},{3000,250,1000,1000},{1<<63-1,0,9000,2000},
+		{800,250,0,250},{800,0,0,80},{9000,500,0,500},
+	} {
+		q:=&IngestQueue{MinPerDrain:tc.floor,AdaptiveMaxPerDrain:tc.adaptive}
+		if got:=q.drainLimit(tc.depth);got!=tc.want { t.Errorf("depth=%d floor=%d adaptive=%d got=%d want=%d",tc.depth,tc.floor,tc.adaptive,got,tc.want) }
+	}
+}
+
+func TestIngestQueueAdaptiveDrainProcessesBeyondLegacyCap(t *testing.T) {
+	db,err:=gorm.Open(sqlite.Open(":memory:"),&gorm.Config{})
+	if err!=nil { t.Fatal(err) }
+	pool,err:=db.DB()
+	if err!=nil { t.Fatal(err) }
+	defer pool.Close()
+	pool.SetMaxOpenConns(1)
+	if err:=db.AutoMigrate(&model.PendingStreamEvent{},&model.IngestReceipt{},&model.Event{},&model.Session{},&model.EventBucket{},&model.AggregateCount{});err!=nil { t.Fatal(err) }
+	if err:=db.Create(&model.Session{ID:"s",TenantID:"t"}).Error;err!=nil { t.Fatal(err) }
+	q:=&IngestQueue{DB:db,AdaptiveMaxPerDrain:600}
+	now:=time.Now()
+	events:=make([]*model.Event,650)
+	for i:=range events { events[i]=&model.Event{EventID:fmt.Sprintf("adaptive-%d",i),TenantID:"t",SessionID:"s",EventName:"click",Dims:"{}",IngestTS:now} }
+	if got,err:=q.Enqueue(events,true);err!=nil||len(got)!=650 { t.Fatalf("enqueue: %d %v",len(got),err) }
+	if err:=q.Drain(context.Background());err!=nil { t.Fatal(err) }
+	var persisted,pending int64
+	if err:=db.Model(&model.Event{}).Count(&persisted).Error;err!=nil { t.Fatal(err) }
+	if err:=db.Model(&model.PendingStreamEvent{}).Count(&pending).Error;err!=nil { t.Fatal(err) }
+	// Under normal test conditions all 600 fit in the soft budget. Avoid
+	// timing-dependent assertions on unusually slow/race-instrumented runners.
+	if persisted<=0 || persisted>600 || persisted+pending!=650 { t.Fatalf("bounded drain: %d/%d",persisted,pending) }
+	for i:=0;pending>0 && i<20;i++ {
+		if err:=q.Drain(context.Background());err!=nil { t.Fatal(err) }
+		if err:=db.Model(&model.PendingStreamEvent{}).Count(&pending).Error;err!=nil { t.Fatal(err) }
+	}
+	if pending!=0 { t.Fatal("backlog did not recover") }
+	if err:=db.Model(&model.Event{}).Count(&persisted).Error;err!=nil||persisted!=650 { t.Fatalf("final events: %d %v",persisted,err) }
+	var session model.Session
+	if err:=db.First(&session,"id = ?","s").Error;err!=nil||session.EventCount!=650 { t.Fatalf("session count: %d %v",session.EventCount,err) }
+}

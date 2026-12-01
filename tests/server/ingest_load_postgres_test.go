@@ -97,7 +97,12 @@ func TestPostgresIngestSustainedLoad(t *testing.T) {
 		floor, err = strconv.Atoi(raw)
 		if err != nil || floor < 0 || floor > 500 { t.Fatalf("invalid drain floor %q", raw) }
 	}
-	worker := &service.IngestQueue{DB: app, SetTenantContext: storage.SetTenantContext, MinPerDrain: floor}
+	adaptive:=0
+	if raw:=os.Getenv("INGEST_DRAIN_ADAPTIVE_MAX_EVENTS");raw!="" {
+		adaptive,err=strconv.Atoi(raw)
+		if err!=nil || (adaptive!=0 && (adaptive<500 || adaptive>2000)) { t.Fatalf("invalid adaptive cap %q",raw) }
+	}
+	worker := &service.IngestQueue{DB: app, SetTenantContext: storage.SetTenantContext, MinPerDrain: floor, AdaptiveMaxPerDrain:adaptive}
 	done := make(chan struct{})
 	go func() { defer close(done); worker.Run(ctx, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
 	defer func() { cancel(); <-done }()
@@ -165,7 +170,7 @@ func TestPostgresIngestSustainedLoad(t *testing.T) {
 	// Worker has stopped before verifying final counts or cleaning fixtures.
 	sort.Slice(latencies, func(i,j int) bool { return latencies[i] < latencies[j] })
 	p95 := latencies[(95*len(latencies)+99)/100-1]
-	t.Logf("INGEST_LOAD quota_mode=%s drain_floor=%d events=%d target_events_per_second=%d admission_seconds=%.3f admission_events_per_second=%.2f enqueue_p95_ms=%.3f sampled_peak_pending=%d pending_at_admission_end=%d tail_seconds=%.3f total_seconds=%.3f completed_events_per_second=%.2f rounds_over_one_second=%d", quotaMode, floor, expected, producers*batch, admissionElapsed.Seconds(), float64(expected)/admissionElapsed.Seconds(), float64(p95)/float64(time.Millisecond), maxDepth, pendingAtEnd, finished.Sub(tailStart).Seconds(), finished.Sub(start).Seconds(), float64(expected)/finished.Sub(start).Seconds(),missedPacingIntervals)
+	t.Logf("INGEST_LOAD quota_mode=%s drain_floor=%d adaptive_cap=%d events=%d target_events_per_second=%d admission_seconds=%.3f admission_events_per_second=%.2f enqueue_p95_ms=%.3f sampled_peak_pending=%d pending_at_admission_end=%d tail_seconds=%.3f total_seconds=%.3f completed_events_per_second=%.2f rounds_over_one_second=%d", quotaMode, floor, adaptive, expected, producers*batch, admissionElapsed.Seconds(), float64(expected)/admissionElapsed.Seconds(), float64(p95)/float64(time.Millisecond), maxDepth, pendingAtEnd, finished.Sub(tailStart).Seconds(), finished.Sub(start).Seconds(), float64(expected)/finished.Sub(start).Seconds(),missedPacingIntervals)
 	for i, tenant := range tenants {
 		if err := app.Transaction(func(tx *gorm.DB) error {
 			if err := storage.SetTenantContext(tx, tenant); err != nil { return err }
