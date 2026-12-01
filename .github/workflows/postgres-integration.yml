@@ -132,8 +132,10 @@ jobs:
         run: |
           CGO_ENABLED=0 go build -o "$RUNNER_TEMP/eye-replica-server" ./server/cmd/server
           set -o pipefail
-          for interval in 250 125; do
-            EYE_TEST_FAILOVER_INTERVAL_MS="$interval" EYE_TEST_SERVER_BINARY="$RUNNER_TEMP/eye-replica-server" go test ./server/cmd/server -run '^TestPostgresServerReplicaFailover$' -v -count=1 -timeout=3m | tee -a postgres-failover-capacity.txt
+          for profile in 250:50 125:50 125:500; do
+            interval="${profile%:*}"
+            floor="${profile#*:}"
+            EYE_TEST_FAILOVER_INTERVAL_MS="$interval" EYE_TEST_FAILOVER_DRAIN_MIN="$floor" EYE_TEST_SERVER_BINARY="$RUNNER_TEMP/eye-replica-server" go test ./server/cmd/server -run '^TestPostgresServerReplicaFailover$' -v -count=1 -timeout=3m | tee -a postgres-failover-capacity.txt
           done
           grep 'INGEST_LOAD_FAILOVER producers=' postgres-failover-capacity.txt >> "$GITHUB_STEP_SUMMARY"
         env:
