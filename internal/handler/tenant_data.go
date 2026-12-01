@@ -2,10 +2,11 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
-	"github.com/arashrasoulzadeh/eye/internal/model"
+	"github.com/arashrasoulzadeh/eye/internal/service"
 	"gorm.io/gorm"
 )
 
@@ -27,23 +28,14 @@ func (h *TenantDataHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "tenant id required", http.StatusBadRequest)
 		return
 	}
-	var tenant model.Tenant
-	if err := h.DB.First(&tenant, "id = ?", tenantID).Error; err != nil {
-		http.Error(w, "tenant not found", http.StatusNotFound)
-		return
-	}
-	result := map[string]int64{}
-	for name, query := range map[string]*gorm.DB{
-		"events":    h.DB.Where("tenant_id = ?", tenantID).Delete(&model.Event{}),
-		"sessions":  h.DB.Where("tenant_id = ?", tenantID).Delete(&model.Session{}),
-		"schemas":   h.DB.Where("tenant_id = ?", tenantID).Delete(&model.Schema{}),
-		"questions": h.DB.Where("tenant_id = ?", tenantID).Delete(&model.Question{}),
-	} {
-		if query.Error != nil {
-			http.Error(w, query.Error.Error(), http.StatusInternalServerError)
-			return
+	result, err := service.EraseTenantAnalytics(r.Context(), h.DB, tenantID)
+	if err != nil {
+		if errors.Is(err, service.ErrTenantDataNotFound) {
+			http.Error(w, "tenant not found", http.StatusNotFound)
+		} else {
+			http.Error(w, "tenant data deletion failed", http.StatusInternalServerError)
 		}
-		result[name] = query.RowsAffected
+		return
 	}
 	w.Header().Set("content-type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"tenant_id": tenantID, "deleted": result})
