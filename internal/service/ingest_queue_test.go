@@ -184,3 +184,38 @@ func TestQueuedEventCannotUpdateOtherTenantSession(t *testing.T) {
 	session, err = updateQueuedEventCounts(db, &model.Event{TenantID: "tenant-b", SessionID: "session-b"}, true)
 	if err != nil || session == nil || session.EventCount != 8 { t.Fatalf("legitimate update: %+v %v", session, err) }
 }
+
+func BenchmarkIngestQueueDrain(b *testing.B) {
+	for _, size := range []int{100, 1000, 10000} {
+		b.Run(fmt.Sprintf("backlog_%d", size), func(b *testing.B) {
+			db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+			if err != nil { b.Fatal(err) }
+			pool, err := db.DB()
+			if err != nil { b.Fatal(err) }
+			defer pool.Close()
+			pool.SetMaxOpenConns(1)
+			if err := db.AutoMigrate(&model.PendingStreamEvent{}, &model.Event{}, &model.Session{}, &model.EventBucket{}, &model.AggregateCount{}); err != nil { b.Fatal(err) }
+			if err := db.Create(&model.Session{ID: "bench-session", TenantID: "bench"}).Error; err != nil { b.Fatal(err) }
+			q := &IngestQueue{DB: db}
+			events := make([]*model.Event, size)
+			for i := range events {
+				events[i] = &model.Event{EventID: fmt.Sprintf("bench-%d", i), TenantID: "bench", SessionID: "bench-session", EventName: "click", Dims: "{}", IngestTS: time.Now(), ClientTS: int64(i)*1000}
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				b.StopTimer()
+				for _, table := range []any{&model.PendingStreamEvent{}, &model.Event{}, &model.EventBucket{}, &model.AggregateCount{}} {
+					if err := db.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(table).Error; err != nil { b.Fatal(err) }
+				}
+				if got, err := q.Enqueue(events, true); err != nil || len(got) != size { b.Fatalf("enqueue %d: %v", len(got), err) }
+				b.StartTimer()
+				if err := q.Drain(context.Background()); err != nil { b.Fatal(err) }
+				b.StopTimer()
+				processed := int64(size-q.Depth())
+				if processed <= 0 || processed > ingestQueueDrainLimit(int64(size)) { b.Fatalf("unexpected drain count %d", processed) }
+			}
+			b.ReportMetric(float64(size-q.Depth()), "events/last-drain")
+		})
+	}
+}
