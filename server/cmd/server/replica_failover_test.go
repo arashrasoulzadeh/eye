@@ -1,0 +1,297 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/arashrasoulzadeh/eye/internal/model"
+	"github.com/google/uuid"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+)
+
+// Exercise actual server binaries in isolated container network namespaces.
+// The database is the disposable service already provisioned by this CI job.
+func TestPostgresServerReplicaFailover(t *testing.T) {
+	container, binary := os.Getenv("EYE_TEST_POSTGRES_RESTART_CONTAINER"), os.Getenv("EYE_TEST_SERVER_BINARY")
+	if os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("EYE_TEST_MATERIALIZED_QUOTA") != "1" || container == "" || binary == "" {
+		t.Skip("disposable CI replica fixture required")
+	}
+	if !regexp.MustCompile("^[a-f0-9]{64}$").MatchString(container) {
+		t.Fatal("expected exact service container ID")
+	}
+	binary, err := filepath.Abs(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
+	defer cancel()
+	runtime, _ := restartTestWorker(t, ctx)
+	db := runtime.WithContext(ctx)
+	var pending int64
+	if err := db.Model(&model.PendingStreamEvent{}).Count(&pending).Error; err != nil || pending != 0 {
+		t.Fatalf("replica test requires empty disposable queue: %d %v", pending, err)
+	}
+
+	docker := func(c context.Context, args ...string) (string, error) {
+		out, err := exec.CommandContext(c, "docker", args...).CombinedOutput()
+		if err != nil {
+			return "", fmt.Errorf("docker %s: %w: %s", args[0], err, out)
+		}
+		return strings.TrimSpace(string(out)), nil
+	}
+	networkJSON, err := docker(ctx, "inspect", "--format", "{{json .NetworkSettings.Networks}}", container)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var networks map[string]struct{ IPAddress string }
+	if err := json.Unmarshal([]byte(networkJSON), &networks); err != nil || len(networks) != 1 {
+		t.Fatalf("expected one CI service network: %v", err)
+	}
+	var network, dbHost string
+	for name, settings := range networks {
+		network, dbHost = name, settings.IPAddress
+	}
+	if dbHost == "" {
+		t.Fatal("service has no network address")
+	}
+	image, err := docker(ctx, "inspect", "--format", "{{.Config.Image}}", container)
+	if err != nil {
+		t.Fatal(err)
+	}
+	containerURL := func(key string) string {
+		u, err := url.Parse(os.Getenv(key))
+		if err != nil || u.Host == "" {
+			t.Fatalf("invalid %s", key)
+		}
+		u.Host = dbHost + ":5432"
+		return u.String()
+	}
+	runtimeURL, ingestURL := containerURL("RUNTIME_DATABASE_URL"), containerURL("INGEST_DATABASE_URL")
+	suffix := uuid.NewString()
+	admin, key, salt := "ci-admin-"+suffix, "ci-tenant-"+suffix, "ci-salt-"+suffix
+	type replica struct{ name, http, grpc string }
+	client := &http.Client{Timeout: 3*time.Second}
+	defer client.CloseIdleConnections()
+
+	start := func(label string) replica {
+		t.Helper()
+		name := "eye-replica-"+suffix+"-"+label
+		// Register cleanup before launching so even a partial start is removed.
+		t.Cleanup(func() {
+			c, stop := context.WithTimeout(context.Background(), 15*time.Second)
+			defer stop()
+			if t.Failed() {
+				logs, _ := docker(c, "logs", "--tail", "80", name)
+				t.Logf("%s logs:\n%s", label, logs)
+			}
+			_, _ = docker(c, "rm", "-f", name)
+		})
+		_, err := docker(ctx, "run", "-d", "--name", name, "--network", network,
+			"-p", "127.0.0.1::8080", "-p", "127.0.0.1::50052",
+			"--mount", "type=bind,source="+binary+",target=/eye-server,readonly",
+			"--entrypoint", "/eye-server",
+			"-e", "EYE_ENV=production", "-e", "DB_DRIVER=postgres", "-e", "DB_MIGRATION_MODE=external",
+			"-e", "ENABLE_POSTGRES_RLS=true", "-e", "MATERIALIZED_QUOTA_USAGE=true",
+			"-e", "DATABASE_URL="+runtimeURL, "-e", "INGEST_DATABASE_URL="+ingestURL,
+			"-e", "ADMIN_KEY="+admin, "-e", "API_KEY_SALT="+salt, "-e", "PORT=8080",
+			"-e", "SNAPSHOT_DIR=/tmp/eye-snapshots", "-e", "MODEL_REGISTRY_DIR=/tmp/eye-models",
+			"-e", "INGEST_DRAIN_MIN_EVENTS=50", image)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := docker(ctx, "port", name, "8080/tcp")
+		if err != nil {
+			t.Fatal(err)
+		}
+		g, err := docker(ctx, "port", name, "50052/tcp")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return replica{name, "http://"+h, g}
+	}
+	wait := func(what string, check func() bool) {
+		t.Helper()
+		deadline := time.NewTimer(25*time.Second)
+		defer deadline.Stop()
+		for {
+			if check() {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("%s: %v", what, ctx.Err())
+			case <-deadline.C:
+				t.Fatalf("timed out: %s", what)
+			case <-time.After(200*time.Millisecond):
+			}
+		}
+	}
+	ready := func(r replica) bool {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.http+"/readyz", nil)
+		if err != nil {
+			return false
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			return false
+		}
+		defer res.Body.Close()
+		return res.StatusCode == http.StatusOK
+	}
+	grpcReady := func(r replica) bool {
+		conn, err := grpc.NewClient(r.grpc, grpc.WithTransportCredentials(insecure.NewCredentials()))
+		if err != nil {
+			return false
+		}
+		defer conn.Close()
+		c, stop := context.WithTimeout(ctx, time.Second)
+		defer stop()
+		res, err := healthpb.NewHealthClient(conn).Check(c, &healthpb.HealthCheckRequest{Service: "eye.v1.Collector"})
+		return err == nil && res.GetStatus() == healthpb.HealthCheckResponse_SERVING
+	}
+	request := func(r replica, method, path, header, token string, body any, dst any) {
+		t.Helper()
+		var encoded []byte
+		if body != nil {
+			var err error
+			encoded, err = json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		req, err := http.NewRequestWithContext(ctx, method, r.http+path, bytes.NewReader(encoded))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set(header, token)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		raw, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+		if err != nil || res.StatusCode < 200 || res.StatusCode >= 300 {
+			t.Fatalf("%s %s: status=%d err=%v body=%s", method, path, res.StatusCode, err, raw)
+		}
+		if dst != nil {
+			if err := json.Unmarshal(raw, dst); err != nil {
+				t.Fatalf("%s: %v", path, err)
+			}
+		}
+	}
+
+	a, b := start("a"), start("b")
+	wait("both HTTP replicas ready", func() bool { return ready(a) && ready(b) })
+	wait("both gRPC health services serving", func() bool { return grpcReady(a) && grpcReady(b) })
+	var tenant, session struct{ ID string }
+	request(a, "POST", "/tenants", "x-admin-key", admin, map[string]string{"Name": suffix, "APIKey": key}, &tenant)
+	if tenant.ID == "" {
+		t.Fatal("tenant creation failed")
+	}
+	defer func() {
+		c, stop := context.WithTimeout(context.Background(), 10*time.Second)
+		defer stop()
+		clean := runtime.WithContext(c)
+		for _, table := range []any{&model.PendingStreamEvent{}, &model.IngestReceipt{}} {
+			if err := clean.Where("event_id LIKE ?", suffix+"-%").Delete(table).Error; err != nil {
+				t.Error(err)
+			}
+		}
+		for _, table := range []any{&model.Event{}, &model.EventBucket{}, &model.AggregateCount{}, &model.Session{}} {
+			if err := clean.Where("tenant_id = ?", tenant.ID).Delete(table).Error; err != nil {
+				t.Error(err)
+			}
+		}
+		if err := clean.Where("id = ?", tenant.ID).Delete(&model.Tenant{}).Error; err != nil {
+			t.Error(err)
+		}
+	}()
+	request(a, "PUT", "/tenants/"+tenant.ID+"/quota", "x-admin-key", admin, map[string]int{"event_limit": 10, "storage_limit": 10000}, nil)
+	request(a, "POST", "/sessions", "x-api-key", key, map[string]string{"tenant_id": tenant.ID}, &session)
+	if session.ID == "" {
+		t.Fatal("session creation failed")
+	}
+	now := time.Now().UnixMilli()
+	event := func(i int) map[string]any {
+		return map[string]any{"event_id": fmt.Sprintf("%s-%d", suffix, i), "session_id": session.ID, "event_name": "replica_failover", "client_ts": now+int64(i), "dims": map[string]any{}, "payload": map[string]any{}}
+	}
+	send := func(r replica, route string, i, accepted int) {
+		t.Helper()
+		var counts struct{ Accepted, Rejected int }
+		request(r, "POST", route, "x-api-key", key, map[string]any{"events": []any{event(i)}}, &counts)
+		if counts.Accepted != accepted || counts.Rejected != 1-accepted {
+			t.Fatalf("event %d on %s: %+v want accepted=%d", i, route, counts, accepted)
+		}
+	}
+	send(a, "/ingest", 0, 1)
+	// Abruptly kill the actual API server after a successful admission.
+	if _, err := docker(ctx, "kill", "--signal", "KILL", a.name); err != nil {
+		t.Fatal(err)
+	}
+	wait("failed replica unavailable", func() bool { return !ready(a) && !grpcReady(a) })
+	wait("surviving replica available", func() bool { return ready(b) && grpcReady(b) })
+	send(b, "/ingest/stream", 0, 0)
+	send(b, "/ingest/stream", 1, 1)
+	count := func(table any) int64 {
+		var n int64
+		if err := db.Model(table).Where("tenant_id = ?", tenant.ID).Count(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	wait("two persisted events", func() bool { return count(&model.Event{}) == 2 })
+	c := start("replacement")
+	wait("replacement ready", func() bool { return ready(c) && grpcReady(c) })
+	send(c, "/ingest", 1, 0)
+	send(c, "/ingest", 2, 1)
+	wait("three persisted events", func() bool { return count(&model.Event{}) == 3 })
+	send(b, "/ingest/stream", 2, 0)
+	if count(&model.IngestReceipt{}) != 3 {
+		t.Fatal("unexpected receipt count")
+	}
+	var queued int64
+	if err := db.Model(&model.PendingStreamEvent{}).Where("event_id LIKE ?", suffix+"-%").Count(&queued).Error; err != nil || queued != 0 {
+		t.Fatalf("pending: %d %v", queued, err)
+	}
+	var persisted model.Session
+	if err := db.First(&persisted, "id = ?", session.ID).Error; err != nil || persisted.EventCount != 3 {
+		t.Fatalf("session count: %d %v", persisted.EventCount, err)
+	}
+	for _, table := range []any{&model.AggregateCount{}, &model.EventBucket{}} {
+		q := db.Model(table).Where("tenant_id = ?", tenant.ID)
+		if _, ok := table.(*model.EventBucket); ok {
+			q = q.Where("bucket = ?", "minute")
+		}
+		var n int64
+		if err := q.Select("COALESCE(SUM(count),0)").Scan(&n).Error; err != nil || n != 3 {
+			t.Fatalf("%T total: %d %v", table, n, err)
+		}
+	}
+	var usage int64
+	if err := db.Raw("SELECT COALESCE(SUM(event_count),0) FROM public.eye_monthly_event_usage WHERE tenant_id = ?", tenant.ID).Scan(&usage).Error; err != nil || usage != 3 {
+		t.Fatalf("materialized usage: %d %v", usage, err)
+	}
+	for _, r := range []replica{b, c} {
+		var result []json.RawMessage
+		request(r, "GET", "/query?tenant_id="+url.QueryEscape(tenant.ID), "x-admin-key", admin, nil, &result)
+		if len(result) != 3 {
+			t.Fatalf("%s query returned %d events", r.name, len(result))
+		}
+	}
+	t.Log("INGEST_REPLICA_FAILOVER killed=1 surviving=1 replacement=1 persisted=3 receipts=3 pending=0")
+}
