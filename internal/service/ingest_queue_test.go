@@ -246,3 +246,42 @@ func TestIngestQueueOldestPendingIgnoresQuarantine(t *testing.T) {
 	var quarantined int64
 	if err := db.Model(&model.PendingStreamEvent{}).Where("decode_error IS NOT NULL").Count(&quarantined).Error; err != nil || quarantined != 1 { t.Fatalf("quarantine count: %d %v", quarantined, err) }
 }
+
+func TestIngestQueueBatchCoalescesCountersAndNotifiesAfterCommit(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil { t.Fatal(err) }
+	pool, err := db.DB()
+	if err != nil { t.Fatal(err) }
+	defer pool.Close()
+	if err := db.AutoMigrate(&model.PendingStreamEvent{}, &model.Event{}, &model.Session{}, &model.EventBucket{}, &model.AggregateCount{}); err != nil { t.Fatal(err) }
+	for _, session := range []model.Session{{ID: "a", TenantID: "tenant-a"}, {ID: "b", TenantID: "tenant-b"}} {
+		if err := db.Create(&session).Error; err != nil { t.Fatal(err) }
+	}
+	hub := NewLiveSessionHub()
+	q := &IngestQueue{DB: db, Sessions: hub}
+	var events []*model.Event
+	for i, tenant := range []string{"tenant-a", "tenant-a", "tenant-a", "tenant-b", "tenant-b", "tenant-a"} {
+		sid := "a"
+		if tenant == "tenant-b" { sid = "b" }
+		event := &model.Event{EventID: fmt.Sprintf("batch-%d", i), SessionID: sid, TenantID: tenant, EventName: "click", Dims: "{}", IngestTS: time.Now(), ClientTS: 1000}
+		events = append(events, event)
+		if accepted, err := q.Enqueue([]*model.Event{event}, i != 2); err != nil || len(accepted) != 1 { t.Fatalf("enqueue %d: %v", i, err) }
+	}
+	// A persisted legacy row must be removed from the queue without
+	// incrementing counters or publishing another notification.
+	duplicate := &model.Event{EventID: "duplicate", SessionID: "a", TenantID: "tenant-a", EventName: "click", Dims: "{}", IngestTS: time.Now()}
+	if err := db.Create(duplicate).Error; err != nil { t.Fatal(err) }
+	if _, err := q.Enqueue([]*model.Event{duplicate}, true); err != nil { t.Fatal(err) }
+	if processed, err := q.drainBatch(context.Background(), 50); err != nil || processed != 7 { t.Fatalf("drain %d: %v", processed, err) }
+	for _, tc := range []struct{sid, tenant string; total, aggregate int64}{{"a", "tenant-a", 4, 3}, {"b", "tenant-b", 2, 2}} {
+		var session model.Session
+		if err := db.First(&session, "id = ?", tc.sid).Error; err != nil || session.EventCount != tc.total { t.Fatalf("session %+v: %v", session, err) }
+		if got, err := GetAggregateCount(db, tc.tenant, "click", "{}"); err != nil || got != tc.aggregate { t.Fatalf("aggregate %d: %v", got, err) }
+		if snap := hub.Snapshot(tc.sid); snap == nil || snap.EventCount != tc.total { t.Fatalf("snapshot: %+v", snap) }
+		if got := hub.EventSnapshot(tc.sid, 100); int64(len(got)) != tc.total { t.Fatalf("notification count %d", len(got)) }
+		var bucket model.EventBucket
+		if err := db.Where("tenant_id = ? AND event_name = ? AND bucket = ? AND bucket_start = ?", tc.tenant, "click", "minute", 0).First(&bucket).Error; err != nil || bucket.Count != tc.total { t.Fatalf("bucket %+v: %v", bucket, err) }
+	}
+	var pending int64
+	if err := db.Model(&model.PendingStreamEvent{}).Count(&pending).Error; err != nil || pending != 0 { t.Fatalf("pending %d: %v", pending, err) }
+}

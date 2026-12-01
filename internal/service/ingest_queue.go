@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"sort"
 	"sync/atomic"
 	"time"
 
@@ -203,7 +204,6 @@ func (q *IngestQueue) drainBatch(ctx context.Context, limit int) (int, error) {
 			skipAggregate = append(skipAggregate, row.SkipAggregate)
 			ids = append(ids, row.EventID)
 		}
-		var newEvents []*model.Event
 		for start := 0; start < len(events); {
 			end := start + 1
 			for end < len(events) && events[end].TenantID == events[start].TenantID {
@@ -213,27 +213,38 @@ func (q *IngestQueue) drainBatch(ctx context.Context, limit int) (int, error) {
 			if err != nil {
 				return err
 			}
+			var newEvents, aggregateEvents []*model.Event
 			for i := start; i < end; i++ {
 				event := events[i]
 				if !inserted[event.EventID] {
 					continue
 				}
 				newEvents = append(newEvents, event)
-				session, err := updateQueuedEventCounts(tx, event, skipAggregate[i])
-				if err != nil {
-					return fmt.Errorf("update counts for pending event %q: %w", event.EventID, err)
+				if !skipAggregate[i] {
+					aggregateEvents = append(aggregateEvents, event)
 				}
-				if session != nil {
-					notifications = append(notifications, notification{event, session})
+			}
+			if err := upsertQueuedAggregates(tx, aggregateEvents); err != nil {
+				return err
+			}
+			sessions, err := updateQueuedSessions(tx, events[start].TenantID, newEvents)
+			if err != nil {
+				return err
+			}
+			if q.Sessions != nil {
+				for _, event := range newEvents {
+					if session := sessions[event.SessionID]; session != nil {
+						notifications = append(notifications, notification{event, session})
+					}
 				}
+			}
+			if err := UpsertEventBuckets(tx, newEvents...); err != nil {
+				return err
 			}
 			start = end
 		}
 		if len(ids) == 0 {
 			return nil
-		}
-		if err := UpsertEventBuckets(tx, newEvents...); err != nil {
-			return err
 		}
 		return tx.Delete(&model.PendingStreamEvent{}, "event_id IN ?", ids).Error
 	})
@@ -241,8 +252,12 @@ func (q *IngestQueue) drainBatch(ctx context.Context, limit int) (int, error) {
 		return 0, err
 	}
 	if q.Sessions != nil {
+		published := make(map[*model.Session]bool)
 		for _, item := range notifications {
-			q.Sessions.Update(item.session)
+			if !published[item.session] {
+				q.Sessions.Update(item.session)
+				published[item.session] = true
+			}
 			q.Sessions.AddEvent(item.event.SessionID, item.event)
 		}
 	}
@@ -284,17 +299,72 @@ func (q *IngestQueue) insertEvents(tx *gorm.DB, events []*model.Event) (map[stri
 	return inserted, nil
 }
 
+// upsertQueuedAggregates combines duplicate keys into one row before the
+// upsert (PostgreSQL disallows updating the same conflict target twice).
+func upsertQueuedAggregates(tx *gorm.DB, events []*model.Event) error {
+	if len(events) == 0 {
+		return nil
+	}
+	type key struct { tenant, name, dims string }
+	counts := make(map[key]int64)
+	for _, event := range events {
+		counts[key{event.TenantID, event.EventName, event.Dims}]++
+	}
+	rows := make([]model.AggregateCount, 0, len(counts))
+	now := time.Now().Unix()
+	for k, count := range counts {
+		rows = append(rows, model.AggregateCount{TenantID: k.tenant, EventName: k.name, DimsKey: k.dims, Count: count, UpdatedAt: now})
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if a.TenantID != b.TenantID { return a.TenantID < b.TenantID }
+		if a.EventName != b.EventName { return a.EventName < b.EventName }
+		return a.DimsKey < b.DimsKey
+	})
+	return tx.Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "tenant_id"}, {Name: "event_name"}, {Name: "dims_key"}},
+		DoUpdates: clause.Assignments(map[string]any{
+			"count": gorm.Expr("aggregate_counts.count + excluded.count"),
+			"updated_at": gorm.Expr("excluded.updated_at"),
+		}),
+	}).Create(&rows).Error
+}
+
+// updateQueuedSessions increments each affected session once per tenant
+// group. Ordering session IDs also reduces lock-order inversions.
+func updateQueuedSessions(tx *gorm.DB, tenantID string, events []*model.Event) (map[string]*model.Session, error) {
+	counts := make(map[string]int64)
+	for _, event := range events {
+		if event.SessionID != "" {
+			counts[event.SessionID]++
+		}
+	}
+	ids := make([]string, 0, len(counts))
+	for id := range counts { ids = append(ids, id) }
+	sort.Strings(ids)
+	sessions := make(map[string]*model.Session, len(ids))
+	now := time.Now()
+	for _, id := range ids {
+		var session model.Session
+		result := tx.Model(&session).Clauses(clause.Returning{}).
+			Where("id = ? AND tenant_id = ?", id, tenantID).
+			Updates(map[string]any{"event_count": gorm.Expr("event_count + ?", counts[id]), "last_seen": now})
+		if result.Error != nil {
+			return nil, result.Error
+		}
+		if result.RowsAffected > 0 {
+			sessions[id] = &session
+		}
+	}
+	return sessions, nil
+}
+
 func updateQueuedEventCounts(tx *gorm.DB, event *model.Event, skipAggregate bool) (*model.Session, error) {
 	if !skipAggregate {
-		if err := UpsertAggregateCount(tx, event.TenantID, event.EventName, event.Dims); err != nil {
+		if err := upsertQueuedAggregates(tx, []*model.Event{event}); err != nil {
 			return nil, err
 		}
 	}
-	var session model.Session
-	result := tx.Model(&session).Clauses(clause.Returning{}).Where("id = ? AND tenant_id = ?", event.SessionID, event.TenantID).
-		Updates(map[string]any{"event_count": gorm.Expr("event_count + 1"), "last_seen": time.Now()})
-	if result.Error == nil && result.RowsAffected == 0 {
-		return nil, nil
-	}
-	return &session, result.Error
+	sessions, err := updateQueuedSessions(tx, event.TenantID, []*model.Event{event})
+	return sessions[event.SessionID], err
 }
