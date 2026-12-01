@@ -13,7 +13,9 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const ingestQueueBatchSize = 10
+const ingestQueueBatchSize = 50
+const ingestQueueMaxPerDrain = 500
+const ingestQueueDrainSoftBudget = 2 * time.Second
 const ingestQueueDrainTimeout = 10 * time.Second
 const ingestQueueReadinessMaxAge = 30 * time.Second
 
@@ -92,6 +94,20 @@ func (q *IngestQueue) Run(ctx context.Context, logger *slog.Logger) {
 	}
 }
 
+// ingestQueueDrainLimit preserves the ten-percent drain policy, while bounding
+// each cycle independently of the size of the backlog.
+func ingestQueueDrainLimit(depth int64) int64 {
+	if depth <= 0 {
+		return 0
+	}
+	// Avoid overflow when rounding a very large count upwards.
+	limit := depth / 10
+	if depth % 10 != 0 {
+		limit++
+	}
+	return min(limit, ingestQueueMaxPerDrain)
+}
+
 func (q *IngestQueue) Drain(ctx context.Context) (err error) {
 	defer func() {
 		if err != nil || ctx.Err() != nil {
@@ -106,7 +122,16 @@ func (q *IngestQueue) Drain(ctx context.Context) (err error) {
 		return err
 	}
 	q.depth.Store(depth)
-	for remaining := (depth + 9) / 10; remaining > 0; {
+	started := time.Now()
+	for remaining := ingestQueueDrainLimit(depth); remaining > 0; {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// Yield between committed batches instead of exhausting the worker's
+		// hard timeout during a large backlog. The next cycle resumes safely.
+		if time.Since(started) >= ingestQueueDrainSoftBudget {
+			break
+		}
 		processed, err := q.drainBatch(ctx, int(min(remaining, ingestQueueBatchSize)))
 		if err != nil {
 			return err
@@ -239,7 +264,7 @@ func updateQueuedEventCounts(tx *gorm.DB, event *model.Event, skipAggregate bool
 		}
 	}
 	var session model.Session
-	result := tx.Model(&session).Clauses(clause.Returning{}).Where("id = ?", event.SessionID).
+	result := tx.Model(&session).Clauses(clause.Returning{}).Where("id = ? AND tenant_id = ?", event.SessionID, event.TenantID).
 		Updates(map[string]any{"event_count": gorm.Expr("event_count + 1"), "last_seen": time.Now()})
 	if result.Error == nil && result.RowsAffected == 0 {
 		return nil, nil
