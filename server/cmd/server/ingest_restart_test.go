@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"syscall"
 	"regexp"
 	"testing"
 	"time"
@@ -57,6 +60,24 @@ func TestPostgresRestartDrainChild(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	_, worker := restartTestWorker(t, ctx)
+	// Optional crash mode: notify the parent only after all drain writes
+	// and pending deletion have executed inside the still-open transaction.
+	if marker := os.Getenv("EYE_TEST_DRAIN_CRASH_MARKER"); marker != "" {
+		if err := worker.DB.Callback().Delete().After("gorm:delete").Before("gorm:commit_or_rollback_transaction").Register("eye:test_process_crash", func(tx *gorm.DB) {
+			if tx.Error != nil || tx.Statement.Table != "pending_stream_events" {
+				return
+			}
+			if err := os.WriteFile(marker, []byte("uncommitted"), 0600); err != nil {
+				tx.AddError(err)
+				return
+			}
+			// If the parent fails to kill us, roll back rather than commit.
+			<-ctx.Done()
+			tx.AddError(ctx.Err())
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := worker.Drain(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +99,7 @@ func TestPostgresIngestDatabaseRestart(t *testing.T) {
 		os.Getenv("RUNTIME_DATABASE_URL") == "" || os.Getenv("INGEST_DATABASE_URL") == "" {
 		t.Fatal("restart fixture requires exact container ID and scoped database URLs")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 	runtime, worker := restartTestWorker(t, ctx)
 	pool, err := runtime.DB()
@@ -111,13 +132,13 @@ func TestPostgresIngestDatabaseRestart(t *testing.T) {
 		}
 	}()
 	db := runtime.WithContext(ctx)
-	if err := db.Create(&model.Tenant{ID: id, Name: id, MonthlyEventLimit: 5, MonthlyStorageLimit: 20}).Error; err != nil {
+	if err := db.Create(&model.Tenant{ID: id, Name: id, MonthlyEventLimit: 7, MonthlyStorageLimit: 28}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&model.Session{ID: id, TenantID: id}).Error; err != nil {
 		t.Fatal(err)
 	}
-	events := make([]*model.Event, 4)
+	events := make([]*model.Event, 6)
 	for i := range events {
 		key := fmt.Sprintf("%s-%d", id, i)
 		events[i] = &model.Event{EventID: key, ContentHash: key, TenantID: id, SessionID: id,
@@ -245,7 +266,7 @@ func TestPostgresIngestDatabaseRestart(t *testing.T) {
 	verify(3, 0)
 	admit(events[:3], 0)
 	// The original worker and its existing pool can also rejoin.
-	admit(events[3:], 1)
+	admit(events[3:4], 1)
 	if err := worker.Drain(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -254,4 +275,92 @@ func TestPostgresIngestDatabaseRestart(t *testing.T) {
 	}
 	verify(4, 0)
 	t.Log("INGEST_DATABASE_RESTART persisted_before=1 recovered_pending=2 rejoined_events=1 pending=0 duplicate_admissions=0")
+
+	// Crash a separate worker while its drain transaction is open.
+	// Kill only the exact subprocess launched by this test, never a
+	// production server or a process located by name.
+	admit(events[4:], 2)
+	verify(4, 2)
+	marker := filepath.Join(t.TempDir(), "drain-paused")
+	crashCtx, stopCrash := context.WithTimeout(ctx, 15*time.Second)
+	defer stopCrash()
+	crashing := exec.CommandContext(crashCtx, exe, "-test.run=^TestPostgresRestartDrainChild$", "-test.v", "-test.count=1", "-test.timeout=25s")
+	crashing.Env = append(os.Environ(), "EYE_TEST_RESTART_CHILD=1", "EYE_TEST_DRAIN_CRASH_MARKER="+marker)
+	if err := crashing.Start(); err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() { result <- crashing.Wait(); close(result) }()
+	defer func() {
+		_ = crashing.Process.Kill()
+		<-result
+	}()
+	for {
+		data, err := os.ReadFile(marker)
+		if err == nil && string(data) == "uncommitted" {
+			break
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-result:
+			t.Fatalf("child exited before crash point: %v", err)
+		case <-crashCtx.Done():
+			t.Fatal("child did not reach the uncommitted drain")
+		case <-time.After(25*time.Millisecond):
+		}
+	}
+	verify(4, 2)
+	if err := worker.Drain(crashCtx); err != nil {
+		t.Fatal(err)
+	}
+	verify(4, 2) // survivor skipped rows locked by the child
+	if err := crashing.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-result:
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			t.Fatalf("expected killed process, got %v", err)
+		}
+		status, ok := exit.Sys().(syscall.WaitStatus)
+		if !ok || !status.Signaled() || status.Signal() != syscall.SIGKILL {
+			t.Fatalf("unexpected child exit: %v", err)
+		}
+	case <-crashCtx.Done():
+		t.Fatal("child did not exit after kill")
+	}
+	verify(4, 2)
+	admit(events[4:], 0)
+	// The server may take a moment to notice the closed connection
+	// and release its row locks. Do not rely on a fixed sleep.
+	for {
+		if err := worker.Drain(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var remaining int64
+		if err := db.Model(&model.PendingStreamEvent{}).Where("event_id LIKE ?", id+"-%").Count(&remaining).Error; err != nil {
+			t.Fatal(err)
+		}
+		if remaining == 0 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("queue did not recover after process death")
+		case <-time.After(50*time.Millisecond):
+		}
+	}
+	verify(6, 0)
+	admit(events, 0)
+	if err := worker.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.CheckReady(ctx); err != nil {
+		t.Fatal(err)
+	}
+	verify(6, 0)
+	t.Log("INGEST_PROCESS_CRASH signal=SIGKILL recovered_pending=2 pending=0 duplicate_admissions=0")
 }
