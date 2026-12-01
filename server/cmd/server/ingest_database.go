@@ -69,6 +69,11 @@ func openIngestDatabase(ctx context.Context, runtime *gorm.DB, cfg *config.Confi
 		if err:=db.WithContext(ctx).Raw("SELECT has_column_privilege(current_user, 'tenants', ?, 'SELECT')",column).Scan(&allowed).Error;err!=nil { closePool();return nil,nil,err }
 		if !allowed { closePool();return nil,nil,fmt.Errorf("ingestion role cannot read tenants.%s",column) }
 	}
+	for _, signature := range []string{"public.eye_verify_tenant_key(text,text)", "public.eye_authenticate_ingest(jsonb,text)"} {
+		var allowed bool
+		if err:=db.WithContext(ctx).Raw("SELECT COALESCE(has_function_privilege(current_user, to_regprocedure(?), 'EXECUTE'), false)",signature).Scan(&allowed).Error;err!=nil { closePool();return nil,nil,err }
+		if !allowed { closePool();return nil,nil,fmt.Errorf("ingestion role missing authentication bootstrap function %s; re-run ingest-role.sql",signature) }
+	}
 	return db,closePool,nil
 }
 
