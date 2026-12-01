@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,7 +31,7 @@ func TestPostgresIngestQueueCounters(t *testing.T) {
 	appPool, err := app.DB()
 	if err != nil { t.Fatal(err) }
 	defer appPool.Close()
-	appPool.SetMaxOpenConns(1)
+	appPool.SetMaxOpenConns(4)
 	prefix := uuid.NewString()
 	tenants := []string{prefix+"-a", prefix+"-b"}
 	sessions := []string{prefix+"-sa", prefix+"-sb"}
@@ -52,17 +53,54 @@ func TestPostgresIngestQueueCounters(t *testing.T) {
 		for i := 0; i < 50; i++ {
 			events = append(events, &model.Event{EventID: ids[group*50+i], TenantID: tenant, SessionID: sessions[group], EventName: "click", Dims: "{}", Payload: "{}", ClientTS: 1000, IngestTS: now})
 		}
-		if accepted, err := q.Enqueue(events, group == 0); err != nil || len(accepted) != 50 { t.Fatalf("enqueue: %d %v", len(accepted), err) }
+		// Concurrent retries must not over-report acceptance.
+		type result struct { count int; err error }
+		results := make(chan result, 4)
+		var producers sync.WaitGroup
+		for i := 0; i < 4; i++ {
+			producers.Add(1)
+			go func() {
+				defer producers.Done()
+				accepted, err := q.Enqueue(events, group == 0)
+				results <- result{len(accepted), err}
+			}()
+		}
+		producers.Wait()
+		close(results)
+		total := 0
+		for result := range results {
+			if result.err != nil { t.Fatal(result.err) }
+			total += result.count
+		}
+		if total != 50 { t.Fatalf("concurrent accepted count: %d", total) }
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	start := time.Now()
-	for i := 0; i < 100; i++ {
-		if err := q.Drain(ctx); err != nil { t.Fatal(err) }
-		if q.Depth() == 0 { break }
+	// Independent workers share the durable queue via SKIP LOCKED.
+	results := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			worker := &service.IngestQueue{DB: app, SetTenantContext: storage.SetTenantContext}
+			for j := 0; j < 100; j++ {
+				if err := worker.Drain(ctx); err != nil { results <- err; return }
+				var pending int64
+				if err := owner.WithContext(ctx).Model(&model.PendingStreamEvent{}).Where("event_id IN ?", ids).Count(&pending).Error; err != nil { results <- err; return }
+				if pending == 0 { results <- nil; return }
+				select {
+				case <-ctx.Done(): results <- ctx.Err(); return
+				case <-time.After(5*time.Millisecond):
+				}
+			}
+			results <- fmt.Errorf("queue did not drain within cycle limit")
+		}()
 	}
-	if q.Depth() != 0 { t.Fatalf("queue did not drain: %d", q.Depth()) }
-	t.Logf("Drained 100 events with PostgreSQL and RLS in %s (includes repeated drain calls, excludes enqueue)", time.Since(start))
+	var workerErr error
+	for i := 0; i < 2; i++ {
+		if err := <-results; err != nil { workerErr = err }
+	}
+	if workerErr != nil { t.Fatal(workerErr) }
+	t.Logf("Drained 100 events with PostgreSQL and RLS using two workers in %s (excludes enqueue)", time.Since(start))
 	for i, tenant := range tenants {
 		if err := app.Transaction(func(tx *gorm.DB) error {
 			if err := storage.SetTenantContext(tx, tenant); err != nil { return err }
