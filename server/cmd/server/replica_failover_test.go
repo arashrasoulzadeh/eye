@@ -294,7 +294,8 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 	queryStream(a, []int{0})
 	// Admit another event immediately before the crash; the surviving
 	// replica must recover it whether or not its drain has committed.
-	send(a, "/ingest", 3, 1)
+	// Admit through the aggregate-producing route before the crash.
+	send(a, "/ingest/stream", 3, 1)
 	// Abruptly kill the actual API server after a successful admission.
 	if _, err := docker(ctx, "kill", "--signal", "KILL", a.name); err != nil {
 		t.Fatal(err)
@@ -302,7 +303,8 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 	wait("failed replica unavailable", func() bool { return !ready(a) && !grpcReady(a) })
 	wait("surviving replica available", func() bool { return ready(b) && grpcReady(b) })
 	send(b, "/ingest/stream", 0, 0)
-	send(b, "/ingest/stream", 3, 0)
+	// Changing routes on retry must not change the original aggregate decision.
+	send(b, "/ingest", 3, 0)
 	send(b, "/ingest/stream", 1, 1)
 	count := func(table any) int64 {
 		var n int64
@@ -332,12 +334,16 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 	}
 	for _, table := range []any{&model.AggregateCount{}, &model.EventBucket{}} {
 		q := db.Model(table).Where("tenant_id = ?", tenant.ID)
+		// Only events 1 and 3 were originally admitted through /ingest/stream.
+		// /ingest intentionally skips AggregateCount, but both routes maintain buckets.
+		want := int64(2)
 		if _, ok := table.(*model.EventBucket); ok {
 			q = q.Where("bucket = ?", "minute")
+			want = 4
 		}
 		var n int64
-		if err := q.Select("COALESCE(SUM(count),0)").Scan(&n).Error; err != nil || n != 4 {
-			t.Fatalf("%T total: %d %v", table, n, err)
+		if err := q.Select("COALESCE(SUM(count),0)").Scan(&n).Error; err != nil || n != want {
+			t.Fatalf("%T total: got %d want %d: %v", table, n, want, err)
 		}
 	}
 	var usage int64
@@ -352,5 +358,5 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 			t.Fatalf("%s query returned %d events", r.name, len(result))
 		}
 	}
-	t.Log("INGEST_REPLICA_FAILOVER killed=1 surviving=1 replacement=1 persisted=4 receipts=4 pending=0 grpc_query_stream=true")
+	t.Log("INGEST_REPLICA_FAILOVER killed=1 surviving=1 replacement=1 persisted=4 receipts=4 aggregate_count=2 bucket_count=4 pending=0 grpc_query_stream=true")
 }
