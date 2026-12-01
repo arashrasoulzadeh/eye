@@ -12,7 +12,15 @@ import (
 )
 
 func newAggregatorTestDB(t *testing.T) *gorm.DB {
-	db, _ := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil { t.Fatal(err) }
+	pool, err := db.DB()
+	if err != nil { t.Fatal(err) }
+	// SQLite in-memory schemas belong to a single connection.
+	pool.SetMaxOpenConns(1)
+	pool.SetMaxIdleConns(1)
+	t.Cleanup(func() { _ = pool.Close() })
 	if err := db.AutoMigrate(&model.Aggregation{}, &model.Event{}); err != nil {
 		t.Fatal(err)
 	}

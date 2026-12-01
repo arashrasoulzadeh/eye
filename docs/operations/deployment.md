@@ -24,4 +24,4 @@ Run deploy/backup/postgres-backup.sh daily and restore-drill.sh monthly against 
 
 Use a non-owner database role. Enable PostgreSQL RLS only after tenant-context integration tests pass. Verify health, authenticated session creation, ingestion and metrics after deployment. Configure Prometheus rules and Alertmanager receivers.
 
-Use `/healthz` for process liveness and `/readyz` for database readiness. The readiness check returns HTTP 503 when the database cannot respond within two seconds; it does not expose database error details. A successful readiness response does not establish broker or ingestion health.
+Use `/healthz` for process liveness and `/readyz` for database and durable ingestion-worker readiness. Readiness returns HTTP 503 if the database cannot respond within two seconds or if the worker has failed its last drain or has not successfully drained within 30 seconds. Each worker drain is limited to 10 seconds. An idle queue is healthy; backlog size and end-to-end ingestion latency must be monitored separately. The API server currently uses the database-backed queue for both ingestion routes, not the optional Redis stream implementation.
