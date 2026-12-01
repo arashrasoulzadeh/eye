@@ -229,7 +229,7 @@ func main() {
 	mux.Handle("/settings", adminAuth(&handler.SettingsHandler{Svc: settingsSvc}))
 	liveLimiter := &service.LiveRateLimiter{Provider: settingsSvc}
 
-	ingestQueue := &service.IngestQueue{DB: db, SetTenantContext: svc.SetTenantContext, Sessions: liveSessions}
+	ingestQueue := &service.IngestQueue{DB: db, SetTenantContext: svc.SetTenantContext, Sessions: liveSessions, MinPerDrain: cfg.IngestDrainMinEvents}
 	queuedIngest := *svc
 	queuedIngest.Queue = ingestQueue
 	ih := &handler.IngestHandler{Svc: &queuedIngest, Sampler: sampler, Limiter: liveLimiter}
