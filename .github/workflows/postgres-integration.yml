@@ -67,6 +67,7 @@ jobs:
         run: |
           set -o pipefail
           go test ./tests/server -run '^TestPostgresIngestSustainedLoad$' -v -count=1 -timeout=3m | tee postgres-ingest-load.txt
+          INGEST_DRAIN_MIN_EVENTS=250 go test ./tests/server -run '^TestPostgresIngestSustainedLoad$' -v -count=1 -timeout=3m | tee -a postgres-ingest-load.txt
           go test ./internal/storage -run '^TestPostgresReceiptCleanupCapacity$' -v -count=1 -timeout=2m | tee -a postgres-ingest-load.txt
           grep -E 'INGEST_LOAD|RECEIPT_CLEANUP' postgres-ingest-load.txt >> "$GITHUB_STEP_SUMMARY"
         env:
