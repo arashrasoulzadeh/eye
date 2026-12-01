@@ -177,3 +177,17 @@ func TestIngestReceiptRetentionConfiguration(t *testing.T) {
 		})
 	}
 }
+
+func TestIngestDrainMinEventsConfiguration(t *testing.T) {
+	for _, tc := range []struct{ value string; want int; invalid bool }{
+		{"", 0, false}, {"0", 0, false}, {"250", 250, false}, {"500", 500, false}, {"-1", 0, true}, {"501", 0, true}, {"invalid", 0, true},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			t.Setenv("INGEST_DRAIN_MIN_EVENTS", tc.value)
+			cfg, err := Load()
+			if tc.invalid { if err == nil { t.Fatal("invalid drain floor accepted") }; return }
+			if err != nil { t.Fatal(err) }
+			if cfg.IngestDrainMinEvents != tc.want { t.Fatalf("floor=%d want %d", cfg.IngestDrainMinEvents, tc.want) }
+		})
+	}
+}
