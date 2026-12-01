@@ -133,3 +133,59 @@ func TestPostgresScopedIngestPreflight(t *testing.T) {
 	if err:=runtime.First(&stored,"event_id = ?",prefix+"-regular").Error;err!=nil { t.Fatal(err) }
 	if stored.ExperimentID!=a || stored.Variant!="own" { t.Fatalf("wrong experiment: %s %s",stored.ExperimentID,stored.Variant) }
 }
+
+
+func TestPostgresScopedIngestBootstrap(t *testing.T) {
+	runtimeURL, ingestURL := os.Getenv("RUNTIME_DATABASE_URL"), os.Getenv("INGEST_DATABASE_URL")
+	if runtimeURL=="" || ingestURL=="" { t.Skip("disposable PostgreSQL role fixture required") }
+	ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second)
+	defer cancel()
+	cfg:=&config.Config{DBDriver:"postgres",DBMigrationMode:"external",EnablePostgresRLS:true,DatabaseURL:runtimeURL,IngestDatabaseURL:ingestURL}
+	runtime,err:=storage.OpenDatabase(cfg)
+	if err!=nil { t.Fatal(err) }
+	pool,err:=runtime.DB()
+	if err!=nil { t.Fatal(err) }
+	defer pool.Close()
+	scoped,closeScoped,err:=openIngestDatabase(ctx,runtime,cfg)
+	if err!=nil { t.Fatal(err) }
+	defer closeScoped()
+	admin:=&service.AdminService{Repo:repository.New(runtime),Salt:"test-bootstrap-salt"}
+	auth:=&service.IngestBootstrap{DB:scoped,Salt:admin.Salt}
+	key:="test-bootstrap-key-"+uuid.NewString()
+	a,err:=admin.CreateTenant("bootstrap-a",key)
+	if err!=nil { t.Fatal(err) }
+	defer runtime.Where("id = ?",a.ID).Delete(&model.Tenant{})
+	b,err:=admin.CreateTenant("bootstrap-b",key)
+	if err!=nil { t.Fatal(err) }
+	defer runtime.Where("id = ?",b.ID).Delete(&model.Tenant{})
+	s1,s2,s3:=uuid.NewString(),uuid.NewString(),uuid.NewString()
+	defer runtime.Where("id IN ?",[]string{s1,s2,s3}).Delete(&model.Session{})
+	for _,s:=range []model.Session{{ID:s1,TenantID:a.ID},{ID:s2,TenantID:a.ID},{ID:s3,TenantID:b.ID}} {
+		if err:=runtime.Create(&s).Error;err!=nil { t.Fatal(err) }
+	}
+	if got,ok:=auth.Authenticate(ctx,[]string{s1,s2,s1},key);!ok||got!=a.ID { t.Fatalf("valid batch: %q %v",got,ok) }
+	if !auth.VerifyTenantKey(a.ID,key) { t.Fatal("valid session creation key rejected") }
+	for _,sessions:=range [][]string{{s1,s3},{s1,"missing"},{""},nil} {
+		if got,ok:=auth.Authenticate(ctx,sessions,key);ok||got!="" { t.Fatal("invalid batch authenticated") }
+	}
+	if _,ok:=auth.Authenticate(ctx,[]string{s1},"wrong");ok { t.Fatal("wrong key accepted") }
+	if auth.VerifyTenantKey(a.ID,"wrong") { t.Fatal("wrong session key accepted") }
+	newKey,err:=admin.RotateKey(a.ID)
+	if err!=nil { t.Fatal(err) }
+	if _,ok:=auth.Authenticate(ctx,[]string{s1},key);ok { t.Fatal("old rotated key accepted") }
+	if _,ok:=auth.Authenticate(ctx,[]string{s1},newKey);!ok { t.Fatal("new key rejected") }
+	if err:=runtime.Model(&model.Tenant{}).Where("id = ?",a.ID).Update("api_key_expires_at",time.Now().Add(-time.Hour)).Error;err!=nil { t.Fatal(err) }
+	if auth.VerifyTenantKey(a.ID,newKey) { t.Fatal("expired key accepted") }
+	if _,ok:=auth.Authenticate(ctx,[]string{s1},newKey);ok { t.Fatal("expired batch accepted") }
+	newKey,err=admin.RotateKey(a.ID)
+	if err!=nil { t.Fatal(err) }
+	if err:=admin.RevokeKey(a.ID);err!=nil { t.Fatal(err) }
+	if auth.VerifyTenantKey(a.ID,newKey) { t.Fatal("revoked key accepted") }
+	if _,ok:=auth.Authenticate(ctx,[]string{s1},newKey);ok { t.Fatal("revoked batch accepted") }
+	var hashes []string
+	if err:=scoped.Model(&model.Tenant{}).Pluck("api_key",&hashes).Error;err==nil { t.Fatal("credential hashes readable") }
+	var count int64
+	if err:=scoped.Model(&model.Session{}).Where("id IN ?",[]string{s1,s2,s3}).Count(&count).Error;err!=nil||count!=0 { t.Fatalf("unscoped session visibility: %d %v",count,err) }
+	var allowed bool
+	if err:=runtime.Raw("SELECT has_function_privilege(current_user, 'public.eye_authenticate_ingest(jsonb,text)', 'EXECUTE')").Scan(&allowed).Error;err!=nil||allowed { t.Fatalf("unexpected runtime function privilege: %v %v",allowed,err) }
+}
