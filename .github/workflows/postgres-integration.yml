@@ -90,6 +90,16 @@ jobs:
         env:
           RUNTIME_DATABASE_URL: postgres://eye_runtime:eye-runtime-test@localhost:5432/eye?sslmode=disable
           INGEST_DATABASE_URL: postgres://eye_ingest:eye-ingest-test@localhost:5432/eye?sslmode=disable
+      - name: Measure quota ingestion before tracking triggers
+        run: |
+          set -o pipefail
+          go test ./tests/server -run '^TestPostgresIngestSustainedLoad$' -v -count=1 -timeout=3m | tee postgres-quota-write-cost.txt
+        env:
+          EYE_RUN_INGEST_LOAD: "1"
+          EYE_LOAD_QUOTA_MODE: indexed_baseline
+          INGEST_DRAIN_MIN_EVENTS: "250"
+          DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
+          INGEST_DATABASE_URL: postgres://eye_ingest:eye-ingest-test@localhost:5432/eye?sslmode=disable
       - name: Provision materialized usage and verify idempotence
         run: |
           export PGPASSWORD=test
@@ -104,6 +114,24 @@ jobs:
           DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
           RUNTIME_DATABASE_URL: postgres://eye_runtime:eye-runtime-test@localhost:5432/eye?sslmode=disable
           INGEST_DATABASE_URL: postgres://eye_ingest:eye-ingest-test@localhost:5432/eye?sslmode=disable
+      - name: Measure quota ingestion with tracking triggers
+        run: |
+          set -o pipefail
+          for mode in indexed_triggers materialized; do
+            EYE_LOAD_QUOTA_MODE="$mode" go test ./tests/server -run '^TestPostgresIngestSustainedLoad$' -v -count=1 -timeout=3m | tee -a postgres-quota-write-cost.txt
+          done
+          grep 'INGEST_LOAD quota_mode=' postgres-quota-write-cost.txt >> "$GITHUB_STEP_SUMMARY"
+        env:
+          EYE_RUN_INGEST_LOAD: "1"
+          INGEST_DRAIN_MIN_EVENTS: "250"
+          DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
+          INGEST_DATABASE_URL: postgres://eye_ingest:eye-ingest-test@localhost:5432/eye?sslmode=disable
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: postgres-quota-write-cost
+          path: postgres-quota-write-cost.txt
+          if-no-files-found: ignore
       - name: Measure indexed quota accounting
         run: |
           set -o pipefail

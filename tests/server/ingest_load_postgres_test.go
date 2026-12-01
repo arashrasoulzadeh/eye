@@ -25,6 +25,16 @@ import (
 func TestPostgresIngestSustainedLoad(t *testing.T) {
 	if os.Getenv("EYE_RUN_INGEST_LOAD") != "1" { t.Skip("opt in on a disposable integration database") }
 	ownerURL, appURL := os.Getenv("DATABASE_URL"), os.Getenv("RLS_DATABASE_URL")
+	quotaMode := os.Getenv("EYE_LOAD_QUOTA_MODE")
+	if quotaMode == "" { quotaMode = "disabled" }
+	switch quotaMode {
+	case "disabled":
+	case "indexed_baseline", "indexed_triggers", "materialized":
+		appURL = os.Getenv("INGEST_DATABASE_URL")
+	default: t.Fatalf("unknown quota mode %q",quotaMode)
+	}
+	withQuota := quotaMode != "disabled"
+	materialized := quotaMode == "materialized"
 	if ownerURL == "" || appURL == "" { t.Fatal("both database URLs required") }
 	owner, err := storage.OpenDatabase(&config.Config{DBDriver: "postgres", DatabaseURL: ownerURL})
 	if err != nil { t.Fatal(err) }
@@ -37,6 +47,14 @@ func TestPostgresIngestSustainedLoad(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	defer appPool.Close()
 	appPool.SetMaxOpenConns(8)
+	if materialized {
+		if err:=storage.ValidateMaterializedQuotaUsage(app);err!=nil { t.Fatal(err) }
+	}
+	if withQuota {
+		var tracking bool
+		if err:=owner.Raw("SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('public.events') AND tgname='eye_monthly_event_usage_track' AND tgenabled IN ('O','A'))").Scan(&tracking).Error;err!=nil { t.Fatal(err) }
+		if tracking != (quotaMode != "indexed_baseline") { t.Fatalf("unexpected tracking trigger state for %s: %v",quotaMode,tracking) }
+	}
 	var pending int64
 	if err := owner.Model(&model.PendingStreamEvent{}).Count(&pending).Error; err != nil || pending != 0 { t.Fatalf("load test requires an empty queue: %d %v", pending, err) }
 
@@ -56,8 +74,14 @@ func TestPostgresIngestSustainedLoad(t *testing.T) {
 		for _, table := range []any{&model.Event{}, &model.EventBucket{}, &model.AggregateCount{}, &model.Session{}} {
 			if err := owner.Where("tenant_id IN ?", tenants).Delete(table).Error; err != nil { t.Errorf("cleanup: %v", err) }
 		}
+		if withQuota {
+			if err:=owner.Where("id IN ?",tenants).Delete(&model.Tenant{}).Error;err!=nil { t.Errorf("tenant cleanup: %v",err) }
+		}
 	}()
 	for i := range tenants {
+		if withQuota {
+			if err:=owner.Create(&model.Tenant{ID:tenants[i],Name:tenants[i],MonthlyEventLimit:rounds*batch,MonthlyStorageLimit:rounds*batch*4}).Error;err!=nil { t.Fatal(err) }
+		}
 		if err := owner.Create(&model.Session{ID: sessions[i], TenantID: tenants[i], StartedAt: time.Now(), LastSeen: time.Now()}).Error; err != nil { t.Fatal(err) }
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
@@ -71,10 +95,11 @@ func TestPostgresIngestSustainedLoad(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); worker.Run(ctx, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
 	defer func() { cancel(); <-done }()
-	q := &service.IngestQueue{DB: app.WithContext(ctx), SetTenantContext: storage.SetTenantContext}
+	q := &service.IngestQueue{DB: app.WithContext(ctx), SetTenantContext: storage.SetTenantContext, EnforceQuotas:withQuota, MaterializedQuotaUsage:materialized}
 	latencies := make([]time.Duration, 0, rounds*producers)
 	var maxDepth int64
 	start := time.Now()
+	fixtureIngestTS := start.UTC()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for round := 0; round < rounds; round++ {
@@ -88,10 +113,12 @@ func TestPostgresIngestSustainedLoad(t *testing.T) {
 				events := make([]*model.Event, batch)
 				for j := range events {
 					id := fmt.Sprintf("%s-%d-%d-%d", prefix, round, i, j)
-					events[j] = &model.Event{EventID: id, ContentHash: id, TenantID: tenants[i], SessionID: sessions[i], EventName: "click", Dims: "{}", Payload: "{}", ClientTS: time.Now().UnixMilli(), IngestTS: time.Now()}
+					events[j] = &model.Event{EventID: id, ContentHash: id, TenantID: tenants[i], SessionID: sessions[i], EventName: "click", Dims: "{}", Payload: "{}", ClientTS: time.Now().UnixMilli(), IngestTS: fixtureIngestTS}
 				}
 				begin := time.Now()
-				accepted, err := q.Enqueue(events, true)
+				var accepted []*model.Event
+				var err error
+				if withQuota { accepted,err=q.EnqueueForSessions(events,true) } else { accepted,err=q.Enqueue(events,true) }
 				results <- result{time.Since(begin), len(accepted), err}
 			}()
 		}
@@ -124,7 +151,7 @@ func TestPostgresIngestSustainedLoad(t *testing.T) {
 	// Worker has stopped before verifying final counts or cleaning fixtures.
 	sort.Slice(latencies, func(i,j int) bool { return latencies[i] < latencies[j] })
 	p95 := latencies[(95*len(latencies)+99)/100-1]
-	t.Logf("INGEST_LOAD drain_floor=%d events=%d admission_seconds=%.3f admission_events_per_second=%.2f enqueue_p95_ms=%.3f sampled_peak_pending=%d tail_seconds=%.3f total_seconds=%.3f", floor, expected, admissionElapsed.Seconds(), float64(expected)/admissionElapsed.Seconds(), float64(p95)/float64(time.Millisecond), maxDepth, time.Since(tailStart).Seconds(), time.Since(start).Seconds())
+	t.Logf("INGEST_LOAD quota_mode=%s drain_floor=%d events=%d admission_seconds=%.3f admission_events_per_second=%.2f enqueue_p95_ms=%.3f sampled_peak_pending=%d tail_seconds=%.3f total_seconds=%.3f", quotaMode, floor, expected, admissionElapsed.Seconds(), float64(expected)/admissionElapsed.Seconds(), float64(p95)/float64(time.Millisecond), maxDepth, time.Since(tailStart).Seconds(), time.Since(start).Seconds())
 	for i, tenant := range tenants {
 		if err := app.Transaction(func(tx *gorm.DB) error {
 			if err := storage.SetTenantContext(tx, tenant); err != nil { return err }
@@ -143,4 +170,18 @@ func TestPostgresIngestSustainedLoad(t *testing.T) {
 		}); err != nil { t.Fatal(err) }
 	}
 	if err := owner.Model(&model.IngestReceipt{}).Where("event_id LIKE ?", prefix+"%").Count(&pending).Error; err != nil || pending != expected { t.Fatalf("receipt count %d: %v", pending, err) }
+	if withQuota {
+		for _,tenant:=range tenants {
+			usage,err:=(&service.UsageService{DB:owner}).Current(tenant,fixtureIngestTS)
+			if err!=nil || usage.EventCount!=rounds*batch || usage.StorageBytes!=rounds*batch*4 { t.Fatalf("quota usage: %+v %v",usage,err) }
+			if quotaMode!="indexed_baseline" {
+				var summary struct{ EventCount,StorageBytes int64 }
+				if err:=owner.Raw("SELECT COALESCE(SUM(event_count),0) AS event_count,COALESCE(SUM(storage_bytes),0) AS storage_bytes FROM public.eye_monthly_event_usage WHERE tenant_id = ?",tenant).Scan(&summary).Error;err!=nil { t.Fatal(err) }
+				if summary.EventCount!=rounds*batch || summary.StorageBytes!=rounds*batch*4 { t.Fatalf("summary mismatch: %+v",summary) }
+			}
+		}
+		// Check the exact boundary using the same scoped admission path.
+		overflow:=&model.Event{EventID:prefix+"-overflow",TenantID:tenants[0],SessionID:sessions[0],EventName:"click",Dims:"{}",Payload:"{}",IngestTS:fixtureIngestTS}
+		if got,err:=(&service.IngestQueue{DB:app,SetTenantContext:storage.SetTenantContext,EnforceQuotas:true,MaterializedQuotaUsage:materialized}).EnqueueForSessions([]*model.Event{overflow},true);err!=nil||len(got)!=0 { t.Fatalf("quota overflow: %d %v",len(got),err) }
+	}
 }
