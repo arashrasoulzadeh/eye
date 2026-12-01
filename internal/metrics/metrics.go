@@ -25,13 +25,12 @@ var IngestLatency = prometheus.NewHistogram(prometheus.HistogramOpts{Name: "inge
 // outcome (a rejected event, e.g. a duplicate, is not an error).
 var IngestErrorsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "ingest_errors_total"}, []string{"reason"})
 
-// StreamQueueDepth reports how many messages are currently buffered in the
-// Phase 7 ChannelStream's channel — the in-process substitute for a real
-// broker's queue depth (see internal/service/stream.go). Sampled
-// periodically by a ticker in main.go rather than pushed synchronously,
-// since nothing else needs a live push and a gauge is naturally a sampled
-// value.
-var StreamQueueDepth = prometheus.NewGauge(prometheus.GaugeOpts{Name: "stream_queue_depth"})
+// StreamQueueDepth is the sampled active durable queue depth.
+var StreamQueueDepth = prometheus.NewGauge(prometheus.GaugeOpts{Name: "stream_queue_depth", Help: "Sampled active durable ingestion queue depth."})
+var IngestOldestPending = prometheus.NewGauge(prometheus.GaugeOpts{Name: "eye_ingest_oldest_pending_timestamp_seconds", Help: "Unix timestamp of oldest active queued event, zero for an empty queue."})
+var IngestLastDrain = prometheus.NewGauge(prometheus.GaugeOpts{Name: "eye_ingest_last_successful_drain_timestamp_seconds", Help: "Unix timestamp of last successful durable queue drain on this worker."})
+var IngestWorkerReady = prometheus.NewGauge(prometheus.GaugeOpts{Name: "eye_ingest_worker_ready", Help: "One when the durable ingest worker is ready, otherwise zero."})
+var IngestQuarantinedRows = prometheus.NewGauge(prometheus.GaugeOpts{Name: "eye_ingest_quarantined_rows", Help: "Pending rows excluded from processing due to invalid payload or identity."})
 
 // IngestSampleRate reports the Phase 8 SamplingController's current accept
 // rate (1.0 normally, dropping as StreamQueueDepth rises) so the adaptive
@@ -74,6 +73,9 @@ func RecordHTTPRequest(status int) {
 
 func RefreshDatabaseStats(db *gorm.DB) {
 	var count int64
+	if db.Model(&model.PendingStreamEvent{}).Where("decode_error IS NOT NULL").Count(&count).Error == nil {
+		IngestQuarantinedRows.Set(float64(count))
+	}
 	if db.Model(&model.Event{}).Where("is_aggregated = ?", false).Count(&count).Error == nil {
 		StoredEvents.Set(float64(count))
 	}
@@ -151,5 +153,5 @@ func RefreshDatabaseStats(db *gorm.DB) {
 func HTTPRequestSnapshot() (total, errors int64) { return httpRequests.Load(), httpErrors.Load() }
 
 func Init() {
-	prometheus.MustRegister(IngestTotal, IngestLatency, IngestErrorsTotal, StreamQueueDepth, IngestSampleRate, HTTPRequestDuration, HTTPRequestsTotal, HTTPErrorsTotal, StoredEvents, StoredSessions, StoredTenants, StoredBuckets, IntelligenceProfiles, IntelligenceModels, IntelligenceTrainingRuns, IntelligencePipelineActive, IntelligencePipelineFailed, DatabaseRows, HTTPRouteDuration, MLTrainingExamples, MLTrainingPositiveExamples, MLTrainingNegativeExamples, MLAnomalyScoreAverage, MLPredictionConfidenceAverage, IntelligenceDriftScore, IntelligenceCalibrationError, IntelligenceHealth)
+	prometheus.MustRegister(IngestTotal, IngestLatency, IngestErrorsTotal, StreamQueueDepth, IngestOldestPending, IngestLastDrain, IngestWorkerReady, IngestQuarantinedRows, IngestSampleRate, HTTPRequestDuration, HTTPRequestsTotal, HTTPErrorsTotal, StoredEvents, StoredSessions, StoredTenants, StoredBuckets, IntelligenceProfiles, IntelligenceModels, IntelligenceTrainingRuns, IntelligencePipelineActive, IntelligencePipelineFailed, DatabaseRows, HTTPRouteDuration, MLTrainingExamples, MLTrainingPositiveExamples, MLTrainingNegativeExamples, MLAnomalyScoreAverage, MLPredictionConfidenceAverage, IntelligenceDriftScore, IntelligenceCalibrationError, IntelligenceHealth)
 }
