@@ -155,12 +155,18 @@ func (q *QueryService) Explore(ctx context.Context, tenant, input string, from, 
   rows,err:=tx.Raw("WITH scoped_events AS ("+scope+") SELECT * FROM ("+sql+") AS result LIMIT 1001",params...).Rows()
   if err!=nil{return err};defer rows.Close()
   result.Columns,err=rows.Columns();if err!=nil{return err}
+  // Bound serialized result size as well as row count; large payloads must not fill memory.
+  const maxResultBytes=2*1024*1024
+  resultBytes:=0
   for rows.Next() {
    if len(result.Rows)==1000 {result.Truncated=true;break}
    values:=make([]any,len(result.Columns)); pointers:=make([]any,len(values))
    for i:=range values {pointers[i]=&values[i]}
    if err:=rows.Scan(pointers...);err!=nil{return err}
    for i,v:=range values {if b,ok:=v.([]byte);ok {values[i]=string(b)}}
+   encoded,err:=json.Marshal(values);if err!=nil{return err}
+   if resultBytes+len(encoded)+1>maxResultBytes{result.Truncated=true;break}
+   resultBytes+=len(encoded)+1
    result.Rows=append(result.Rows,values)
   }
   return rows.Err()
@@ -178,14 +184,28 @@ func (q *QueryService) Explore(ctx context.Context, tenant, input string, from, 
   keys:=map[string]bool{}
   err=q.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
    if q.SetTenantContext!=nil {if err:=q.SetTenantContext(tx,tenant);err!=nil{return err}}
-   var events []model.Event
-   if err:=tx.Select("payload","dims").Where("tenant_id = ?",tenant).Order("client_ts DESC").Limit(200).Find(&events).Error;err!=nil{return err}
-   for _,e:=range events {for prefix,raw:=range map[string]string{"payload.":e.Payload,"dims.":e.Dims} {
-    var obj map[string]json.RawMessage
-    if json.Unmarshal([]byte(raw),&obj)!=nil {continue}
-    for key:=range obj {if explorerIdentifier.MatchString(key) && len(key)<=128 {keys[prefix+key]=true}}
-   }}
-   return nil
+   rows,err:=tx.Model(&model.Event{}).Select("payload","dims").Where("tenant_id = ?",tenant).Order("client_ts DESC, event_id DESC").Limit(200).Rows()
+   if err!=nil{return err};defer rows.Close()
+   for rows.Next() {
+    if err:=ctx.Err();err!=nil{return err}
+    var payload,dims *string
+    if err:=rows.Scan(&payload,&dims);err!=nil{return err}
+    for _,field:=range []struct{prefix string;raw *string}{{"payload.",payload},{"dims.",dims}}{
+     if field.raw==nil||len(*field.raw)>262144{continue}
+     var obj map[string]json.RawMessage
+     if json.Unmarshal([]byte(*field.raw),&obj)!=nil{continue}
+     // Retain a deterministic bounded set of the lexicographically first keys.
+     for key:=range obj{
+      if !explorerIdentifier.MatchString(key)||len(key)>128{continue}
+      key=field.prefix+key
+      if keys[key]{continue}
+      if len(keys)<500{keys[key]=true;continue}
+      largest:="";for k:=range keys{if k>largest{largest=k}}
+      if key<largest{delete(keys,largest);keys[key]=true}
+     }
+    }
+   }
+   return rows.Err()
   })
   result:=[]string{}
   for key:=range keys {result=append(result,key)}

@@ -83,10 +83,14 @@ var analyticsSummaryCache = struct{sync.Mutex; entries map[analyticsSummaryCache
 var analyticsSummarySlots = make(chan struct{}, 16)
 
 func (q *QueryService) executeDimensionSummary(ctx context.Context,in DimensionInput)(DimensionResult,error){
- if !in.Summary{return q.analyzeDimensions(ctx,in)}
  ctx,cancel:=context.WithTimeout(ctx,8*time.Second);defer cancel()
- select{case analyticsSummarySlots<-struct{}{}:defer func(){<-analyticsSummarySlots}();case <-ctx.Done():return DimensionResult{},ctx.Err()}
+ if in.Summary {
+  select{case analyticsSummarySlots<-struct{}{}:defer func(){<-analyticsSummarySlots}();case <-ctx.Done():return DimensionResult{},ctx.Err()}
+ }
  if err:=ctx.Err();err!=nil{return DimensionResult{},err}
+ // All dimension reads share the same per-tenant and global budget as SQL and event queries.
+ release,err:=q.acquireExplorerRead(ctx,in.Tenant)
+ if err!=nil{return DimensionResult{},err};defer release()
  return q.analyzeDimensions(ctx,in)
 }
 
@@ -132,11 +136,11 @@ func (q *QueryService) analyzeDimensions(ctx context.Context,in DimensionInput)(
  keys:=map[string]bool{}
  profiles:=map[string]*DimensionProfile{}
  pairKeys:=map[string]bool{};pairs:=map[[2]string]*dimensionPairStats{}
- distinctCount:=0;drillBytes:=0
+ distinctCount:=0;drillBytes:=0;distinctBytes:=0;groupBytes:=0
  err:=q.DB.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
  if q.SetTenantContext!=nil{if err:=q.SetTenantContext(tx,in.Tenant);err!=nil{return err}}
  base:=tx.Model(&model.Event{}).Where("tenant_id = ? AND client_ts >= ? AND client_ts <= ?",in.Tenant,in.From,in.To)
- if !in.Summary { if err:=base.Session(&gorm.Session{}).Distinct("event_name").Limit(1000).Pluck("event_name",&out.Types).Error;err!=nil{return err} }
+ if !in.Summary { if err:=base.Session(&gorm.Session{}).Distinct("event_name").Order("event_name ASC").Limit(1000).Pluck("event_name",&out.Types).Error;err!=nil{return err} }
  if len(in.Types)>0{base=base.Where("event_name IN ?",in.Types)}
  if in.Summary {
  var summary struct { Events int; Users int64; Sessions int64; IdentifiedEvents int64 }
@@ -151,13 +155,13 @@ func (q *QueryService) analyzeDimensions(ctx context.Context,in DimensionInput)(
   if expr!="" {var grouped []struct{Bucket string; Count int};if err:=base.Select(expr+" AS bucket, COUNT(*) AS count").Group(expr).Order("bucket ASC").Limit(5001).Scan(&grouped).Error;err!=nil{return err};for i,g:=range grouped{if i==5000{out.Truncated=true;break};out.Rows=append(out.Rows,DimensionRow{Group:g.Bucket,Value:float64(g.Count),Count:g.Count});if !in.Summary{out.Matched+=g.Count}};out.Scanned=out.Matched;out.Execution="database";return nil}
  }
  if in.Summary{return nil}
- if in.FullRange && !in.DiscoverCorrelations && in.Group=="@event" && in.Split=="" && in.Operation=="count" && len(in.Filters)==0 && in.FilterKey=="" && in.TimeBucket=="" && in.Correlate=="" && in.DrillGroup==nil {var grouped []struct{EventName string; Count int};if err:=base.Select("event_name, count(*) AS count").Group("event_name").Order("count DESC").Limit(1001).Scan(&grouped).Error;err!=nil{return err};for i,g:=range grouped{if i==1000{out.Truncated=true;break};out.Rows=append(out.Rows,DimensionRow{Group:g.EventName,Value:float64(g.Count),Count:g.Count});out.Matched+=g.Count};out.Scanned=out.Matched;out.Execution="database";return nil}
+ if in.FullRange && !in.DiscoverCorrelations && in.Group=="@event" && in.Split=="" && in.Operation=="count" && len(in.Filters)==0 && in.FilterKey=="" && in.TimeBucket=="" && in.Correlate=="" && in.DrillGroup==nil {var grouped []struct{EventName string; Count int};if err:=base.Select("event_name, count(*) AS count").Group("event_name").Order("count DESC, event_name ASC").Limit(1001).Scan(&grouped).Error;err!=nil{return err};for i,g:=range grouped{if i==1000{out.Truncated=true;break};out.Rows=append(out.Rows,DimensionRow{Group:g.EventName,Value:float64(g.Count),Count:g.Count});out.Matched+=g.Count};out.Scanned=out.Matched;out.Execution="database";return nil}
  if in.FullRange && !in.DiscoverCorrelations && in.Group!="" && in.Group!="@event" && in.Split=="" && !in.Explode && len(in.Filters)==0 && in.FilterKey=="" && in.TimeBucket=="" && in.Correlate=="" && in.DrillGroup==nil && in.Operation=="count" && explorerIdentifier.MatchString(in.Group) {
   var expr string
   if tx.Dialector.Name()=="postgres"{expr="COALESCE(NULLIF(dims, '')::jsonb ->> '"+in.Group+"', '(missing)')"}else if tx.Dialector.Name()=="sqlite"{expr="COALESCE(CAST(json_extract(CASE WHEN json_valid(dims) THEN dims ELSE '{}' END, '$."+in.Group+"') AS TEXT), '(missing)')"}
-  if expr!=""{var grouped []struct{GroupValue string; Count int};if err:=base.Select(expr+" AS group_value, count(*) AS count").Group(expr).Order("count DESC").Limit(1001).Scan(&grouped).Error;err!=nil{return err};for i,g:=range grouped{if i==1000{out.Truncated=true;break};out.Rows=append(out.Rows,DimensionRow{Group:g.GroupValue,Value:float64(g.Count),Count:g.Count});out.Matched+=g.Count};out.Scanned=out.Matched;out.Execution="database";out.Keys=append(out.Keys,in.Group);return nil}
+  if expr!=""{var grouped []struct{GroupValue string; Count int};if err:=base.Select(expr+" AS group_value, count(*) AS count").Group(expr).Order("count DESC, group_value ASC").Limit(1001).Scan(&grouped).Error;err!=nil{return err};for i,g:=range grouped{if i==1000{out.Truncated=true;break};out.Rows=append(out.Rows,DimensionRow{Group:g.GroupValue,Value:float64(g.Count),Count:g.Count});out.Matched+=g.Count};out.Scanned=out.Matched;out.Execution="database";out.Keys=append(out.Keys,in.Group);return nil}
  }
- scan:=base.Select("event_name,dims,client_ts").Order("client_ts DESC");if !in.FullRange{scan=scan.Limit(20001)}else{out.Execution="full_range_stream"}
+ scan:=base.Select("event_name,dims,client_ts").Order("client_ts DESC, event_id DESC");if !in.FullRange{scan=scan.Limit(20001)}else{out.Execution="full_range_stream"}
  rows,err:=scan.Rows();if err!=nil{return err};defer rows.Close()
  for rows.Next(){
  if !in.FullRange&&out.Scanned==20000{out.Truncated=true;break};out.Scanned++;if err:=ctx.Err();err!=nil{return err}
@@ -175,9 +179,9 @@ func (q *QueryService) analyzeDimensions(ctx context.Context,in DimensionInput)(
  if len(groups)*len(splits)>1000{out.Truncated=true;continue}
  if in.DrillGroup!=nil&&len(out.Events)<100{found:=false;for _,g:=range groups{for _,s:=range splits{if g==*in.DrillGroup&&(in.DrillSplit==nil||s==*in.DrillSplit){found=true}}};if found&&drillBytes+len(raw)<=524288{drillBytes+=len(raw);out.Events=append(out.Events,DimensionEvent{Type:typ,Timestamp:ts,Dims:dims})}}
  for _,g:=range groups{for _,s:=range splits{
- k:=[2]string{g,s};b:=buckets[k];if b==nil{if len(buckets)>=5000{out.Truncated=true;continue};b=&bucket{row:DimensionRow{Group:g,Split:s},distinct:map[string]bool{}};buckets[k]=b};b.row.Count++
+ k:=[2]string{g,s};b:=buckets[k];if b==nil{if len(buckets)>=5000||groupBytes+len(g)+len(s)>2*1024*1024{out.Truncated=true;continue};groupBytes+=len(g)+len(s);b=&bucket{row:DimensionRow{Group:g,Split:s}};if in.Operation=="distinct"{b.distinct=map[string]bool{}};buckets[k]=b};b.row.Count++
  if in.Operation=="count"{b.row.Value++;continue};if in.Operation=="missing"{if dims[in.Metric]==nil{b.row.Value++};continue}
- if in.Operation=="distinct"{for _,v:=range dimensionValues(dims[in.Metric],in.Explode){if dims[in.Metric]!=nil&&!b.distinct[v]{if distinctCount<200000{b.distinct[v]=true;distinctCount++}else{out.Truncated=true}}};continue}
+ if in.Operation=="distinct"{for _,v:=range dimensionValues(dims[in.Metric],in.Explode){if dims[in.Metric]!=nil&&!b.distinct[v]{if distinctCount<200000&&distinctBytes+len(v)<=4*1024*1024{b.distinct[v]=true;distinctCount++;distinctBytes+=len(v)}else{out.Truncated=true}}};continue}
  v,ok:=dims[in.Metric].(float64);if !ok{continue};b.n++;b.row.Valid++
  if in.Operation=="stddev"{delta:=v-b.mean;b.mean+=delta/float64(b.n);b.m2+=delta*(v-b.mean)}
  if in.Operation=="median"||in.Operation=="p90"||in.Operation=="p95"||in.Operation=="p99"{if sampleCount<200000{b.samples=append(b.samples,v);sampleCount++}else{out.Truncated=true}}
