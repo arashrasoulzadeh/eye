@@ -157,6 +157,7 @@ jobs:
           for batch in 100 200; do
             EYE_LOAD_BATCH_EVENTS="$batch" go test ./tests/server -run '^TestPostgresIngestSustainedLoad$' -v -count=1 -timeout=3m | tee -a postgres-ingest-capacity.txt
           done
+          EYE_LOAD_BATCH_EVENTS=200 INGEST_DRAIN_ADAPTIVE_MAX_EVENTS=1000 go test ./tests/server -run '^TestPostgresIngestSustainedLoad$' -v -count=1 -timeout=3m | tee -a postgres-ingest-capacity.txt
           grep 'INGEST_LOAD quota_mode=' postgres-ingest-capacity.txt >> "$GITHUB_STEP_SUMMARY"
         env:
           EYE_RUN_INGEST_LOAD: "1"
