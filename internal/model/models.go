@@ -209,6 +209,7 @@ type EventBucket struct {
 // consumed. Payloads and session metadata are deliberately not retained.
 type IngestReceipt struct {
 	EventID string `gorm:"primaryKey"`
+	TenantID string `gorm:"index"`
 	ContentHash *string `gorm:"uniqueIndex"`
 	AcceptedAt time.Time
 }

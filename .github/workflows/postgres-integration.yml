@@ -59,6 +59,11 @@ jobs:
         env:
           DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
           RLS_DATABASE_URL: postgres://eye_app:eye-app-test@localhost:5432/eye?sslmode=disable
+      - name: Tenant erasure and queue coordination
+        run: go test ./tests/server -run '^TestPostgresTenantErasureCoordinatesQueue$' -v -count=1
+        env:
+          DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
+          RLS_DATABASE_URL: postgres://eye_app:eye-app-test@localhost:5432/eye?sslmode=disable
       - name: Durable receipt retention against PostgreSQL
         run: go test ./internal/storage -run '^TestPostgresReceipt(Retention|CleanupSkipsLockedRows)$' -v -count=1
         env:
