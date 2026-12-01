@@ -75,6 +75,10 @@ func payloadByteLengthSQL(db *gorm.DB, column string) string {
 // Indexed metadata lets the database aggregate modern pending rows without
 // retrieving their JSON. Only pre-upgrade/incomplete rows need decoding.
 func currentQueueUsage(tx *gorm.DB,key queueQuotaKey,eventLimit int64,includeBytes bool) (int64,int64,error) {
+	return currentQueueUsageMode(tx,key,eventLimit,includeBytes,false)
+}
+
+func currentQueueUsageMode(tx *gorm.DB,key queueQuotaKey,eventLimit int64,includeBytes,materialized bool) (int64,int64,error) {
 	end:=key.month.AddDate(0,1,0)
 	columns:="CAST(NULL AS TEXT) AS event_id, CAST(NULL AS TEXT) AS payload, CAST(NULL AS TEXT) AS receipt_tenant"
 	rawBytes:="0"
@@ -91,7 +95,15 @@ func currentQueueUsage(tx *gorm.DB,key queueQuotaKey,eventLimit int64,includeByt
 		rawFrom="(SELECT 1 FROM "+rawFrom+" LIMIT ?) bounded_events"
 		args=append(args,eventLimit)
 	}
-	query:="SELECT count(*) AS event_count, "+rawBytes+" AS storage_bytes, "+columns+" FROM "+rawFrom+
+	rawCount:="count(*)"
+	if materialized {
+		if tx.Dialector.Name()!="postgres" { return 0,0,fmt.Errorf("materialized quota requires PostgreSQL") }
+		rawFrom="public.eye_monthly_event_usage WHERE tenant_id = ? AND month_start = ?"
+		args=[]any{key.tenant,key.month.Unix()}
+		rawCount="COALESCE(SUM(event_count),0)"
+		if includeBytes { rawBytes="COALESCE(SUM(storage_bytes),0)" }
+	}
+	query:="SELECT "+rawCount+" AS event_count, "+rawBytes+" AS storage_bytes, "+columns+" FROM "+rawFrom+
 		" UNION ALL SELECT count(*), CASE WHEN MIN(quota_bytes) < 0 THEN -1 ELSE "+pendingBytes+" END, "+columns+
 		" FROM pending_stream_events WHERE quota_tenant_id = ? AND quota_month = ? AND quota_bytes IS NOT NULL"+
 		" UNION ALL SELECT 0, 0, p.event_id, p.payload, COALESCE(r.tenant_id,'') FROM pending_stream_events p LEFT JOIN ingest_receipts r ON r.event_id = p.event_id"+
@@ -129,7 +141,7 @@ func (q *IngestQueue) loadQueueQuota(tx *gorm.DB,key queueQuotaKey) (queueQuota,
 	tenant,err:=loadIngestTenant(tx,key.tenant)
 	if err!=nil { return queueQuota{},err }
 	if tenant.MonthlyEventLimit<=0 && tenant.MonthlyStorageLimit<=0 { return queueQuota{-1,-1},nil }
-	count,bytes,err:=currentQueueUsage(tx,key,tenant.MonthlyEventLimit,tenant.MonthlyStorageLimit>0)
+	count,bytes,err:=currentQueueUsageMode(tx,key,tenant.MonthlyEventLimit,tenant.MonthlyStorageLimit>0,q.MaterializedQuotaUsage)
 	if err!=nil { return queueQuota{},err }
 	return queueQuota{quotaRemaining(tenant.MonthlyEventLimit,count),quotaRemaining(tenant.MonthlyStorageLimit,bytes)},nil
 }
