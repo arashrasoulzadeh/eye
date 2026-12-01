@@ -301,6 +301,13 @@ func main() {
 			case <-ticker.C:
 				depth := ingestQueue.Depth()
 				metrics.StreamQueueDepth.Set(float64(depth))
+				metrics.IngestOldestPending.Set(ingestQueue.OldestPendingUnix())
+				metrics.IngestLastDrain.Set(ingestQueue.LastSuccessfulDrainUnix())
+				ready := 0.0
+				if ingestQueue.CheckReady(queueCtx) == nil {
+					ready = 1
+				}
+				metrics.IngestWorkerReady.Set(ready)
 				metrics.IngestSampleRate.Set(sampler.UpdateRate(depth))
 			case <-statsTicker.C:
 				metrics.RefreshDatabaseStats(db)
