@@ -56,7 +56,7 @@ SELECT
 		return fmt.Errorf("shared runtime requires explicit BYPASSRLS for cross-tenant administrative jobs; use separate tenant-scoped roles for scoped access")
 	}
 	if requireRLS {
-		for _, table := range postgresRLSTables {
+		for _, table := range append(append([]string(nil), postgresRLSTables...), "tenants", "experiment_assignments") {
 			var active bool
 			if err := db.Raw(`SELECT COALESCE((SELECT relrowsecurity FROM pg_class WHERE oid = to_regclass(?)), false)`, table).Scan(&active).Error; err != nil { return err }
 			if !active { return fmt.Errorf("required RLS is not enabled on %s; run migration-only mode", table) }
