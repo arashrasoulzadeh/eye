@@ -23,3 +23,16 @@ GET /query-explorer?tenant_id=... discovers property keys. POST uses admin-user 
 ```json
 {"tenant_id":"example","sql":"SELECT COUNT(*) FROM events","from_ts":0,"to_ts":0}
 ```
+
+## gRPC query checkpoints
+
+`eye.v1.Collector/QueryStream` returns events in ascending `(client_ts, event_id)` order. To continue after an interruption, persist the timestamp and event ID of the last successfully processed event, and reissue the same tenant-scoped query and filters with the following outgoing gRPC metadata:
+
+| Key | Value |
+|---|---|
+| `eye-query-after-client-ts` | Signed decimal Unix milliseconds (including zero). |
+| `eye-query-after-event-id-bin` | Original event ID bytes; use the gRPC client's binary metadata support. |
+
+Both keys must occur exactly once, with a nonempty ID of at most 4096 bytes and a nonempty tenant filter. The resumed query starts strictly after the checkpoint, including when several events share a timestamp or the checkpoint row has been deleted. Before processing any resumed responses, require initial response metadata `eye-query-resume: v1`; an older server may ignore the request metadata and return the entire query. Treat absent acknowledgement as unsupported, not a successful resume.
+
+This is client-managed continuation, not automatic retry or a database snapshot. Events inserted at or before the checkpoint may require a new full query. Persist checkpoints only after downstream processing succeeds; use idempotent downstream processing if checkpoint persistence and processing cannot commit atomically.
