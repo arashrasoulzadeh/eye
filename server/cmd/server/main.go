@@ -56,7 +56,7 @@ func main() {
 		logger.Error("config load failed", "err", err)
 		os.Exit(1)
 	}
-	if err := cfg.ValidateForProduction(); err != nil {
+	if err := cfg.ValidateForProduction(); cfg.DBMigrationMode != "only" && err != nil {
 		logger.Error("invalid production configuration", "err", err)
 		os.Exit(1)
 	}
@@ -71,10 +71,20 @@ func main() {
 		logger.Error("db open failed", "err", err)
 		os.Exit(1)
 	}
-	repo := repository.New(db)
-	if err := repo.Migrate(); err != nil {
-		logger.Error("migrate failed", "err", err)
+	pool, err := db.DB()
+	if err != nil {
+		logger.Error("database pool unavailable", "err", err)
 		os.Exit(1)
+	}
+	defer pool.Close()
+	repo := repository.New(db)
+	if err := prepareDatabase(context.Background(), db, cfg); err != nil {
+		logger.Error("database preparation failed", "err", err)
+		os.Exit(1)
+	}
+	if cfg.DBMigrationMode == "only" {
+		logger.Info("database migrations completed")
+		return
 	}
 	geoIP, err := service.OpenGeoIP(cfg.GeoIPDatabasePath)
 	if err != nil {
@@ -94,18 +104,6 @@ func main() {
 		logger.Error("geoip backfill failed", "err", backfillErr)
 	} else if updated > 0 {
 		logger.Info("geoip sessions backfilled", "updated", updated)
-	}
-	if cfg.DBDriver == "postgres" || cfg.DBDriver == "postgresql" || cfg.DBDriver == "timescale" {
-		if err := storage.ApplyPostgresFeatures(db); err != nil {
-			logger.Error("postgres migrations failed", "err", err)
-			os.Exit(1)
-		}
-		if cfg.EnablePostgresRLS {
-			if err := storage.ApplyPostgresRLS(db); err != nil {
-				logger.Error("postgres RLS migration failed", "err", err)
-				os.Exit(1)
-			}
-		}
 	}
 	adminSvc := &service.AdminService{Repo: repo, Salt: cfg.APIKeySalt, APIKeyTTL: time.Duration(cfg.APIKeyTTLHours) * time.Hour}
 	expSvc := &service.ExperimentService{DB: db}
@@ -362,10 +360,6 @@ func main() {
 	// detection, sampled from the same materialized AggregateCount read
 	// model as the alert job — see anomaly.go's doc comments for why this is
 	// a named simple method, not "ML".
-	if err := db.AutoMigrate(&service.MetricSample{}, &model.AnalyticsView{}); err != nil {
-		logger.Error("migrate failed", "err", err)
-		os.Exit(1)
-	}
 	anomalySvc := service.NewAnomalyService(db)
 	mux.Handle("/anomalies", adminAuth(&handler.AnomaliesHandler{Svc: anomalySvc}))
 	anomalyCtx, cancelAnomaly := context.WithCancel(context.Background())
