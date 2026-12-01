@@ -110,3 +110,35 @@ func TestPostgresSessionErasureCoordinatesQueue(t *testing.T) {
 	if got,err:=q.EnqueueForSessions([]*model.Event{event},true);err!=nil || len(got)!=0 { t.Fatalf("stale admission: %d %v",len(got),err) }
 	if err:=q.Drain(ctx);err!=nil { t.Fatal(err) }
 }
+
+func TestPostgresLiveRevisionInvalidatesRemoteHub(t *testing.T) {
+	ownerURL,appURL:=os.Getenv("DATABASE_URL"),os.Getenv("RLS_DATABASE_URL")
+	if ownerURL=="" || appURL=="" { t.Skip("integration database required") }
+	owner,err:=storage.OpenDatabase(&config.Config{DBDriver:"postgres",DatabaseURL:ownerURL})
+	if err!=nil { t.Fatal(err) }
+	ownerPool,err:=owner.DB()
+	if err!=nil { t.Fatal(err) }
+	defer ownerPool.Close()
+	app,err:=storage.OpenDatabase(&config.Config{DBDriver:"postgres",DatabaseURL:appURL})
+	if err!=nil { t.Fatal(err) }
+	appPool,err:=app.DB()
+	if err!=nil { t.Fatal(err) }
+	defer appPool.Close()
+	ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second)
+	defer cancel()
+	id:=uuid.NewString()
+	session:=&model.Session{ID:id,TenantID:id}
+	if err:=owner.Create(session).Error;err!=nil { t.Fatal(err) }
+	defer owner.Where("id = ?",id).Delete(&model.Session{})
+	remote:=service.NewLiveSessionHub()
+	if err:=remote.ReconcileLiveRevision(ctx,app);err!=nil { t.Fatal(err) }
+	remote.Update(session)
+	remote.AddEvent(id,&model.Event{EventID:id,SessionID:id,TenantID:id})
+	ch,unsub:=remote.SubscribeEvents(id)
+	defer unsub()
+	remote.AddEvent(id,&model.Event{EventID:id,SessionID:id,TenantID:id})
+	if _,err:=(&service.ComplianceService{DB:owner}).EraseSessionContext(ctx,id);err!=nil { t.Fatal(err) }
+	if err:=remote.ReconcileLiveRevision(ctx,app);err!=nil { t.Fatal(err) }
+	if remote.Snapshot(id)!=nil || len(remote.EventSnapshot(id,50))!=0 { t.Fatal("remote hub retained erased data") }
+	if _,ok:=<-ch;ok { t.Fatal("remote subscriber not closed") }
+}
