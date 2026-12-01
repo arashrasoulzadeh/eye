@@ -90,6 +90,20 @@ jobs:
         env:
           RUNTIME_DATABASE_URL: postgres://eye_runtime:eye-runtime-test@localhost:5432/eye?sslmode=disable
           INGEST_DATABASE_URL: postgres://eye_ingest:eye-ingest-test@localhost:5432/eye?sslmode=disable
+      - name: Provision materialized usage and verify idempotence
+        run: |
+          export PGPASSWORD=test
+          psql -h localhost -U eye -d eye -v ON_ERROR_STOP=1 -f deploy/postgres/monthly-usage.sql
+          psql -h localhost -U eye -d eye -v ON_ERROR_STOP=1 -f deploy/postgres/monthly-usage.sql
+          psql -h localhost -U eye -d eye -v ON_ERROR_STOP=1 -f deploy/postgres/runtime-role.sql
+          psql -h localhost -U eye -d eye -v ON_ERROR_STOP=1 -f deploy/postgres/ingest-role.sql
+      - name: Verify materialized monthly usage
+        run: go test ./server/cmd/server -run '^TestPostgresMaterializedMonthlyUsage$' -v -count=1 -timeout=2m
+        env:
+          EYE_TEST_MATERIALIZED_QUOTA: "1"
+          DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
+          RUNTIME_DATABASE_URL: postgres://eye_runtime:eye-runtime-test@localhost:5432/eye?sslmode=disable
+          INGEST_DATABASE_URL: postgres://eye_ingest:eye-ingest-test@localhost:5432/eye?sslmode=disable
       - name: Measure indexed quota accounting
         run: |
           set -o pipefail
@@ -97,6 +111,7 @@ jobs:
           grep 'QUOTA_READ_COST mode=' postgres-quota-cost.txt >> "$GITHUB_STEP_SUMMARY"
         env:
           EYE_RUN_INGEST_LOAD: "1"
+          EYE_TEST_MATERIALIZED_QUOTA: "1"
           RUNTIME_DATABASE_URL: postgres://eye_runtime:eye-runtime-test@localhost:5432/eye?sslmode=disable
           INGEST_DATABASE_URL: postgres://eye_ingest:eye-ingest-test@localhost:5432/eye?sslmode=disable
       - uses: actions/upload-artifact@v4
