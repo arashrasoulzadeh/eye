@@ -87,6 +87,12 @@ func (s *IngestService) ingestForTenant(tenantID string, events []map[string]any
 			queued, accepted, rejected = scoped.prepareIngest(tenantID, events)
 		})
 		if err != nil { return 0,len(events) }
+		// Historical events predating durable receipts still require a
+		// global identity check. Only IDs are read via the runtime pool.
+		var conflicts int
+		queued, conflicts, err = filterHistoricalEventIDs(s.Repo.DB, queued)
+		if err != nil { return 0,len(events) }
+		rejected += conflicts
 	} else {
 		queued, accepted, rejected = s.prepareIngest(tenantID, events)
 	}
@@ -194,7 +200,7 @@ func (s *IngestService) prepareIngest(tenantID string, events []map[string]any) 
 		}
 		if s.TierLimiter != nil {
 			tier := ""
-			if tenant, terr := s.Repo.GetTenant(sess.TenantID); terr == nil {
+			if tenant, terr := loadIngestTenant(s.Repo.DB, sess.TenantID); terr == nil {
 				tier = tenant.Tier
 			}
 			if !s.TierLimiter.Allow(sess.TenantID, tier) {
