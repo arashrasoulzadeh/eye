@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync/atomic"
@@ -27,9 +28,40 @@ type IngestQueue struct {
 	depth            atomic.Int64
 	lastDrainSuccess atomic.Int64
 	drainFailed      atomic.Bool
+	oldestPending    atomic.Int64
 }
 
 func (q *IngestQueue) Depth() int { return int(q.depth.Load()) }
+
+// OldestPendingUnix returns the oldest active queued row observed at the
+// last successful drain, or zero when no active rows remain.
+func (q *IngestQueue) OldestPendingUnix() float64 {
+	return float64(q.oldestPending.Load()) / float64(time.Second)
+}
+
+// LastSuccessfulDrainUnix returns a process-local worker heartbeat.
+func (q *IngestQueue) LastSuccessfulDrainUnix() float64 {
+	return float64(q.lastDrainSuccess.Load()) / float64(time.Second)
+}
+
+func (q *IngestQueue) refreshOldestPending(ctx context.Context) error {
+	var oldest model.PendingStreamEvent
+	err := q.DB.WithContext(ctx).Select("created_at").
+		Where("decode_error IS NULL").Order("created_at, event_id").Take(&oldest).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		q.oldestPending.Store(0)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if oldest.CreatedAt.IsZero() {
+		q.oldestPending.Store(0)
+	} else {
+		q.oldestPending.Store(oldest.CreatedAt.UnixNano())
+	}
+	return nil
+}
 
 func (q *IngestQueue) Enqueue(events []*model.Event, aggregate bool) ([]*model.Event, error) {
 	accepted := make([]*model.Event, 0, len(events))
@@ -142,7 +174,7 @@ func (q *IngestQueue) Drain(ctx context.Context) (err error) {
 		remaining -= int64(processed)
 		q.depth.Add(-int64(processed))
 	}
-	return nil
+	return q.refreshOldestPending(ctx)
 }
 
 func (q *IngestQueue) drainBatch(ctx context.Context, limit int) (int, error) {
