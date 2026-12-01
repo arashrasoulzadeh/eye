@@ -51,12 +51,15 @@ func (s *QueryStreamServer) QueryStream(req *eyev1.QueryStreamRequest, stream ey
 	}
 
 	ctx := stream.Context()
-	offset := 0
+	// Never reuse cached pages across streaming requests. Advance by the
+	// last returned timestamp and event ID, not an offset that shifts when
+	// earlier events are inserted or erased. This is not a snapshot: events
+	// committed at or before the cursor during a stream require a new query.
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		events, err := s.Svc.Filter(filter, pageSize, offset)
+		events, err := s.Svc.FilterFreshContext(ctx, filter, pageSize, 0)
 		if err != nil {
 			return err
 		}
@@ -82,6 +85,8 @@ func (s *QueryStreamServer) QueryStream(req *eyev1.QueryStreamRequest, stream ey
 		if len(events) < pageSize {
 			return nil
 		}
-		offset += len(events)
+		last := events[len(events)-1]
+		filter.AfterClientTS = &last.ClientTS
+		filter.AfterEventID = last.EventID
 	}
 }

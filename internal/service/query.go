@@ -116,16 +116,22 @@ func (q *QueryService) Filter(f EventFilter, limit, offset int) ([]model.Event, 
 
 // FilterContext preserves the existing Filter contract while allowing callers to cancel.
 func (q *QueryService) FilterContext(ctx context.Context, f EventFilter, limit, offset int) ([]model.Event, error) {
-	keyBytes, err := json.Marshal(struct { Filter EventFilter; Limit, Offset int }{f, limit, offset})
-	if err != nil { return nil, err }
-	key := string(keyBytes)
+	return q.filterContext(ctx, f, limit, offset, true)
+}
+
+// FilterFreshContext bypasses the result cache and singleflight for readers
+// that must not combine pages from different cached database states. It
+// shares the same read budgets, tenant scoping and bounded work deadline.
+func (q *QueryService) FilterFreshContext(ctx context.Context, f EventFilter, limit, offset int) ([]model.Event, error) {
+	return q.filterContext(ctx, f, limit, offset, false)
+}
+
+func (q *QueryService) filterContext(ctx context.Context, f EventFilter, limit, offset int, useCache bool) ([]model.Event, error) {
 	if err := ctx.Err(); err != nil { return nil, err }
-	// Bound waiting callers as well as actual database work.
 	q.gateOnce.Do(func() { q.queue = make(chan struct{}, 128); q.tenants = make(map[string]int) })
-	if err := ctx.Err(); err != nil { return nil, err }
-	ch := q.flights.DoChan(key, func() (any, error) {
+	run := func(workCtx context.Context, key string) ([]model.Event, error) {
 		select { case q.queue <- struct{}{}: defer func(){ <-q.queue }(); default: return nil, fmt.Errorf("query queue full") }
-		work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		work, cancel := context.WithTimeout(workCtx, 15*time.Second)
 		defer cancel()
 		q.tenantMu.Lock()
 		if q.tenants[f.TenantID] >= 4 { q.tenantMu.Unlock(); return nil, fmt.Errorf("tenant query limit reached") }
@@ -133,10 +139,21 @@ func (q *QueryService) FilterContext(ctx context.Context, f EventFilter, limit, 
 		q.tenantMu.Unlock()
 		defer func(){ q.tenantMu.Lock(); q.tenants[f.TenantID]--; if q.tenants[f.TenantID] == 0 { delete(q.tenants, f.TenantID) }; q.tenantMu.Unlock() }()
 		select { case analyticsReadGate <- struct{}{}: defer func(){ <-analyticsReadGate }(); case <-work.Done(): return nil, work.Err() }
-		if rows, ok := q.cached(key); ok { return rows, nil }
+		if useCache {
+			if rows, ok := q.cached(key); ok { return rows, nil }
+		}
 		rows, err := q.filterDB(work, f, limit, offset)
-		if err == nil { q.store(key, rows) }
+		if useCache && err == nil { q.store(key, rows) }
 		return rows, err
+	}
+	if !useCache {
+		return run(ctx, "")
+	}
+	keyBytes, err := json.Marshal(struct { Filter EventFilter; Limit, Offset int }{f, limit, offset})
+	if err != nil { return nil, err }
+	key := string(keyBytes)
+	ch := q.flights.DoChan(key, func() (any, error) {
+		return run(context.WithoutCancel(ctx), key)
 	})
 	select {
 	case <-ctx.Done(): return nil, ctx.Err()
