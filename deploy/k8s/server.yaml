@@ -40,6 +40,8 @@ spec:
             - { name: EYE_ENV, value: production }
             - { name: DB_PATH, value: /data/eye.db }
             - { name: DB_DRIVER, value: postgres }
+            - { name: DB_MIGRATION_MODE, value: "startup" }
+            - { name: ENABLE_POSTGRES_RLS, value: "false" }
             - { name: DATABASE_URL, valueFrom: { secretKeyRef: { name: eye-server-secrets, key: DATABASE_URL } } }
             - { name: BROKER_URL, value: redis://eye-redis:6379 }
             - { name: INGEST_DRAIN_MIN_EVENTS, value: "0" }
