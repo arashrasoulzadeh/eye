@@ -66,4 +66,11 @@ REVOKE ALL ON FUNCTION public.eye_verify_tenant_key(text,text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.eye_authenticate_ingest(jsonb,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.eye_verify_tenant_key(text,text) TO eye_ingest;
 GRANT EXECUTE ON FUNCTION public.eye_authenticate_ingest(jsonb,text) TO eye_ingest;
+DO $$
+BEGIN
+  IF to_regclass('public.eye_monthly_event_usage') IS NOT NULL THEN
+    GRANT SELECT ON public.eye_monthly_event_usage TO eye_ingest;
+  END IF;
+END
+$$;
 COMMIT;
