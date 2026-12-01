@@ -396,3 +396,28 @@ func TestIngestQueueReceiptRollsBackOnPendingFailure(t *testing.T) {
 	if err := db.AutoMigrate(&model.PendingStreamEvent{}); err != nil { t.Fatal(err) }
 	if got, err := q.Enqueue([]*model.Event{event}, true); err != nil || len(got) != 1 { t.Fatalf("retry after rollback: %d %v", len(got), err) }
 }
+
+func TestIngestQueueConfiguredDrainFloor(t *testing.T) {
+	for _, tc := range []struct{ floor int; depth, want int64 }{
+		{0, 101, 11}, {250, 0, 0}, {250, 1, 1}, {250, 101, 101},
+		{250, 1000, 250}, {250, 3000, 300}, {250, 1000000, 500},
+		{500, 300, 300}, {500, 1000, 500}, {1000, 1000, 500},
+		{-1, 101, 11}, {250, 1<<63-1, 500},
+	} {
+		q := &IngestQueue{MinPerDrain: tc.floor}
+		if got := q.drainLimit(tc.depth); got != tc.want { t.Errorf("floor %d depth %d: got %d want %d", tc.floor, tc.depth, got, tc.want) }
+	}
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil { t.Fatal(err) }
+	pool, err := db.DB()
+	if err != nil { t.Fatal(err) }
+	defer pool.Close()
+	if err := db.AutoMigrate(&model.IngestReceipt{}, &model.PendingStreamEvent{}, &model.Event{}, &model.Session{}, &model.EventBucket{}, &model.AggregateCount{}); err != nil { t.Fatal(err) }
+	q := &IngestQueue{DB: db, MinPerDrain: 250}
+	events := make([]*model.Event, 101)
+	for i := range events { events[i] = &model.Event{EventID: fmt.Sprint(i), TenantID: "tenant", EventName: "click", IngestTS: time.Now()} }
+	if accepted, err := q.Enqueue(events, false); err != nil || len(accepted) != len(events) { t.Fatalf("enqueue %d: %v", len(accepted), err) }
+	if err := q.Drain(context.Background()); err != nil { t.Fatal(err) }
+	var stored int64
+	if err := db.Model(&model.Event{}).Count(&stored).Error; err != nil || stored != 101 || q.Depth() != 0 { t.Fatalf("stored %d depth %d: %v", stored, q.Depth(), err) }
+}
