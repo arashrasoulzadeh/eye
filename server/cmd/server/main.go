@@ -318,6 +318,7 @@ func main() {
 	retentionCtx, cancelRetention := context.WithCancel(context.Background())
 	defer cancelRetention()
 	go storage.RunRetentionJob(retentionCtx, storage.NewTimescaleRepo(db), settingsSvc.CurrentRetention, time.Hour, logger)
+	go storage.RunIngestReceiptRetentionJob(retentionCtx, db, time.Duration(cfg.IngestReceiptRetentionHours)*time.Hour, logger)
 
 	cohortCtx, cancelCohort := context.WithCancel(context.Background())
 	defer cancelCohort()
