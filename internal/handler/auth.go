@@ -2,6 +2,8 @@ package handler
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"crypto/subtle"
 	"encoding/json"
 	"io"
@@ -89,12 +91,17 @@ func TenantOrAdminAuth(adminKey string, verify func(tenantID, apiKey string) boo
 	})
 }
 
+type authenticatedIngestTenantKey struct{}
+
+const maxIngestRequestBytes = 4 << 20
+
 // TenantIngestAuth authenticates a batch by resolving its session IDs to one
 // tenant and verifying the caller's tenant API key. Admin callers remain
 // allowed for replay/internal workflows. The body is restored before the
 // wrapped handler runs.
 func TenantIngestAuth(adminKey string, verify func(tenantID, apiKey string) bool, lookup func(sessionID string) (string, bool), next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, maxIngestRequestBytes)
 		if secureKeyEqual(adminKey, r.Header.Get("x-admin-key")) {
 			next.ServeHTTP(w, r)
 			return
@@ -105,6 +112,11 @@ func TenantIngestAuth(adminKey string, verify func(tenantID, apiKey string) bool
 		}
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				http.Error(w, "ingest body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -118,8 +130,15 @@ func TenantIngestAuth(adminKey string, verify func(tenantID, apiKey string) bool
 			return
 		}
 		tenantID := ""
+		resolvedSessions := make(map[string]string)
 		for _, event := range envelope.Events {
-			resolved, ok := lookup(event.SessionID)
+			resolved, ok := resolvedSessions[event.SessionID]
+			if !ok {
+				resolved, ok = lookup(event.SessionID)
+				if ok && resolved != "" {
+					resolvedSessions[event.SessionID] = resolved
+				}
+			}
 			if !ok || resolved == "" || (tenantID != "" && tenantID != resolved) {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
@@ -131,6 +150,7 @@ func TenantIngestAuth(adminKey string, verify func(tenantID, apiKey string) bool
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		next.ServeHTTP(w, r)
+		ctx := context.WithValue(r.Context(), authenticatedIngestTenantKey{}, tenantID)
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

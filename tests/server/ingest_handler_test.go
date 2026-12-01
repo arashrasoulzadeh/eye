@@ -2,6 +2,8 @@ package test
 
 import (
 	"bytes"
+	"strings"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -80,5 +82,53 @@ func TestIngestHandlerRejectsMalformedJSON(t *testing.T) {
 
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", w.Code)
+	}
+}
+
+func TestAuthenticatedIngestRechecksTenantAtAdmission(t *testing.T) {
+	for _, stream := range []bool{false,true} {
+		t.Run(map[bool]string{false:"regular",true:"stream"}[stream], func(t *testing.T) {
+			db := newIngestHandlerTestDB(t)
+			pool, err := db.DB()
+			if err != nil { t.Fatal(err) }
+			defer pool.Close()
+			if err := db.Create(&[]model.Session{{ID:"own",TenantID:"a"},{ID:"foreign",TenantID:"b"}}).Error; err != nil { t.Fatal(err) }
+			q := &service.IngestQueue{DB:db}
+			var svc handler.Ingester = &service.IngestService{Repo:repository.New(db),Queue:q}
+			if stream { svc = &service.StreamIngestPipeline{Repo:repository.New(db),Queue:q} }
+			// Simulate a stale authorization lookup. The service must not
+			// admit the foreign session even after middleware verification.
+			h := handler.TenantIngestAuth("admin",func(tenant,key string)bool{return tenant=="a"&&key=="client"},func(string)(string,bool){return "a",true},&handler.IngestHandler{Svc:svc})
+			body := `{"events":[{"event_id":"foreign-event","session_id":"foreign","event_name":"click","client_ts":1},{"event_id":"own-event","session_id":"own","event_name":"click","client_ts":2}]}`
+			req := httptest.NewRequest(http.MethodPost,"/ingest",strings.NewReader(body))
+			req.Header.Set("x-api-key","client")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w,req)
+			var result map[string]int
+			if err := json.Unmarshal(w.Body.Bytes(),&result); err != nil || w.Code!=200 || result["accepted"]!=1 || result["rejected"]!=1 { t.Fatalf("unexpected result: %d %s %v",w.Code,w.Body.String(),err) }
+			if err := q.Drain(context.Background()); err != nil { t.Fatal(err) }
+			var count int64
+			if err := db.Model(&model.Event{}).Where("tenant_id = ?", "b").Count(&count).Error; err != nil || count!=0 { t.Fatalf("foreign events: %d %v",count,err) }
+			if err := db.Model(&model.Event{}).Where("tenant_id = ?", "a").Count(&count).Error; err != nil || count!=1 { t.Fatalf("own events: %d %v",count,err) }
+		})
+	}
+}
+
+func TestIngestRequestSizeAndTrailingJSON(t *testing.T) {
+	db := newIngestHandlerTestDB(t)
+	pool, err := db.DB()
+	if err != nil { t.Fatal(err) }
+	defer pool.Close()
+	h := handler.TenantIngestAuth("admin",func(string,string)bool{return true},func(string)(string,bool){return "a",true},&handler.IngestHandler{Svc:&service.IngestService{Repo:repository.New(db)}})
+	for _, tc := range []struct{ header,key,body string; want int }{
+		{"x-api-key","client",strings.Repeat(" ",(4<<20)+1),413},
+		{"x-admin-key","admin",`{"events":[]}`+strings.Repeat(" ",4<<20),413},
+		{"x-admin-key","admin",`{"events":[]} {"events":[]}`,400},
+	} {
+		req := httptest.NewRequest(http.MethodPost,"/ingest",strings.NewReader(tc.body))
+		req.Header.Set(tc.header,tc.key)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w,req)
+		if w.Code!=tc.want { t.Fatalf("status %d want %d",w.Code,tc.want) }
 	}
 }

@@ -2,6 +2,8 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -12,6 +14,11 @@ import (
 // StreamIngestPipeline, so IngestHandler can front either.
 type Ingester interface {
 	Ingest(events []map[string]any) (int, int)
+}
+
+// TenantIngester rechecks the verified tenant at the service boundary.
+type TenantIngester interface {
+	IngestForTenant(tenantID string, events []map[string]any) (int, int)
 }
 
 // Sampler decides, per event, whether to admit it into the ingest path at
@@ -53,10 +60,25 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Events []map[string]any `json:"events"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	r.Body = http.MaxBytesReader(w, r.Body, maxIngestRequestBytes)
+	decoder := json.NewDecoder(r.Body)
+	err := decoder.Decode(&body)
+	if err == nil {
+		var extra any
+		if trailing := decoder.Decode(&extra); trailing != io.EOF {
+			err = trailing
+			if err == nil { err = errors.New("multiple JSON values") }
+		}
+	}
+	if err != nil {
 		metrics.IngestErrorsTotal.WithLabelValues("decode").Inc()
 		metrics.IngestLatency.Observe(time.Since(start).Seconds())
-		http.Error(w, err.Error(), 400)
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "ingest body too large", http.StatusRequestEntityTooLarge)
+		} else {
+			http.Error(w, "invalid ingest JSON", http.StatusBadRequest)
+		}
 		return
 	}
 	events := body.Events
@@ -72,7 +94,17 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		events = kept
 	}
-	a, rej := h.Svc.Ingest(events)
+	var a, rej int
+	if tenant, _ := r.Context().Value(authenticatedIngestTenantKey{}).(string); tenant != "" {
+		scoped, ok := h.Svc.(TenantIngester)
+		if !ok {
+			http.Error(w, "tenant-scoped ingestion unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		a, rej = scoped.IngestForTenant(tenant, events)
+	} else {
+		a, rej = h.Svc.Ingest(events)
+	}
 	metrics.IngestTotal.WithLabelValues("accepted").Add(float64(a))
 	metrics.IngestTotal.WithLabelValues("rejected").Add(float64(rej))
 	if sampled > 0 {
