@@ -3,12 +3,12 @@ package test
 import (
 	"context"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"sort"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,6 +19,16 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
+
+type loadDrainErrorSink struct {
+	t *testing.T
+	count atomic.Int64
+}
+func (s *loadDrainErrorSink) Write(p []byte) (int,error) {
+	s.count.Add(1)
+	s.t.Logf("worker error: %s",p)
+	return len(p),nil
+}
 
 // This test runs the real one-second worker loop, rather than a tight Drain
 // loop. Use only a disposable database initialized by the integration workflow.
@@ -102,10 +112,37 @@ func TestPostgresIngestSustainedLoad(t *testing.T) {
 		adaptive,err=strconv.Atoi(raw)
 		if err!=nil || (adaptive!=0 && (adaptive<500 || adaptive>2000)) { t.Fatalf("invalid adaptive cap %q",raw) }
 	}
-	worker := &service.IngestQueue{DB: app, SetTenantContext: storage.SetTenantContext, MinPerDrain: floor, AdaptiveMaxPerDrain:adaptive}
-	done := make(chan struct{})
-	go func() { defer close(done); worker.Run(ctx, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
-	defer func() { cancel(); <-done }()
+	workerCount:=1
+	independentPools:=false
+	if raw:=os.Getenv("EYE_LOAD_WORKERS");raw!="" {
+		workerCount,err=strconv.Atoi(raw)
+		if err!=nil || workerCount<1 || workerCount>4 { t.Fatalf("invalid worker count %q",raw) }
+		independentPools=true
+	}
+	workers:=make([]*service.IngestQueue,0,workerCount)
+	for i:=0;i<workerCount;i++ {
+		workerDB:=app
+		if independentPools {
+			workerDB,err=storage.OpenDatabase(&config.Config{DBDriver:"postgres",DatabaseURL:appURL})
+			if err!=nil { t.Fatal(err) }
+			pool,err:=workerDB.DB()
+			if err!=nil { t.Fatal(err) }
+			defer pool.Close()
+			pool.SetMaxOpenConns(4)
+			pool.SetMaxIdleConns(2)
+		}
+		workers=append(workers,&service.IngestQueue{DB:workerDB, SetTenantContext:storage.SetTenantContext,MinPerDrain:floor,AdaptiveMaxPerDrain:adaptive})
+	}
+	sink:=&loadDrainErrorSink{t:t}
+	logger:=slog.New(slog.NewTextHandler(sink,&slog.HandlerOptions{Level:slog.LevelError}))
+	done:=make(chan struct{})
+	var workerWG sync.WaitGroup
+	for _,worker:=range workers {
+		workerWG.Add(1)
+		go func(){defer workerWG.Done();worker.Run(ctx,logger)}()
+	}
+	go func(){workerWG.Wait();close(done)}()
+	defer func(){cancel();<-done}()
 	q := &service.IngestQueue{DB: app.WithContext(ctx), SetTenantContext: storage.SetTenantContext, EnforceQuotas:withQuota, MaterializedQuotaUsage:materialized}
 	latencies := make([]time.Duration, 0, rounds*producers)
 	var maxDepth int64
@@ -163,14 +200,17 @@ func TestPostgresIngestSustainedLoad(t *testing.T) {
 		case <-ticker.C:
 		}
 	}
-	if err := worker.CheckReady(ctx); err != nil { t.Fatal(err) }
+	for _,worker:=range workers {
+		if err:=worker.CheckReady(ctx);err!=nil { t.Fatal(err) }
+	}
 	finished:=time.Now()
 	cancel()
 	<-done
+	if independentPools && sink.count.Load()!=0 { t.Fatalf("concurrent drain errors: %d",sink.count.Load()) }
 	// Worker has stopped before verifying final counts or cleaning fixtures.
 	sort.Slice(latencies, func(i,j int) bool { return latencies[i] < latencies[j] })
 	p95 := latencies[(95*len(latencies)+99)/100-1]
-	t.Logf("INGEST_LOAD quota_mode=%s drain_floor=%d adaptive_cap=%d events=%d target_events_per_second=%d admission_seconds=%.3f admission_events_per_second=%.2f enqueue_p95_ms=%.3f sampled_peak_pending=%d pending_at_admission_end=%d tail_seconds=%.3f total_seconds=%.3f completed_events_per_second=%.2f rounds_over_one_second=%d", quotaMode, floor, adaptive, expected, producers*batch, admissionElapsed.Seconds(), float64(expected)/admissionElapsed.Seconds(), float64(p95)/float64(time.Millisecond), maxDepth, pendingAtEnd, finished.Sub(tailStart).Seconds(), finished.Sub(start).Seconds(), float64(expected)/finished.Sub(start).Seconds(),missedPacingIntervals)
+	t.Logf("INGEST_LOAD quota_mode=%s drain_floor=%d adaptive_cap=%d workers=%d independent_pools=%t drain_errors=%d events=%d target_events_per_second=%d admission_seconds=%.3f admission_events_per_second=%.2f enqueue_p95_ms=%.3f sampled_peak_pending=%d pending_at_admission_end=%d tail_seconds=%.3f total_seconds=%.3f completed_events_per_second=%.2f rounds_over_one_second=%d", quotaMode, floor, adaptive, workerCount, independentPools, sink.count.Load(), expected, producers*batch, admissionElapsed.Seconds(), float64(expected)/admissionElapsed.Seconds(), float64(p95)/float64(time.Millisecond), maxDepth, pendingAtEnd, finished.Sub(tailStart).Seconds(), finished.Sub(start).Seconds(), float64(expected)/finished.Sub(start).Seconds(),missedPacingIntervals)
 	for i, tenant := range tenants {
 		if err := app.Transaction(func(tx *gorm.DB) error {
 			if err := storage.SetTenantContext(tx, tenant); err != nil { return err }
