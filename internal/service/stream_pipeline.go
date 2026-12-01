@@ -156,7 +156,7 @@ func (p *StreamIngestPipeline) prepareIngest(tenantID string, events []map[strin
 			Payload: string(payload), Dims: string(dims), Source: source,
 			UserID: userID,
 		}
-		if p.QuotaLimiter != nil && !p.QuotaLimiter.Allow(ev.TenantID, int64(len(payload)+len(dims))) {
+		if p.QuotaLimiter != nil && (p.Queue == nil || !p.Queue.EnforceQuotas) && !p.QuotaLimiter.Allow(ev.TenantID, int64(len(payload)+len(dims))) {
 			rejected++
 			continue
 		}
