@@ -32,6 +32,10 @@ var IngestLastDrain = prometheus.NewGauge(prometheus.GaugeOpts{Name: "eye_ingest
 var IngestWorkerReady = prometheus.NewGauge(prometheus.GaugeOpts{Name: "eye_ingest_worker_ready", Help: "One when the durable ingest worker is ready, otherwise zero."})
 var IngestQuarantinedRows = prometheus.NewGauge(prometheus.GaugeOpts{Name: "eye_ingest_quarantined_rows", Help: "Pending rows excluded from processing due to invalid payload or identity."})
 
+var IngestReceiptCleanupDeleted = prometheus.NewCounter(prometheus.CounterOpts{Name: "eye_ingest_receipt_cleanup_deleted_total", Help: "Expired admission receipts deleted by this worker."})
+var IngestReceiptCleanupErrors = prometheus.NewCounter(prometheus.CounterOpts{Name: "eye_ingest_receipt_cleanup_errors_total", Help: "Receipt cleanup cycles ending in an error."})
+var IngestReceiptCleanupSaturated = prometheus.NewCounter(prometheus.CounterOpts{Name: "eye_ingest_receipt_cleanup_saturated_total", Help: "Receipt cleanup cycles reaching their configured row budget."})
+
 // IngestSampleRate reports the Phase 8 SamplingController's current accept
 // rate (1.0 normally, dropping as StreamQueueDepth rises) so the adaptive
 // sampling behavior is directly observable, not just inferred from dropped
@@ -153,5 +157,5 @@ func RefreshDatabaseStats(db *gorm.DB) {
 func HTTPRequestSnapshot() (total, errors int64) { return httpRequests.Load(), httpErrors.Load() }
 
 func Init() {
-	prometheus.MustRegister(IngestTotal, IngestLatency, IngestErrorsTotal, StreamQueueDepth, IngestOldestPending, IngestLastDrain, IngestWorkerReady, IngestQuarantinedRows, IngestSampleRate, HTTPRequestDuration, HTTPRequestsTotal, HTTPErrorsTotal, StoredEvents, StoredSessions, StoredTenants, StoredBuckets, IntelligenceProfiles, IntelligenceModels, IntelligenceTrainingRuns, IntelligencePipelineActive, IntelligencePipelineFailed, DatabaseRows, HTTPRouteDuration, MLTrainingExamples, MLTrainingPositiveExamples, MLTrainingNegativeExamples, MLAnomalyScoreAverage, MLPredictionConfidenceAverage, IntelligenceDriftScore, IntelligenceCalibrationError, IntelligenceHealth)
+	prometheus.MustRegister(IngestTotal, IngestLatency, IngestErrorsTotal, StreamQueueDepth, IngestOldestPending, IngestLastDrain, IngestWorkerReady, IngestQuarantinedRows, IngestReceiptCleanupDeleted, IngestReceiptCleanupErrors, IngestReceiptCleanupSaturated, IngestSampleRate, HTTPRequestDuration, HTTPRequestsTotal, HTTPErrorsTotal, StoredEvents, StoredSessions, StoredTenants, StoredBuckets, IntelligenceProfiles, IntelligenceModels, IntelligenceTrainingRuns, IntelligencePipelineActive, IntelligencePipelineFailed, DatabaseRows, HTTPRouteDuration, MLTrainingExamples, MLTrainingPositiveExamples, MLTrainingNegativeExamples, MLAnomalyScoreAverage, MLPredictionConfidenceAverage, IntelligenceDriftScore, IntelligenceCalibrationError, IntelligenceHealth)
 }
