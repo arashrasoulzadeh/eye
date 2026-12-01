@@ -285,3 +285,70 @@ func TestIngestQueueBatchCoalescesCountersAndNotifiesAfterCommit(t *testing.T) {
 	var pending int64
 	if err := db.Model(&model.PendingStreamEvent{}).Count(&pending).Error; err != nil || pending != 0 { t.Fatalf("pending %d: %v", pending, err) }
 }
+
+func TestIngestQueueBulkEnqueueConflictAccounting(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil { t.Fatal(err) }
+	pool, err := db.DB()
+	if err != nil { t.Fatal(err) }
+	defer pool.Close()
+	if err := db.AutoMigrate(&model.PendingStreamEvent{}); err != nil { t.Fatal(err) }
+	q := &IngestQueue{DB: db}
+	event := func(id, hash, source string) *model.Event {
+		return &model.Event{EventID: id, TenantID: "tenant", ContentHash: hash, Source: source}
+	}
+	existing := event("existing", "occupied", "client")
+	if _, err := q.Enqueue([]*model.Event{existing}, false); err != nil { t.Fatal(err) }
+	first := event("retry-id", "occupied", "client")
+	second := event("retry-id", "free", "client")
+	third := event("other-id", "free", "client")
+	replay := event("replay", "free", "replay")
+	input := []*model.Event{first, second, third, replay, event("existing", "other", "client")}
+	accepted, err := q.Enqueue(input, true)
+	if err != nil || len(accepted) != 2 || accepted[0] != second || accepted[1] != replay {
+		t.Fatalf("incorrect accepted events: %+v %v", accepted, err)
+	}
+	var row model.PendingStreamEvent
+	if err := db.First(&row, "event_id = ?", second.EventID).Error; err != nil { t.Fatal(err) }
+	if row.ContentHash == nil || *row.ContentHash != "free" || row.SkipAggregate { t.Fatalf("incorrect stored row: %+v", row) }
+	if err := db.First(&model.PendingStreamEvent{}, "event_id = ? AND content_hash IS NULL", replay.EventID).Error; err != nil { t.Fatal(err) }
+	many := make([]*model.Event, 101)
+	for i := range many { many[i] = event(fmt.Sprintf("many-%03d", i), "", "client") }
+	if got, err := q.Enqueue(many, false); err != nil || len(got) != 101 { t.Fatalf("multi-batch insert: %d %v", len(got), err) }
+	// Force a failure after the first SQL statement; none of the request
+	// should remain durable, and no accepted event should be reported.
+	failed := make([]*model.Event, 51)
+	for i := 0; i < 50; i++ { failed[i] = event(fmt.Sprintf("failed-%03d", i), "", "client") }
+	if got, err := q.Enqueue(failed, true); err == nil || len(got) != 0 { t.Fatalf("expected rollback: %d %v", len(got), err) }
+	var count int64
+	if err := db.Model(&model.PendingStreamEvent{}).Where("event_id LIKE ?", "failed-%").Count(&count).Error; err != nil || count != 0 { t.Fatalf("partial request persisted: %d %v", count, err) }
+}
+
+func BenchmarkIngestQueueEnqueue(b *testing.B) {
+	for _, size := range []int{100, 1000} {
+		b.Run(fmt.Sprintf("events_%d", size), func(b *testing.B) {
+			db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+			if err != nil { b.Fatal(err) }
+			pool, err := db.DB()
+			if err != nil { b.Fatal(err) }
+			defer pool.Close()
+			pool.SetMaxOpenConns(1)
+			if err := db.AutoMigrate(&model.PendingStreamEvent{}); err != nil { b.Fatal(err) }
+			q := &IngestQueue{DB: db}
+			events := make([]*model.Event, size)
+			for i := range events {
+				events[i] = &model.Event{EventID: fmt.Sprintf("enqueue-%d", i), TenantID: "bench", SessionID: "session", EventName: "click", Dims: "{}", Payload: "{}", IngestTS: time.Now()}
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				b.StopTimer()
+				if err := db.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&model.PendingStreamEvent{}).Error; err != nil { b.Fatal(err) }
+				b.StartTimer()
+				accepted, err := q.Enqueue(events, true)
+				if err != nil || len(accepted) != size { b.Fatalf("enqueue: %d %v", len(accepted), err) }
+			}
+			b.ReportMetric(float64(size), "events/op")
+		})
+	}
+}
