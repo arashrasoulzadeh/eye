@@ -21,6 +21,8 @@ spec:
               valueFrom: { secretKeyRef: { name: {{ include "eye.fullname" . }}, key: API_KEY_SALT } }
             - name: DATABASE_URL
               valueFrom: { secretKeyRef: { name: {{ include "eye.fullname" . }}, key: DATABASE_URL } }
+            - name: INGEST_DATABASE_URL
+              valueFrom: { secretKeyRef: { name: {{ include "eye.fullname" . }}, key: INGEST_DATABASE_URL, optional: true } }
             - name: DB_DRIVER
               value: {{ if .Values.dependencies.postgres.enabled }}"postgres"{{ else }}"sqlite"{{ end }}
             - name: DB_MIGRATION_MODE

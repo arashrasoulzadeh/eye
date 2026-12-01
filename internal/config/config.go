@@ -14,6 +14,7 @@ type Config struct {
 	DBPath              string `mapstructure:"db_path"`
 	DBDriver            string `mapstructure:"db_driver"`
 	DatabaseURL         string `mapstructure:"database_url"`
+	IngestDatabaseURL string `mapstructure:"ingest_database_url"`
 	DBMigrationMode string `mapstructure:"db_migration_mode"`
 	CORSOrigins         string `mapstructure:"cors_origins"`
 	APIKeyTTLHours      int    `mapstructure:"api_key_ttl_hours"`
@@ -66,6 +67,7 @@ func Load() (*Config, error) {
 		"db_path",
 		"db_driver",
 		"database_url",
+		"ingest_database_url",
 		"db_migration_mode",
 		"cors_origins",
 		"api_key_ttl_hours",
@@ -140,12 +142,16 @@ func Load() (*Config, error) {
 		{"ADMIN_KEY", &c.AdminKey},
 		{"API_KEY_SALT", &c.APIKeySalt},
 		{"DATABASE_URL", &c.DatabaseURL},
+		{"INGEST_DATABASE_URL", &c.IngestDatabaseURL},
 	} {
 		value, err := secretFromFile(secret.name, *secret.value)
 		if err != nil {
 			return nil, err
 		}
 		*secret.value = value
+	}
+	if strings.TrimSpace(c.IngestDatabaseURL) != "" && (!c.IsPostgres() || !c.EnablePostgresRLS || c.DBMigrationMode != "external") {
+		return nil, fmt.Errorf("ingest_database_url requires PostgreSQL, enabled RLS and external migration mode")
 	}
 	return c, nil
 }

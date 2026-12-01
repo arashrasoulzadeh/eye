@@ -43,6 +43,7 @@ spec:
             - { name: DB_MIGRATION_MODE, value: "startup" }
             - { name: ENABLE_POSTGRES_RLS, value: "false" }
             - { name: DATABASE_URL, valueFrom: { secretKeyRef: { name: eye-server-secrets, key: DATABASE_URL } } }
+            - { name: INGEST_DATABASE_URL, valueFrom: { secretKeyRef: { name: eye-server-secrets, key: INGEST_DATABASE_URL, optional: true } } }
             - { name: BROKER_URL, value: redis://eye-redis:6379 }
             - { name: INGEST_DRAIN_MIN_EVENTS, value: "0" }
             - { name: INGEST_RECEIPT_RETENTION_HOURS, value: "720" }

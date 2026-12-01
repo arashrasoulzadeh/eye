@@ -81,6 +81,15 @@ jobs:
           DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
           RLS_DATABASE_URL: postgres://eye_app:eye-app-test@localhost:5432/eye?sslmode=disable
           RUNTIME_DATABASE_URL: postgres://eye_runtime:eye-runtime-test@localhost:5432/eye?sslmode=disable
+      - name: Provision dedicated ingestion role
+        run: |
+          PGPASSWORD=test psql -h localhost -U eye -d eye -v ON_ERROR_STOP=1 -f deploy/postgres/ingest-role.sql
+          PGPASSWORD=test psql -h localhost -U eye -d eye -v ON_ERROR_STOP=1 -c "ALTER ROLE eye_ingest PASSWORD 'eye-ingest-test';"
+      - name: Verify scoped ingestion pool
+        run: go test ./server/cmd/server -run '^TestPostgresScopedIngestPool$' -v -count=1
+        env:
+          RUNTIME_DATABASE_URL: postgres://eye_runtime:eye-runtime-test@localhost:5432/eye?sslmode=disable
+          INGEST_DATABASE_URL: postgres://eye_ingest:eye-ingest-test@localhost:5432/eye?sslmode=disable
       - name: Sustained PostgreSQL ingestion and cleanup measurements
         run: |
           set -o pipefail

@@ -208,3 +208,17 @@ func TestDatabaseMigrationModes(t *testing.T) {
 		})
 	}
 }
+
+func TestSeparateIngestDatabaseConfiguration(t *testing.T) {
+	t.Setenv("INGEST_DATABASE_URL","postgres://example.test/eye")
+	t.Setenv("DB_DRIVER","postgres")
+	t.Setenv("DB_MIGRATION_MODE","external")
+	t.Setenv("ENABLE_POSTGRES_RLS","true")
+	cfg,err:=Load()
+	if err!=nil || cfg.IngestDatabaseURL!="postgres://example.test/eye" { t.Fatalf("valid scoped configuration: %v",err) }
+	t.Setenv("ENABLE_POSTGRES_RLS","false")
+	if _,err:=Load();err==nil { t.Fatal("accepted scoped credentials without RLS") }
+	t.Setenv("ENABLE_POSTGRES_RLS","true")
+	t.Setenv("DB_MIGRATION_MODE","startup")
+	if _,err:=Load();err==nil { t.Fatal("accepted scoped credentials with startup migrations") }
+}
