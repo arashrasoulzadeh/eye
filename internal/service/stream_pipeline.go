@@ -149,7 +149,7 @@ func (p *StreamIngestPipeline) ingestForTenant(tenantID string, events []map[str
 		accepted++
 	}
 	if len(queued) > 0 {
-		stored, err := p.Queue.Enqueue(queued, true)
+		stored, err := p.Queue.EnqueueForSessions(queued, true)
 		if err != nil {
 			return accepted, rejected + len(queued)
 		}
