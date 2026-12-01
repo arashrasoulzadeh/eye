@@ -71,14 +71,33 @@ func payloadByteLengthSQL(db *gorm.DB, column string) string {
 	return "length(CAST("+column+" AS BLOB))"
 }
 
-// One SQL statement sees a consistent snapshot of the raw table and queue
-// even while another worker commits a drain. Stream legacy pending payloads
-// rather than retaining them all in memory. Attributable malformed rows
-// fail closed for limited tenants, since their byte charge cannot be known.
-func currentQueueUsage(tx *gorm.DB,key queueQuotaKey) (int64,int64,error) {
-	query := "SELECT count(*) AS event_count, COALESCE(SUM(COALESCE("+payloadByteLengthSQL(tx,"payload")+",0) + COALESCE("+payloadByteLengthSQL(tx,"dims")+",0)),0) AS storage_bytes, CAST(NULL AS TEXT) AS event_id, CAST(NULL AS TEXT) AS payload, CAST(NULL AS TEXT) AS receipt_tenant FROM events WHERE tenant_id = ? AND ingest_ts >= ? AND ingest_ts < ? UNION ALL SELECT 0, 0, p.event_id, p.payload, COALESCE(r.tenant_id,'') FROM pending_stream_events p LEFT JOIN ingest_receipts r ON r.event_id = p.event_id WHERE r.tenant_id = ? OR r.tenant_id IS NULL OR r.tenant_id = ''"
+// One statement preserves the snapshot across persisted and pending rows.
+// Indexed metadata lets the database aggregate modern pending rows without
+// retrieving their JSON. Only pre-upgrade/incomplete rows need decoding.
+func currentQueueUsage(tx *gorm.DB,key queueQuotaKey,eventLimit int64,includeBytes bool) (int64,int64,error) {
 	end:=key.month.AddDate(0,1,0)
-	rows,err:=tx.Raw(query,key.tenant,key.month,end,key.tenant).Rows()
+	columns:="CAST(NULL AS TEXT) AS event_id, CAST(NULL AS TEXT) AS payload, CAST(NULL AS TEXT) AS receipt_tenant"
+	rawBytes:="0"
+	pendingBytes:="0"
+	if includeBytes {
+		rawBytes="COALESCE(SUM(COALESCE("+payloadByteLengthSQL(tx,"payload")+",0) + COALESCE("+payloadByteLengthSQL(tx,"dims")+",0)),0)"
+		pendingBytes="COALESCE(SUM(quota_bytes),0)"
+	}
+	rawFrom:="events WHERE tenant_id = ? AND ingest_ts >= ? AND ingest_ts < ?"
+	args:=[]any{key.tenant,key.month,end}
+	// For count-only quotas, scanning beyond the limit cannot affect the
+	// admission decision. No payload columns are needed in this branch.
+	if !includeBytes && eventLimit>0 {
+		rawFrom="(SELECT 1 FROM "+rawFrom+" LIMIT ?) bounded_events"
+		args=append(args,eventLimit)
+	}
+	query:="SELECT count(*) AS event_count, "+rawBytes+" AS storage_bytes, "+columns+" FROM "+rawFrom+
+		" UNION ALL SELECT count(*), CASE WHEN MIN(quota_bytes) < 0 THEN -1 ELSE "+pendingBytes+" END, "+columns+
+		" FROM pending_stream_events WHERE quota_tenant_id = ? AND quota_month = ? AND quota_bytes IS NOT NULL"+
+		" UNION ALL SELECT 0, 0, p.event_id, p.payload, COALESCE(r.tenant_id,'') FROM pending_stream_events p LEFT JOIN ingest_receipts r ON r.event_id = p.event_id"+
+		" WHERE (p.quota_tenant_id IS NULL OR p.quota_month IS NULL OR p.quota_bytes IS NULL) AND (r.tenant_id = ? OR r.tenant_id IS NULL OR r.tenant_id = '')"
+	args=append(args,key.tenant,key.month.Unix(),key.tenant)
+	rows,err:=tx.Raw(query,args...).Rows()
 	if err!=nil { return 0,0,err }
 	defer rows.Close()
 	var count,bytes int64
@@ -95,7 +114,7 @@ func currentQueueUsage(tx *gorm.DB,key queueQuotaKey) (int64,int64,error) {
 			if owner.String!="" && owner.String!=event.TenantID { return 0,0,fmt.Errorf("pending quota ownership mismatch") }
 			if event.TenantID!=key.tenant || event.IngestTS.Before(key.month) || !event.IngestTS.Before(end) { continue }
 			n=1
-			b=int64(len(event.Payload))+int64(len(event.Dims))
+			if includeBytes { b=int64(len(event.Payload))+int64(len(event.Dims)) }
 		}
 		if n<0 || b<0 || count>math.MaxInt64-n || bytes>math.MaxInt64-b { return 0,0,fmt.Errorf("quota usage overflow") }
 		count+=n;bytes+=b
@@ -110,7 +129,7 @@ func (q *IngestQueue) loadQueueQuota(tx *gorm.DB,key queueQuotaKey) (queueQuota,
 	tenant,err:=loadIngestTenant(tx,key.tenant)
 	if err!=nil { return queueQuota{},err }
 	if tenant.MonthlyEventLimit<=0 && tenant.MonthlyStorageLimit<=0 { return queueQuota{-1,-1},nil }
-	count,bytes,err:=currentQueueUsage(tx,key)
+	count,bytes,err:=currentQueueUsage(tx,key,tenant.MonthlyEventLimit,tenant.MonthlyStorageLimit>0)
 	if err!=nil { return queueQuota{},err }
 	return queueQuota{quotaRemaining(tenant.MonthlyEventLimit,count),quotaRemaining(tenant.MonthlyStorageLimit,bytes)},nil
 }
