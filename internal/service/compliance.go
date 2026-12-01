@@ -1,58 +1,78 @@
 package service
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 
-	"gorm.io/gorm"
-
 	"github.com/arashrasoulzadeh/eye/internal/model"
+	"gorm.io/gorm"
 )
 
-// ComplianceService implements GDPR-style erasure: given a session_id — the
-// only per-user identifier this schema has (there is no separate "user key"
-// on Session/Event) — it deletes every Event belonging to that session and
-// the Session row itself.
-//
-// Deliberately NOT touched: AggregateCount. That table is only kept
-// up to date by the Phase 7 async /ingest/stream path's consumer (see
-// stream.go's UpsertAggregateCount); events ingested through the plain
-// synchronous /ingest never increment it. Decrementing it on erasure would
-// therefore silently assume every erased event went through the stream
-// path, which isn't true in general and could corrupt the aggregate for
-// events it never counted in the first place. AggregateCount is treated as
-// a historical, write-once-per-stream-event total that erasure does not
-// try to retroactively correct — an explicit, documented choice, not an
-// oversight.
+// ComplianceService erases a session, its raw events and attributable
+// queue identities. Historical aggregate counts and buckets are not
+// reconstructed: they lack reliable per-session contribution provenance.
 type ComplianceService struct{ DB *gorm.DB }
 
 var ErrSessionNotFound = errors.New("session not found")
 
-// EraseSession deletes every event for sessionID and the session row
-// itself, atomically. Returns the number of events deleted. Erasing an
-// unknown session is an error rather than a silent no-op, so callers can
-// tell "already gone" apart from "nothing to erase."
 func (c *ComplianceService) EraseSession(sessionID string) (int64, error) {
+	return c.EraseSessionContext(context.Background(), sessionID)
+}
+
+func (c *ComplianceService) EraseSessionContext(ctx context.Context, sessionID string) (int64, error) {
 	var deleted int64
-	err := c.DB.Transaction(func(tx *gorm.DB) error {
-		var s model.Session
-		if err := tx.First(&s, "id = ?", sessionID).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrSessionNotFound
+	err := c.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockIngestErasure(tx, true); err != nil { return err }
+		var session model.Session
+		if err := tx.First(&session, "id = ?", sessionID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) { return ErrSessionNotFound }
+			return err
+		}
+		tenantID := session.TenantID
+		owned := tx.Model(&model.IngestReceipt{}).Select("event_id").Where("tenant_id = ? AND session_id = ?", tenantID, sessionID)
+		if err := tx.Where("event_id IN (?)", owned).Delete(&model.PendingStreamEvent{}).Error; err != nil { return err }
+
+		// Before ownership metadata was added, only the payload identified
+		// pending sessions. Scan in bounded pages without trusting malformed
+		// rows or receipts explicitly owned by another tenant/session.
+		var cursor string
+		first := true
+		for {
+			var rows []model.PendingStreamEvent
+			query := tx.Model(&model.PendingStreamEvent{}).
+				Select("pending_stream_events.event_id, pending_stream_events.payload").
+				Joins("LEFT JOIN ingest_receipts ON ingest_receipts.event_id = pending_stream_events.event_id").
+				Where("(ingest_receipts.tenant_id IS NULL OR ingest_receipts.tenant_id = '' OR ingest_receipts.tenant_id = ?)", tenantID).
+				Where("(ingest_receipts.session_id IS NULL OR ingest_receipts.session_id = '')").
+				Order("pending_stream_events.event_id").Limit(100)
+			if !first { query = query.Where("pending_stream_events.event_id > ?", cursor) }
+			if err := query.Find(&rows).Error; err != nil { return err }
+			if len(rows) == 0 { break }
+			first = false
+			cursor = rows[len(rows)-1].EventID
+			var ids []string
+			for _, row := range rows {
+				var event model.Event
+				if json.Unmarshal([]byte(row.Payload), &event) == nil && event.EventID == row.EventID && event.TenantID == tenantID && event.SessionID == sessionID {
+					ids = append(ids, row.EventID)
+				}
 			}
-			return err
+			if len(ids) == 0 { continue }
+			if err := tx.Where("event_id IN ?", ids).Delete(&model.PendingStreamEvent{}).Error; err != nil { return err }
+			if err := tx.Where("event_id IN ? AND (tenant_id IS NULL OR tenant_id = '' OR tenant_id = ?) AND (session_id IS NULL OR session_id = '')", ids, tenantID).Delete(&model.IngestReceipt{}).Error; err != nil { return err }
 		}
-		res := tx.Where("session_id = ?", sessionID).Delete(&model.Event{})
-		if res.Error != nil {
-			return res.Error
-		}
+		rawIDs := tx.Model(&model.Event{}).Select("event_id").Where("tenant_id = ? AND session_id = ?", tenantID, sessionID)
+		if err := tx.Where("(tenant_id = ? AND session_id = ?) OR ((tenant_id IS NULL OR tenant_id = '' OR tenant_id = ?) AND (session_id IS NULL OR session_id = '') AND event_id IN (?))", tenantID, sessionID, tenantID, rawIDs).Delete(&model.IngestReceipt{}).Error; err != nil { return err }
+		// Membership and assignment rows have no tenant column; session IDs
+		// are globally unique, and the session was resolved above.
+		if err := tx.Where("session_id = ?", sessionID).Delete(&model.CohortMembership{}).Error; err != nil { return err }
+		if err := tx.Where("session_id = ?", sessionID).Delete(&model.ExperimentAssignment{}).Error; err != nil { return err }
+		res := tx.Where("tenant_id = ? AND session_id = ?", tenantID, sessionID).Delete(&model.Event{})
+		if res.Error != nil { return res.Error }
 		deleted = res.RowsAffected
-		if err := tx.Delete(&s).Error; err != nil {
-			return err
-		}
-		return nil
+		return tx.Where("id = ? AND tenant_id = ?", sessionID, tenantID).Delete(&model.Session{}).Error
 	})
-	if err != nil {
-		return 0, err
-	}
+	if err != nil { return 0, err }
 	return deleted, nil
 }

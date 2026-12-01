@@ -206,10 +206,11 @@ type EventBucket struct {
 }
 
 // IngestReceipt preserves queue admission identity after a pending row is
-// consumed. Payloads and session metadata are deliberately not retained.
+// consumed. Payloads are deliberately not retained; tenant and session IDs support erasure.
 type IngestReceipt struct {
 	EventID string `gorm:"primaryKey"`
 	TenantID string `gorm:"index"`
+	SessionID string `gorm:"index:idx_ingest_receipt_session"`
 	ContentHash *string `gorm:"uniqueIndex"`
 	AcceptedAt time.Time
 }
