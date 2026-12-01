@@ -13,6 +13,7 @@ services:
       BROKER_STREAM: ${BROKER_STREAM:-eye-events}
       BROKER_GROUP: ${BROKER_GROUP:-eye-consumers}
       BROKER_CONSUMER: ${BROKER_CONSUMER:-eye-server}
+      INGEST_RECEIPT_RETENTION_HOURS: "${INGEST_RECEIPT_RETENTION_HOURS:-720}"
       SNAPSHOT_DIR: /data/snapshots
       MODEL_REGISTRY_DIR: /models
       ADMIN_KEY: ${ADMIN_KEY:?set ADMIN_KEY}
