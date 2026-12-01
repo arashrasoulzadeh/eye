@@ -75,6 +75,10 @@ func TestPostgresIngestWorkerConnectionLoss(t *testing.T) {
 		return &service.IngestQueue{DB: db, SetTenantContext: storage.SetTenantContext, MinPerDrain: total, EnforceQuotas: true, MaterializedQuotaUsage: true}
 	}
 	first, second := newQueue(firstDB), newQueue(secondDB)
+	// Establish readiness before injecting a fault, so the subsequent failure
+	// assertion cannot pass merely because this worker has never drained.
+	if err := first.Drain(ctx); err != nil { t.Fatal(err) }
+	if err := first.CheckReady(ctx); err != nil { t.Fatalf("initial worker readiness: %v", err) }
 	if got, err := first.EnqueueForSessions(events, true); err != nil || len(got) != total { t.Fatalf("seed admission: %d %v", len(got), err) }
 
 	// The after-delete callback runs on the same SQL transaction, after
@@ -114,7 +118,7 @@ func TestPostgresIngestWorkerConnectionLoss(t *testing.T) {
 		for _, c := range []struct{ table any; filter string; value string; want int64 }{
 			{&model.Event{}, "tenant_id = ?", id, wantRaw},
 			{&model.PendingStreamEvent{}, "event_id LIKE ?", id+"-%", wantPending},
-			{&model.IngestReceipt{}, "tenant_id = ?", id, total},
+			{&model.IngestReceipt{}, "tenant_id = ?", id, wantRaw+wantPending},
 		} {
 			var got int64
 			if err := db.Model(c.table).Where(c.filter, c.value).Count(&got).Error; err != nil || got != c.want { t.Fatalf("%T count: %d want %d: %v", c.table, got, c.want, err) }
@@ -153,5 +157,18 @@ func TestPostgresIngestWorkerConnectionLoss(t *testing.T) {
 	verify(total, 0)
 	if got, err := second.EnqueueForSessions(events, true); err != nil || len(got) != 0 { t.Fatalf("retry after recovery: %d %v", len(got), err) }
 	verify(total, 0)
-	t.Logf("INGEST_FAILOVER interrupted_backend=%d recovered_events=%d receipts=%d pending=0 duplicate_admissions=0", pid, total, total)
+	// The failed worker must rejoin using its original pool, without a
+	// process restart or a replacement IngestQueue. Remove only the test hook.
+	if err := firstDB.Callback().Delete().Remove("eye:test_interrupt_drain"); err != nil { t.Fatal(err) }
+	fresh := *events[0]
+	fresh.EventID = id + "-rejoin"
+	fresh.ContentHash = fresh.EventID
+	if got, err := second.EnqueueForSessions([]*model.Event{&fresh}, true); err != nil || len(got) != 1 { t.Fatalf("fresh admission: %d %v", len(got), err) }
+	verify(total, 1)
+	if err := first.Drain(ctx); err != nil { t.Fatalf("rejoining worker drain: %v", err) }
+	if err := first.CheckReady(ctx); err != nil { t.Fatalf("rejoining worker readiness: %v", err) }
+	verify(total+1, 0)
+	if err := second.Drain(ctx); err != nil { t.Fatalf("survivor after rejoin: %v", err) }
+	verify(total+1, 0)
+	t.Logf("INGEST_FAILOVER interrupted_backend=%d recovered_events=%d rejoined_events=1 receipts=%d pending=0 duplicate_admissions=0", pid, total, total+1)
 }
