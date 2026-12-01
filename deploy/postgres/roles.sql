@@ -15,5 +15,6 @@ GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO eye_app;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO eye_app;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO eye_app;
 
--- The owner/admin role runs migrations and applies RLS policies. The API
--- must connect as eye_app after policies are installed.
+-- eye_app is for tenant-scoped integration and future scoped request paths.
+-- Do not use it as the shared cross-tenant server runtime: unscoped jobs
+-- would see no rows. See runtime-role.sql for external migration mode.

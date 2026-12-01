@@ -1,0 +1,47 @@
+package main
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/arashrasoulzadeh/eye/internal/config"
+	"github.com/arashrasoulzadeh/eye/internal/model"
+	"github.com/arashrasoulzadeh/eye/internal/repository"
+	"github.com/arashrasoulzadeh/eye/internal/service"
+	"github.com/arashrasoulzadeh/eye/internal/storage"
+	"gorm.io/gorm"
+)
+
+// prepareDatabase is the only server startup path that can perform DDL.
+// External mode checks the runtime role and schema without running migration.
+func prepareDatabase(ctx context.Context, db *gorm.DB, cfg *config.Config) error {
+	db = db.WithContext(ctx)
+	switch cfg.DBMigrationMode {
+	case "external":
+		if !cfg.IsPostgres() { return fmt.Errorf("external migration mode requires PostgreSQL") }
+		if err := storage.ValidatePostgresRuntimeRole(db, cfg.EnablePostgresRLS); err != nil { return err }
+		for _, m := range append(repository.SchemaModels(), &service.MetricSample{}, &model.AnalyticsView{}) {
+			stmt := &gorm.Statement{DB: db}
+			if err := stmt.Parse(m); err != nil { return err }
+			// Check the actual model columns rather than only table existence.
+			// LIMIT 0 avoids scanning rows during startup.
+			if err := db.Model(m).Select(stmt.Schema.DBNames).Limit(0).Find(m).Error; err != nil {
+				return fmt.Errorf("external schema check failed for %s: %w", stmt.Schema.Table, err)
+			}
+			var allowed bool
+			if err := db.Raw("SELECT has_table_privilege(current_user, to_regclass(?), 'SELECT') AND has_table_privilege(current_user, to_regclass(?), 'INSERT') AND has_table_privilege(current_user, to_regclass(?), 'UPDATE') AND has_table_privilege(current_user, to_regclass(?), 'DELETE')", stmt.Schema.Table, stmt.Schema.Table, stmt.Schema.Table, stmt.Schema.Table).Scan(&allowed).Error; err != nil { return err }
+			if !allowed { return fmt.Errorf("runtime DML permissions missing for %s", stmt.Schema.Table) }
+		}
+		return nil
+	case "", "startup", "only":
+		if err := repository.New(db).Migrate(); err != nil { return err }
+		if err := db.AutoMigrate(&service.MetricSample{}, &model.AnalyticsView{}); err != nil { return err }
+		if cfg.IsPostgres() {
+			if err := storage.ApplyPostgresFeatures(db); err != nil { return err }
+			if cfg.EnablePostgresRLS { return storage.ApplyPostgresRLS(db) }
+		}
+		return nil
+	default:
+		return fmt.Errorf("invalid database migration mode")
+	}
+}

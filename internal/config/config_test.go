@@ -191,3 +191,20 @@ func TestIngestDrainMinEventsConfiguration(t *testing.T) {
 		})
 	}
 }
+
+func TestDatabaseMigrationModes(t *testing.T) {
+	for _, tc := range []struct{ driver, mode, want string; invalid bool }{
+		{"sqlite","","startup",false}, {"sqlite","only","only",false},
+		{"sqlite","external","",true}, {"postgres","external","external",false},
+		{"timescale"," ONLY ","only",false}, {"postgres","invalid","",true},
+	} {
+		t.Run(tc.driver+"/"+tc.mode,func(t *testing.T){
+			t.Setenv("DB_DRIVER",tc.driver)
+			t.Setenv("DB_MIGRATION_MODE",tc.mode)
+			cfg,err:=Load()
+			if tc.invalid { if err==nil { t.Fatal("invalid migration mode accepted") }; return }
+			if err!=nil { t.Fatal(err) }
+			if cfg.DBMigrationMode!=tc.want { t.Fatalf("mode=%q want %q",cfg.DBMigrationMode,tc.want) }
+		})
+	}
+}
