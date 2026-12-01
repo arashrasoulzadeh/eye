@@ -18,7 +18,7 @@ func TestIngestQueueDrainsTenPercentAndKeepsRemainder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.PendingStreamEvent{}, &model.Event{}, &model.Session{}, &model.EventBucket{}, &model.AggregateCount{}); err != nil {
+	if err := db.AutoMigrate(&model.IngestReceipt{}, &model.PendingStreamEvent{}, &model.Event{}, &model.Session{}, &model.EventBucket{}, &model.AggregateCount{}); err != nil {
 		t.Fatal(err)
 	}
 	queue := &IngestQueue{DB: db}
@@ -45,7 +45,7 @@ func TestBothIngestPathsQueueBeforePersisting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.PendingStreamEvent{}, &model.Event{}, &model.Session{}, &model.EventBucket{}, &model.AggregateCount{}); err != nil {
+	if err := db.AutoMigrate(&model.IngestReceipt{}, &model.PendingStreamEvent{}, &model.Event{}, &model.Session{}, &model.EventBucket{}, &model.AggregateCount{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&model.Session{ID: "session", TenantID: "tenant"}).Error; err != nil {
@@ -104,7 +104,7 @@ func TestIngestQueueReadinessTracksDrainAndRecovery(t *testing.T) {
 	}
 	pool.SetMaxOpenConns(1)
 	defer pool.Close()
-	if err := db.AutoMigrate(&model.PendingStreamEvent{}, &model.Event{}, &model.Session{}, &model.EventBucket{}, &model.AggregateCount{}); err != nil {
+	if err := db.AutoMigrate(&model.IngestReceipt{}, &model.PendingStreamEvent{}, &model.Event{}, &model.Session{}, &model.EventBucket{}, &model.AggregateCount{}); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
@@ -195,7 +195,7 @@ func BenchmarkIngestQueueDrain(b *testing.B) {
 			if err != nil { b.Fatal(err) }
 			defer pool.Close()
 			pool.SetMaxOpenConns(1)
-			if err := db.AutoMigrate(&model.PendingStreamEvent{}, &model.Event{}, &model.Session{}, &model.EventBucket{}, &model.AggregateCount{}); err != nil { b.Fatal(err) }
+			if err := db.AutoMigrate(&model.IngestReceipt{}, &model.PendingStreamEvent{}, &model.Event{}, &model.Session{}, &model.EventBucket{}, &model.AggregateCount{}); err != nil { b.Fatal(err) }
 			if err := db.Create(&model.Session{ID: "bench-session", TenantID: "bench"}).Error; err != nil { b.Fatal(err) }
 			q := &IngestQueue{DB: db}
 			events := make([]*model.Event, size)
@@ -206,7 +206,7 @@ func BenchmarkIngestQueueDrain(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				b.StopTimer()
-				for _, table := range []any{&model.PendingStreamEvent{}, &model.Event{}, &model.EventBucket{}, &model.AggregateCount{}} {
+				for _, table := range []any{&model.IngestReceipt{}, &model.PendingStreamEvent{}, &model.Event{}, &model.EventBucket{}, &model.AggregateCount{}} {
 					if err := db.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(table).Error; err != nil { b.Fatal(err) }
 				}
 				if got, err := q.Enqueue(events, true); err != nil || len(got) != size { b.Fatalf("enqueue %d: %v", len(got), err) }
@@ -227,7 +227,7 @@ func TestIngestQueueOldestPendingIgnoresQuarantine(t *testing.T) {
 	pool, err := db.DB()
 	if err != nil { t.Fatal(err) }
 	defer pool.Close()
-	if err := db.AutoMigrate(&model.PendingStreamEvent{}, &model.Event{}, &model.Session{}, &model.EventBucket{}, &model.AggregateCount{}); err != nil { t.Fatal(err) }
+	if err := db.AutoMigrate(&model.IngestReceipt{}, &model.PendingStreamEvent{}, &model.Event{}, &model.Session{}, &model.EventBucket{}, &model.AggregateCount{}); err != nil { t.Fatal(err) }
 	now := time.Now().Truncate(time.Second)
 	bad := "invalid payload"
 	if err := db.Create(&model.PendingStreamEvent{EventID: "bad-old", CreatedAt: now.Add(-time.Hour), DecodeError: &bad}).Error; err != nil { t.Fatal(err) }
@@ -253,7 +253,7 @@ func TestIngestQueueBatchCoalescesCountersAndNotifiesAfterCommit(t *testing.T) {
 	pool, err := db.DB()
 	if err != nil { t.Fatal(err) }
 	defer pool.Close()
-	if err := db.AutoMigrate(&model.PendingStreamEvent{}, &model.Event{}, &model.Session{}, &model.EventBucket{}, &model.AggregateCount{}); err != nil { t.Fatal(err) }
+	if err := db.AutoMigrate(&model.IngestReceipt{}, &model.PendingStreamEvent{}, &model.Event{}, &model.Session{}, &model.EventBucket{}, &model.AggregateCount{}); err != nil { t.Fatal(err) }
 	for _, session := range []model.Session{{ID: "a", TenantID: "tenant-a"}, {ID: "b", TenantID: "tenant-b"}} {
 		if err := db.Create(&session).Error; err != nil { t.Fatal(err) }
 	}
@@ -292,7 +292,7 @@ func TestIngestQueueBulkEnqueueConflictAccounting(t *testing.T) {
 	pool, err := db.DB()
 	if err != nil { t.Fatal(err) }
 	defer pool.Close()
-	if err := db.AutoMigrate(&model.PendingStreamEvent{}); err != nil { t.Fatal(err) }
+	if err := db.AutoMigrate(&model.IngestReceipt{}, &model.PendingStreamEvent{}); err != nil { t.Fatal(err) }
 	q := &IngestQueue{DB: db}
 	event := func(id, hash, source string) *model.Event {
 		return &model.Event{EventID: id, TenantID: "tenant", ContentHash: hash, Source: source}
@@ -333,7 +333,7 @@ func BenchmarkIngestQueueEnqueue(b *testing.B) {
 			if err != nil { b.Fatal(err) }
 			defer pool.Close()
 			pool.SetMaxOpenConns(1)
-			if err := db.AutoMigrate(&model.PendingStreamEvent{}); err != nil { b.Fatal(err) }
+			if err := db.AutoMigrate(&model.IngestReceipt{}, &model.PendingStreamEvent{}); err != nil { b.Fatal(err) }
 			q := &IngestQueue{DB: db}
 			events := make([]*model.Event, size)
 			for i := range events {
@@ -344,6 +344,7 @@ func BenchmarkIngestQueueEnqueue(b *testing.B) {
 			for i := 0; i < b.N; i++ {
 				b.StopTimer()
 				if err := db.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&model.PendingStreamEvent{}).Error; err != nil { b.Fatal(err) }
+				if err := db.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&model.IngestReceipt{}).Error; err != nil { b.Fatal(err) }
 				b.StartTimer()
 				accepted, err := q.Enqueue(events, true)
 				if err != nil || len(accepted) != size { b.Fatalf("enqueue: %d %v", len(accepted), err) }
@@ -351,4 +352,47 @@ func BenchmarkIngestQueueEnqueue(b *testing.B) {
 			b.ReportMetric(float64(size), "events/op")
 		})
 	}
+}
+
+func TestIngestQueueReceiptSurvivesDrain(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil { t.Fatal(err) }
+	pool, err := db.DB()
+	if err != nil { t.Fatal(err) }
+	defer pool.Close()
+	if err := db.AutoMigrate(&model.IngestReceipt{}, &model.PendingStreamEvent{}, &model.Event{}, &model.Session{}, &model.EventBucket{}, &model.AggregateCount{}); err != nil { t.Fatal(err) }
+	q := &IngestQueue{DB: db}
+	event := &model.Event{EventID: "original", TenantID: "tenant", EventName: "click", Dims: "{}", ContentHash: "same-content", IngestTS: time.Now()}
+	if got, err := q.Enqueue([]*model.Event{event}, true); err != nil || len(got) != 1 { t.Fatalf("first admission: %d %v", len(got), err) }
+	if err := q.Drain(context.Background()); err != nil { t.Fatal(err) }
+	if q.Depth() != 0 { t.Fatal("pending row was not consumed") }
+	retry := *event
+	retry.IngestTS = event.IngestTS.Add(time.Second)
+	other := retry
+	other.EventID = "another-id"
+	if got, err := q.Enqueue([]*model.Event{&retry, &other}, true); err != nil || len(got) != 0 { t.Fatalf("post-drain retry: %d %v", len(got), err) }
+	replay := other
+	replay.Source = "replay"
+	if got, err := q.Enqueue([]*model.Event{&replay}, true); err != nil || len(got) != 1 { t.Fatalf("intentional replay: %d %v", len(got), err) }
+	if err := q.Drain(context.Background()); err != nil { t.Fatal(err) }
+	if count, err := GetAggregateCount(db, "tenant", "click", "{}"); err != nil || count != 2 { t.Fatalf("aggregate: %d %v", count, err) }
+	if got, err := q.Enqueue([]*model.Event{&replay}, true); err != nil || len(got) != 0 { t.Fatalf("replayed ID retry: %d %v", len(got), err) }
+	var receipts int64
+	if err := db.Model(&model.IngestReceipt{}).Count(&receipts).Error; err != nil || receipts != 2 { t.Fatalf("receipts: %d %v", receipts, err) }
+}
+
+func TestIngestQueueReceiptRollsBackOnPendingFailure(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil { t.Fatal(err) }
+	pool, err := db.DB()
+	if err != nil { t.Fatal(err) }
+	defer pool.Close()
+	if err := db.AutoMigrate(&model.IngestReceipt{}); err != nil { t.Fatal(err) }
+	q := &IngestQueue{DB: db}
+	event := &model.Event{EventID: "retry", ContentHash: "hash", TenantID: "tenant"}
+	if got, err := q.Enqueue([]*model.Event{event}, true); err == nil || len(got) != 0 { t.Fatalf("expected failure: %d %v", len(got), err) }
+	var receipts int64
+	if err := db.Model(&model.IngestReceipt{}).Count(&receipts).Error; err != nil || receipts != 0 { t.Fatalf("orphan receipts: %d %v", receipts, err) }
+	if err := db.AutoMigrate(&model.PendingStreamEvent{}); err != nil { t.Fatal(err) }
+	if got, err := q.Enqueue([]*model.Event{event}, true); err != nil || len(got) != 1 { t.Fatalf("retry after rollback: %d %v", len(got), err) }
 }

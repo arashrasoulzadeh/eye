@@ -40,7 +40,7 @@ func main() {
 		log.Fatal(err)
 	}
 	models := []any{
-		&model.Tenant{}, &model.Session{}, &model.Event{}, &model.Schema{}, &model.Aggregation{}, &model.Experiment{}, &model.ExperimentAssignment{}, &model.Cohort{}, &model.CohortMembership{}, &model.AggregateCount{}, &model.AlertRule{}, &model.RuntimeSettings{}, &model.WebhookDeadLetter{}, &model.AuditLog{}, &model.AdminUser{}, &model.FeatureFlag{}, &model.DashboardCache{}, &model.Question{}, &model.PendingStreamEvent{}, &model.EventBucket{}, &model.UserIntelligence{}, &model.UserIntelligenceLabel{}, &model.IntelligenceTrainingRun{}, &model.IntelligencePipelineRun{}, &model.IntelligenceModel{}, &model.IntelligenceEvaluation{}, &model.IntelligenceDataQuality{}, &model.IntelligenceAlert{}, &model.AdminTeam{}, &model.AdminTeamMember{}, &model.AdminSession{},
+		&model.Tenant{}, &model.Session{}, &model.Event{}, &model.Schema{}, &model.Aggregation{}, &model.Experiment{}, &model.ExperimentAssignment{}, &model.Cohort{}, &model.CohortMembership{}, &model.AggregateCount{}, &model.AlertRule{}, &model.RuntimeSettings{}, &model.WebhookDeadLetter{}, &model.AuditLog{}, &model.AdminUser{}, &model.FeatureFlag{}, &model.DashboardCache{}, &model.Question{}, &model.PendingStreamEvent{}, &model.IngestReceipt{}, &model.EventBucket{}, &model.UserIntelligence{}, &model.UserIntelligenceLabel{}, &model.IntelligenceTrainingRun{}, &model.IntelligencePipelineRun{}, &model.IntelligenceModel{}, &model.IntelligenceEvaluation{}, &model.IntelligenceDataQuality{}, &model.IntelligenceAlert{}, &model.AdminTeam{}, &model.AdminTeamMember{}, &model.AdminSession{},
 	}
 	for _, value := range models {
 		statement := destination.Session(&gorm.Session{}).Model(value)
