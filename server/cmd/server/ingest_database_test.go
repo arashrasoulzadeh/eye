@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"os"
 	"testing"
 	"time"
@@ -188,4 +190,89 @@ func TestPostgresScopedIngestBootstrap(t *testing.T) {
 	if err:=scoped.Model(&model.Session{}).Where("id IN ?",[]string{s1,s2,s3}).Count(&count).Error;err!=nil||count!=0 { t.Fatalf("unscoped session visibility: %d %v",count,err) }
 	var allowed bool
 	if err:=runtime.Raw("SELECT has_function_privilege(current_user, 'public.eye_authenticate_ingest(jsonb,text)', 'EXECUTE')").Scan(&allowed).Error;err!=nil||allowed { t.Fatalf("unexpected runtime function privilege: %v %v",allowed,err) }
+}
+
+
+func TestPostgresScopedIngestAtomicQuota(t *testing.T) {
+	runtimeURL, ingestURL := os.Getenv("RUNTIME_DATABASE_URL"), os.Getenv("INGEST_DATABASE_URL")
+	if runtimeURL=="" || ingestURL=="" { t.Skip("disposable PostgreSQL role fixture required") }
+	ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second)
+	defer cancel()
+	cfg:=&config.Config{DBDriver:"postgres",DBMigrationMode:"external",EnablePostgresRLS:true,DatabaseURL:runtimeURL,IngestDatabaseURL:ingestURL}
+	runtime,err:=storage.OpenDatabase(cfg)
+	if err!=nil { t.Fatal(err) }
+	pool,err:=runtime.DB()
+	if err!=nil { t.Fatal(err) }
+	defer pool.Close()
+	scoped,closeScoped,err:=openIngestDatabase(ctx,runtime,cfg)
+	if err!=nil { t.Fatal(err) }
+	defer closeScoped()
+	id:=uuid.NewString()
+	defer func(){
+		for _,table:=range []any{&model.PendingStreamEvent{},&model.IngestReceipt{}} {
+			if err:=runtime.Where("event_id LIKE ?",id+"%").Delete(table).Error;err!=nil { t.Errorf("cleanup: %v",err) }
+		}
+		for _,table:=range []any{&model.Event{},&model.EventBucket{},&model.AggregateCount{},&model.Session{}} {
+			if err:=runtime.Where("tenant_id = ?",id).Delete(table).Error;err!=nil { t.Errorf("cleanup: %v",err) }
+		}
+		if err:=runtime.Where("id = ?",id).Delete(&model.Tenant{}).Error;err!=nil { t.Errorf("cleanup tenant: %v",err) }
+	}()
+	if err:=runtime.Create(&model.Tenant{ID:id,MonthlyEventLimit:25,MonthlyStorageLimit:100}).Error;err!=nil { t.Fatal(err) }
+	if err:=runtime.Create(&model.Session{ID:id,TenantID:id}).Error;err!=nil { t.Fatal(err) }
+	now:=time.Now().UTC()
+	event:=func(suffix string)*model.Event {
+		return &model.Event{EventID:id+"-"+suffix,TenantID:id,SessionID:id,EventName:"click",Payload:"é",Dims:"{}",IngestTS:now}
+	}
+	if err:=runtime.Create(event("persisted")).Error;err!=nil { t.Fatal(err) }
+	worker:=&service.IngestQueue{DB:scoped,SetTenantContext:storage.SetTenantContext,MinPerDrain:50,EnforceQuotas:true}
+	if got,err:=worker.EnqueueForSessions([]*model.Event{event("pending")},true);err!=nil||len(got)!=1 { t.Fatalf("initial pending: %d %v",len(got),err) }
+	// Drain while independent request transactions compete for the same
+	// remaining slots. A consistent snapshot cannot count a row twice or
+	// miss it as it moves from the queue into the event table.
+	workerCtx,stop:=context.WithCancel(ctx)
+	drainDone:=make(chan error,1)
+	go func(){
+		for {
+			if workerCtx.Err()!=nil { drainDone<-nil;return }
+			if err:=worker.Drain(workerCtx);err!=nil {
+				if workerCtx.Err()!=nil { drainDone<-nil } else { drainDone<-err }
+				return
+			}
+			select { case <-workerCtx.Done(): drainDone<-nil;return; case <-time.After(5*time.Millisecond): }
+		}
+	}()
+	var wg sync.WaitGroup
+	type result struct{ count int; err error }
+	results:=make(chan result,8)
+	start:=make(chan struct{})
+	for i:=0;i<8;i++ {
+		wg.Add(1)
+		go func(i int){
+			defer wg.Done()
+			<-start
+			q:=&service.IngestQueue{DB:scoped,SetTenantContext:storage.SetTenantContext,EnforceQuotas:true}
+			events:=make([]*model.Event,10)
+			for j:=range events { events[j]=event(fmt.Sprintf("%d-%d",i,j)) }
+			got,err:=q.EnqueueForSessions(events,true)
+			results<-result{len(got),err}
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+	stop()
+	if err:=<-drainDone;err!=nil { t.Fatal(err) }
+	total:=0
+	for result:=range results {
+		if result.err!=nil { t.Errorf("concurrent admission: %v",result.err) }
+		total+=result.count
+	}
+	if total!=23 { t.Fatalf("concurrent accepted=%d want 23",total) }
+	if got,err:=worker.EnqueueForSessions([]*model.Event{event("overflow")},true);err!=nil||len(got)!=0 { t.Fatalf("quota exceeded: %d %v",len(got),err) }
+	if err:=worker.Drain(ctx);err!=nil { t.Fatal(err) }
+	usage,err:=(&service.UsageService{DB:runtime}).Current(id,now)
+	if err!=nil||usage.EventCount!=25||usage.StorageBytes!=100 { t.Fatalf("final usage: %+v %v",usage,err) }
+	var receipts int64
+	if err:=runtime.Model(&model.IngestReceipt{}).Where("tenant_id = ?",id).Count(&receipts).Error;err!=nil||receipts!=24 { t.Fatalf("accepted receipts: %d %v",receipts,err) }
+	t.Logf("ATOMIC_QUOTA attempted=80 concurrent_accepted=%d final_events=%d final_bytes=%d",total,usage.EventCount,usage.StorageBytes)
 }
