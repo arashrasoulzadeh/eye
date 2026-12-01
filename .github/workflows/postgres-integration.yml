@@ -222,6 +222,109 @@ jobs:
           EYE_TEST_POSTGRES_RESTART_CONTAINER: ${{ job.services.postgres.id }}
           RUNTIME_DATABASE_URL: postgres://eye_runtime:eye-runtime-test@localhost:5432/eye?sslmode=disable
           INGEST_DATABASE_URL: postgres://eye_ingest:eye-ingest-test@localhost:5432/eye?sslmode=disable
+      - name: Verify actual API server replica failover
+        run: |
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/eye-replica-server" ./server/cmd/server
+          EYE_TEST_SERVER_BINARY="$RUNNER_TEMP/eye-replica-server" go test ./server/cmd/server -run '^TestPostgresServerReplicaFailover        run: |
+          set -o pipefail
+          for mode in indexed_triggers materialized; do
+            EYE_LOAD_QUOTA_MODE="$mode" go test ./tests/server -run '^TestPostgresIngestSustainedLoad$' -v -count=1 -timeout=3m | tee -a postgres-quota-write-cost.txt
+          done
+          grep 'INGEST_LOAD quota_mode=' postgres-quota-write-cost.txt >> "$GITHUB_STEP_SUMMARY"
+        env:
+          EYE_RUN_INGEST_LOAD: "1"
+          INGEST_DRAIN_MIN_EVENTS: "250"
+          DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
+          INGEST_DATABASE_URL: postgres://eye_ingest:eye-ingest-test@localhost:5432/eye?sslmode=disable
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: postgres-quota-write-cost
+          path: postgres-quota-write-cost.txt
+          if-no-files-found: ignore
+      - name: Measure indexed quota accounting
+        run: |
+          set -o pipefail
+          go test ./server/cmd/server -run '^TestPostgresScopedIngestQuotaReadCost$' -v -count=1 -timeout=3m | tee postgres-quota-cost.txt
+          grep 'QUOTA_READ_COST mode=' postgres-quota-cost.txt >> "$GITHUB_STEP_SUMMARY"
+        env:
+          EYE_RUN_INGEST_LOAD: "1"
+          EYE_TEST_MATERIALIZED_QUOTA: "1"
+          RUNTIME_DATABASE_URL: postgres://eye_runtime:eye-runtime-test@localhost:5432/eye?sslmode=disable
+          INGEST_DATABASE_URL: postgres://eye_ingest:eye-ingest-test@localhost:5432/eye?sslmode=disable
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: postgres-quota-cost
+          path: postgres-quota-cost.txt
+          if-no-files-found: ignore
+      - name: Profile materialized quota capacity at higher offered rates
+        # The release gate retains the normal correctness and 200/s tests.
+        # Run the longer capacity profiles on PRs and explicit dispatches.
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          for batch in 100 200; do
+            EYE_LOAD_BATCH_EVENTS="$batch" go test ./tests/server -run '^TestPostgresIngestSustainedLoad$' -v -count=1 -timeout=3m | tee -a postgres-ingest-capacity.txt
+          done
+          EYE_LOAD_BATCH_EVENTS=200 INGEST_DRAIN_ADAPTIVE_MAX_EVENTS=1000 go test ./tests/server -run '^TestPostgresIngestSustainedLoad$' -v -count=1 -timeout=3m | tee -a postgres-ingest-capacity.txt
+          grep 'INGEST_LOAD quota_mode=' postgres-ingest-capacity.txt >> "$GITHUB_STEP_SUMMARY"
+        env:
+          EYE_RUN_INGEST_LOAD: "1"
+          EYE_LOAD_QUOTA_MODE: materialized
+          INGEST_DRAIN_MIN_EVENTS: "500"
+          DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
+          INGEST_DATABASE_URL: postgres://eye_ingest:eye-ingest-test@localhost:5432/eye?sslmode=disable
+      - uses: actions/upload-artifact@v4
+        if: always() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
+        with:
+          name: postgres-ingest-capacity
+          path: postgres-ingest-capacity.txt
+          if-no-files-found: ignore
+      - name: Compare independent ingestion workers at 800 events per second
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          for workers in 1 2 4; do
+            EYE_LOAD_WORKERS="$workers" go test ./tests/server -run '^TestPostgresIngestSustainedLoad$' -v -count=1 -timeout=3m | tee -a postgres-ingest-workers.txt
+          done
+          grep 'INGEST_LOAD quota_mode=' postgres-ingest-workers.txt >> "$GITHUB_STEP_SUMMARY"
+        env:
+          EYE_RUN_INGEST_LOAD: "1"
+          EYE_LOAD_QUOTA_MODE: materialized
+          EYE_LOAD_BATCH_EVENTS: "200"
+          INGEST_DRAIN_MIN_EVENTS: "500"
+          DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
+          INGEST_DATABASE_URL: postgres://eye_ingest:eye-ingest-test@localhost:5432/eye?sslmode=disable
+      - uses: actions/upload-artifact@v4
+        if: always() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
+        with:
+          name: postgres-ingest-workers
+          path: postgres-ingest-workers.txt
+          if-no-files-found: ignore
+      - name: Sustained PostgreSQL ingestion and cleanup measurements
+        run: |
+          set -o pipefail
+          go test ./tests/server -run '^TestPostgresIngestSustainedLoad$' -v -count=1 -timeout=3m | tee postgres-ingest-load.txt
+          INGEST_DRAIN_MIN_EVENTS=250 go test ./tests/server -run '^TestPostgresIngestSustainedLoad$' -v -count=1 -timeout=3m | tee -a postgres-ingest-load.txt
+          go test ./internal/storage -run '^TestPostgresReceiptCleanupCapacity$' -v -count=1 -timeout=2m | tee -a postgres-ingest-load.txt
+          grep -E 'INGEST_LOAD|RECEIPT_CLEANUP' postgres-ingest-load.txt >> "$GITHUB_STEP_SUMMARY"
+        env:
+          EYE_RUN_INGEST_LOAD: "1"
+          DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
+          RLS_DATABASE_URL: postgres://eye_app:eye-app-test@localhost:5432/eye?sslmode=disable
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: postgres-ingest-load
+          path: postgres-ingest-load.txt
+          if-no-files-found: ignore
+ -v -count=1 -timeout=3m
+        env:
+          EYE_TEST_MATERIALIZED_QUOTA: "1"
+          EYE_TEST_POSTGRES_RESTART_CONTAINER: ${{ job.services.postgres.id }}
+          RUNTIME_DATABASE_URL: postgres://eye_runtime:eye-runtime-test@localhost:5432/eye?sslmode=disable
+          INGEST_DATABASE_URL: postgres://eye_ingest:eye-ingest-test@localhost:5432/eye?sslmode=disable
       - name: Measure quota ingestion with tracking triggers
         run: |
           set -o pipefail
