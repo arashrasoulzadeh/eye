@@ -157,8 +157,8 @@ func (q *IngestQueue) filterExistingSessions(tx *gorm.DB, events []*model.Event)
 // The unique constraints serialize retries even across a drain commit.
 func claimIngestReceipts(tx *gorm.DB, events []*model.Event) ([]*model.Event, error) {
 	var query strings.Builder
-	query.WriteString("INSERT INTO ingest_receipts (event_id, content_hash, accepted_at, tenant_id) VALUES ")
-	args := make([]any, 0, len(events)*4)
+	query.WriteString("INSERT INTO ingest_receipts (event_id, content_hash, accepted_at, tenant_id, session_id) VALUES ")
+	args := make([]any, 0, len(events)*5)
 	now := time.Now()
 	for i, event := range events {
 		var hash any
@@ -168,8 +168,8 @@ func claimIngestReceipts(tx *gorm.DB, events []*model.Event) ([]*model.Event, er
 		if i > 0 {
 			query.WriteByte(',')
 		}
-		query.WriteString("(?, ?, ?, ?)")
-		args = append(args, event.EventID, hash, now, event.TenantID)
+		query.WriteString("(?, ?, ?, ?, ?)")
+		args = append(args, event.EventID, hash, now, event.TenantID, event.SessionID)
 	}
 	query.WriteString(" ON CONFLICT DO NOTHING RETURNING event_id")
 	var ids []string
