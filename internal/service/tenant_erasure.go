@@ -28,6 +28,12 @@ func lockIngestErasure(tx *gorm.DB, exclusive bool) error {
 // durable queue identities and event-derived counts in one transaction.
 // This is not a full account deletion or external backup erasure operation.
 func EraseTenantAnalytics(ctx context.Context, db *gorm.DB, tenantID string) (map[string]int64, error) {
+	return EraseTenantAnalyticsWithHub(ctx, db, tenantID, nil)
+}
+
+func EraseTenantAnalyticsWithHub(ctx context.Context, db *gorm.DB, tenantID string, hub *LiveSessionHub) (map[string]int64, error) {
+	unlock := hub.lockErasure()
+	defer unlock()
 	result := make(map[string]int64)
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockIngestErasure(tx, true); err != nil { return err }
@@ -94,5 +100,6 @@ func EraseTenantAnalytics(ctx context.Context, db *gorm.DB, tenantID string) (ma
 		return nil
 	})
 	if err != nil { return nil, err }
+	hub.forgetTenant(tenantID)
 	return result, nil
 }
