@@ -112,6 +112,12 @@ func main() {
 		logger.Info("geoip sessions backfilled", "updated", updated)
 	}
 	adminSvc := &service.AdminService{Repo: repo, Salt: cfg.APIKeySalt, APIKeyTTL: time.Duration(cfg.APIKeyTTLHours) * time.Hour}
+	verifyTenantKey := adminSvc.VerifyAPIKey
+	var bootstrap *service.IngestBootstrap
+	if ingestDB != db {
+		bootstrap = &service.IngestBootstrap{DB: ingestDB, Salt: cfg.APIKeySalt}
+		verifyTenantKey = bootstrap.VerifyTenantKey
+	}
 	expSvc := &service.ExperimentService{DB: db}
 	// Phase 14: per-tenant rate tiers. Only the synchronous /ingest path
 	// (IngestService) is tier-limited; the async /ingest/stream path
@@ -167,7 +173,7 @@ func main() {
 	}
 	sessionsHandler := &handler.SessionsHandler{DB: db, SetTenantContext: setTenantContext, GeoIP: geoIP, Intelligence: intelligenceSvc}
 	adminSessions := adminAuth(sessionsHandler)
-	createSession := handler.Audit(db, handler.TenantOrAdminAuth(cfg.AdminKey, adminSvc.VerifyAPIKey, sessionsHandler))
+	createSession := handler.Audit(db, handler.TenantOrAdminAuth(cfg.AdminKey, verifyTenantKey, sessionsHandler))
 	mux.HandleFunc("/sessions", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.Header.Get("x-admin-session") == "" {
 			createSession.ServeHTTP(w, r)
@@ -245,7 +251,13 @@ func main() {
 		}
 		return session.TenantID, true
 	}
-	mux.Handle("/ingest", handler.TenantIngestAuth(cfg.AdminKey, adminSvc.VerifyAPIKey, lookupSessionTenant, ih))
+	ingestAuth := func(next http.Handler) http.Handler {
+		if bootstrap != nil {
+			return handler.TenantIngestAuthWithBatch(cfg.AdminKey, bootstrap.Authenticate, next)
+		}
+		return handler.TenantIngestAuth(cfg.AdminKey, verifyTenantKey, lookupSessionTenant, next)
+	}
+	mux.Handle("/ingest", ingestAuth(ih))
 
 	streamPipeline := &service.StreamIngestPipeline{Repo: repo, Queue: ingestQueue, TierLimiter: tenantLimiter, QuotaLimiter: quotaLimiter, PIIFields: piiFields, DetectPII: cfg.PIIDetection, SchemaMode: cfg.SchemaMode}
 	if ingestDB != db {
@@ -269,7 +281,7 @@ func main() {
 		if err := ingestPool.PingContext(ctx); err != nil { return err }
 		return ingestQueue.CheckReady(ctx)
 	}})
-	mux.Handle("/ingest/stream", handler.TenantIngestAuth(cfg.AdminKey, adminSvc.VerifyAPIKey, lookupSessionTenant, &handler.IngestHandler{Svc: streamPipeline, Sampler: sampler, Limiter: liveLimiter}))
+	mux.Handle("/ingest/stream", ingestAuth(&handler.IngestHandler{Svc: streamPipeline, Sampler: sampler, Limiter: liveLimiter}))
 	mux.Handle("/aggregate-counts", adminAuth(&handler.AggregateCountsHandler{DB: db}))
 
 	mux.Handle("/compression/assessment", adminUserAuth(&handler.CompressionHandler{DB: db}))
