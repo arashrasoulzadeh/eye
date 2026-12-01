@@ -73,6 +73,10 @@ func (s *IngestService) IngestForTenant(tenantID string, events []map[string]any
 }
 
 func (s *IngestService) ingestForTenant(tenantID string, events []map[string]any) (int, int) {
+	if s.Queue == nil {
+		unlock := s.Sessions.lockPublication()
+		defer unlock()
+	}
 	accepted, rejected := 0, 0
 	var queued []*model.Event
 	for _, e := range events {
