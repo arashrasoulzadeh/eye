@@ -1,10 +1,15 @@
 package service
 
 import (
+	"context"
 	"testing"
+	"sync"
 	"time"
 
 	"github.com/arashrasoulzadeh/eye/internal/model"
+	"github.com/arashrasoulzadeh/eye/internal/repository"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
 
 func TestLiveSessionHub(t *testing.T) {
@@ -79,4 +84,124 @@ func TestLiveSessionHub(t *testing.T) {
 		t.Error("expected event on channel")
 	}
 	unsub2()
+}
+
+func TestLiveSessionErasureEvictsCommittedNotifications(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil { t.Fatal(err) }
+	pool, err := db.DB()
+	if err != nil { t.Fatal(err) }
+	defer pool.Close()
+	pool.SetMaxOpenConns(1)
+	if err := repository.New(db).Migrate(); err != nil { t.Fatal(err) }
+	hub := NewLiveSessionHub()
+	for _, session := range []model.Session{{ID:"a",TenantID:"one"},{ID:"b",TenantID:"one"},{ID:"c",TenantID:"two"}} {
+		if err := db.Create(&session).Error; err != nil { t.Fatal(err) }
+	}
+	for _, tenant := range []string{"one","two"} {
+		if err := db.Create(&model.Tenant{ID:tenant,Name:tenant}).Error; err != nil { t.Fatal(err) }
+	}
+	sessionCh, unsub := hub.Subscribe("a")
+	defer unsub()
+	eventCh, unsubEvents := hub.SubscribeEvents("a")
+	defer unsubEvents()
+	q := &IngestQueue{DB:db,Sessions:hub,MinPerDrain:50}
+	events := []*model.Event{
+		{EventID:"e-a",SessionID:"a",TenantID:"one",EventName:"click",Dims:"{}",IngestTS:time.Now()},
+		{EventID:"e-b",SessionID:"b",TenantID:"one",EventName:"click",Dims:"{}",IngestTS:time.Now()},
+		{EventID:"e-c",SessionID:"c",TenantID:"two",EventName:"click",Dims:"{}",IngestTS:time.Now()},
+	}
+	if got,err:=q.EnqueueForSessions(events,true);err!=nil || len(got)!=3 { t.Fatalf("enqueue: %d %v",len(got),err) }
+	if err:=q.Drain(context.Background());err!=nil { t.Fatal(err) }
+	if hub.Snapshot("a")==nil || len(hub.EventSnapshot("a",50))!=1 || len(sessionCh)!=1 || len(eventCh)!=1 { t.Fatal("missing initial live data") }
+	svc:=&ComplianceService{DB:db,Sessions:hub}
+	if err:=db.Migrator().DropTable(&model.ExperimentAssignment{});err!=nil { t.Fatal(err) }
+	if _,err:=svc.EraseSession("a");err==nil { t.Fatal("expected erase failure") }
+	if hub.Snapshot("a")==nil || len(sessionCh)!=1 || len(eventCh)!=1 { t.Fatal("failed erase evicted live data") }
+	if err:=db.AutoMigrate(&model.ExperimentAssignment{});err!=nil { t.Fatal(err) }
+	if _,err:=svc.EraseSession("a");err!=nil { t.Fatal(err) }
+	if hub.Snapshot("a")!=nil || len(hub.EventSnapshot("a",50))!=0 { t.Fatal("erased cache remains") }
+	if _,ok:=<-sessionCh;ok { t.Fatal("buffered session remained after erase") }
+	if _,ok:=<-eventCh;ok { t.Fatal("buffered event remained after erase") }
+	if hub.Snapshot("b")==nil || hub.Snapshot("c")==nil { t.Fatal("unrelated session evicted") }
+	bCh,unsubB:=hub.SubscribeEvents("b")
+	defer unsubB()
+	hub.AddEvent("b",events[1])
+	if _,err:=EraseTenantAnalyticsWithHub(context.Background(),db,"one",hub);err!=nil { t.Fatal(err) }
+	if hub.Snapshot("b")!=nil || len(hub.EventSnapshot("b",50))!=0 { t.Fatal("tenant cache remains") }
+	if _,ok:=<-bCh;ok { t.Fatal("tenant subscriber not cleared") }
+	if hub.Snapshot("c")==nil || len(hub.EventSnapshot("c",50))!=1 { t.Fatal("other tenant evicted") }
+}
+
+func TestLiveSessionErasureWaitsForPublication(t *testing.T) {
+	db,err:=gorm.Open(sqlite.Open(":memory:"),&gorm.Config{})
+	if err!=nil { t.Fatal(err) }
+	pool,err:=db.DB()
+	if err!=nil { t.Fatal(err) }
+	defer pool.Close()
+	pool.SetMaxOpenConns(1)
+	if err:=repository.New(db).Migrate();err!=nil { t.Fatal(err) }
+	session:=&model.Session{ID:"s",TenantID:"t"}
+	if err:=db.Create(session).Error;err!=nil { t.Fatal(err) }
+	hub:=NewLiveSessionHub()
+	unlock:=hub.lockPublication()
+	started:=make(chan struct{})
+	done:=make(chan error,1)
+	go func(){
+		close(started)
+		_,err:=(&ComplianceService{DB:db,Sessions:hub}).EraseSession("s")
+		done<-err
+	}()
+	<-started
+	select {
+	case err:=<-done:
+		unlock()
+		t.Fatalf("erase completed before publication: %v",err)
+	case <-time.After(20*time.Millisecond):
+	}
+	// Simulate the last committed publisher, then release its lifecycle lock.
+	hub.Update(session)
+	hub.AddEvent("s",&model.Event{EventID:"old",TenantID:"t",SessionID:"s"})
+	unlock()
+	select {
+	case err:=<-done:
+		if err!=nil { t.Fatal(err) }
+	case <-time.After(5*time.Second):
+		t.Fatal("erase did not resume")
+	}
+	if hub.Snapshot("s")!=nil || len(hub.EventSnapshot("s",50))!=0 { t.Fatal("late publication survived erasure") }
+}
+
+func TestLiveSessionConcurrentSubscribersAndErasure(t *testing.T) {
+	hub:=NewLiveSessionHub()
+	var wg sync.WaitGroup
+	for i:=0;i<4;i++ {
+		wg.Add(1)
+		go func(){
+			defer wg.Done()
+			for j:=0;j<100;j++ {
+				ch,unsub:=hub.Subscribe("s")
+				events,unsubEvents:=hub.SubscribeEvents("s")
+				release:=hub.lockPublication()
+				hub.Update(&model.Session{ID:"s",TenantID:"t"})
+				hub.AddEvent("s",&model.Event{SessionID:"s",TenantID:"t"})
+				release()
+				select { case <-ch: default: }
+				select { case <-events: default: }
+				unsub()
+				unsubEvents()
+				_ = hub.EventSnapshot("s",50)
+			}
+		}()
+	}
+	for i:=0;i<100;i++ {
+		release:=hub.lockErasure()
+		hub.forgetTenant("t")
+		release()
+	}
+	wg.Wait()
+	release:=hub.lockErasure()
+	hub.forgetSession("s")
+	release()
+	if hub.Snapshot("s")!=nil || len(hub.EventSnapshot("s",50))!=0 { t.Fatal("final erase failed") }
 }
