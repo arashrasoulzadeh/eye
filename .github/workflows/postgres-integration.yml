@@ -114,6 +114,13 @@ jobs:
           DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
           RUNTIME_DATABASE_URL: postgres://eye_runtime:eye-runtime-test@localhost:5432/eye?sslmode=disable
           INGEST_DATABASE_URL: postgres://eye_ingest:eye-ingest-test@localhost:5432/eye?sslmode=disable
+      - name: Verify drain recovery after PostgreSQL backend termination
+        run: go test ./server/cmd/server -run '^TestPostgresIngestWorkerConnectionLoss$' -v -count=1 -timeout=2m
+        env:
+          EYE_TEST_MATERIALIZED_QUOTA: "1"
+          DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
+          RUNTIME_DATABASE_URL: postgres://eye_runtime:eye-runtime-test@localhost:5432/eye?sslmode=disable
+          INGEST_DATABASE_URL: postgres://eye_ingest:eye-ingest-test@localhost:5432/eye?sslmode=disable
       - name: Measure quota ingestion with tracking triggers
         run: |
           set -o pipefail
