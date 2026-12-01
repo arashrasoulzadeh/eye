@@ -20,8 +20,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: docs-${{ github.ref }}
@@ -42,12 +40,12 @@ jobs:
       - run: python docs/check_coverage.py
       - run: python docs/fetch_fonts.py
       - run: mkdocs build --strict
-  deploy:
+  build:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      contents: read
+      pages: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -76,6 +74,42 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+      actions: read
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      # Artifact upload finalization can precede REST API visibility.
+      # deploy-pages fails immediately if its first lookup returns zero.
+      - name: Wait for Pages artifact visibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 30); do
+            if count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages&per_page=100" --jq '[.artifacts[] | select(.name == "github-pages" and .expired == false)] | length'); then
+              if [ "$count" = "1" ]; then
+                echo "Pages artifact visible."
+                exit 0
+              fi
+              if [ "$count" -gt 1 ]; then
+                echo "::error::Multiple active Pages artifacts found."
+                exit 1
+              fi
+            fi
+            echo "Pages artifact not visible yet (attempt $attempt/30)."
+            sleep 5
+          done
+          echo "::error::Pages artifact did not become visible within 150 seconds."
+          exit 1
 
       - name: Deploy to GitHub Pages
         id: deployment
