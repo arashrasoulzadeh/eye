@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -30,6 +31,8 @@ type IngestQueue struct {
 	// MinPerDrain optionally raises the legacy ten-percent target, without
 	// exceeding the observed depth or the fixed per-cycle cap.
 	MinPerDrain int
+	// EnforceQuotas counts committed and pending events at admission.
+	EnforceQuotas bool
 	depth            atomic.Int64
 	lastDrainSuccess atomic.Int64
 	drainFailed      atomic.Bool
@@ -81,8 +84,20 @@ func (q *IngestQueue) enqueue(events []*model.Event, aggregate, checkSessions bo
 	if len(events) == 0 {
 		return accepted, nil
 	}
-	err := q.DB.Transaction(func(tx *gorm.DB) error {
+	db := q.DB
+	var opts []*sql.TxOptions
+	if q.EnforceQuotas {
+		ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second)
+		defer cancel()
+		db=db.WithContext(ctx)
+		if db.Dialector.Name()=="postgres" { opts=append(opts,&sql.TxOptions{Isolation:sql.LevelReadCommitted}) }
+	}
+	err := db.Transaction(func(tx *gorm.DB) error {
 		if err := lockIngestErasure(tx, false); err != nil { return err }
+		states := make(map[queueQuotaKey]queueQuota)
+		if q.EnforceQuotas {
+			if err:=lockQuotaTenants(tx,events);err!=nil { return err }
+		}
 		for start := 0; start < len(events); {
 			end := start
 			seen := make(map[string]bool, ingestQueueEnqueueBatchSize)
@@ -107,7 +122,13 @@ func (q *IngestQueue) enqueue(events []*model.Event, aggregate, checkSessions bo
 				if err != nil { return err }
 			}
 			if len(batch) == 0 { start = end; continue }
-			claimed, err := claimIngestReceipts(tx, batch)
+			var claimed []*model.Event
+			var err error
+			if q.EnforceQuotas {
+				claimed,err=q.claimWithinQuota(tx,batch,states)
+			} else {
+				claimed,err=claimIngestReceipts(tx,batch)
+			}
 			if err != nil {
 				return err
 			}
@@ -126,7 +147,7 @@ func (q *IngestQueue) enqueue(events []*model.Event, aggregate, checkSessions bo
 			start = end
 		}
 		return nil
-	})
+	},opts...)
 	if err != nil {
 		return nil, err
 	}
