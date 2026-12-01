@@ -15,7 +15,7 @@ services:
     environment:
       DB_DRIVER: postgres
       ENABLE_POSTGRES_RLS: ${ENABLE_POSTGRES_RLS:-false}
-      DATABASE_URL: postgres://${POSTGRES_USER:-eye}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-eye}?sslmode=disable
+      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-eye}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-eye}?sslmode=disable}
     depends_on:
       postgres:
         condition: service_healthy
