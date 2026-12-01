@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"sync/atomic"
@@ -46,16 +45,12 @@ func (q *IngestQueue) LastSuccessfulDrainUnix() float64 {
 
 func (q *IngestQueue) refreshOldestPending(ctx context.Context) error {
 	var oldest model.PendingStreamEvent
-	err := q.DB.WithContext(ctx).Select("created_at").
-		Where("decode_error IS NULL").Order("created_at, event_id").Take(&oldest).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		q.oldestPending.Store(0)
-		return nil
+	result := q.DB.WithContext(ctx).Select("created_at").
+		Where("decode_error IS NULL").Order("created_at, event_id").Limit(1).Find(&oldest)
+	if result.Error != nil {
+		return result.Error
 	}
-	if err != nil {
-		return err
-	}
-	if oldest.CreatedAt.IsZero() {
+	if result.RowsAffected == 0 || oldest.CreatedAt.IsZero() {
 		q.oldestPending.Store(0)
 	} else {
 		q.oldestPending.Store(oldest.CreatedAt.UnixNano())
