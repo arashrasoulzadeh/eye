@@ -2,23 +2,28 @@ package storage
 
 import "gorm.io/gorm"
 
-// ApplyPostgresRLS enables tenant isolation for tables that carry tenant_id.
-// The application role must not own these tables and must establish
-// SetTenantContext inside each transaction. Admin/reporting roles should use
-// a separate BYPASSRLS role rather than weakening tenant policies.
+// ApplyPostgresRLS restores the managed tenant policy and enables RLS on
+// every invocation, even if a policy with the expected name already exists.
+// Table owners and BYPASSRLS roles still bypass these policies.
 func ApplyPostgresRLS(db *gorm.DB) error {
 	tables := []string{"sessions", "events", "schemas", "aggregations", "cohorts", "experiments", "alert_rules", "feature_flags", "questions"}
-	for _, table := range tables {
-		policy := "eye_tenant_isolation_" + table
-		statement := `DO $$ BEGIN
-IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = current_schema() AND tablename = '` + table + `' AND policyname = '` + policy + `') THEN
-  EXECUTE 'ALTER TABLE ` + table + ` ENABLE ROW LEVEL SECURITY';
-  EXECUTE 'CREATE POLICY ` + policy + ` ON ` + table + ` USING (tenant_id = current_setting(''app.tenant_id'', true)) WITH CHECK (tenant_id = current_setting(''app.tenant_id'', true))';
-END IF;
+	return db.Transaction(func(tx *gorm.DB) error {
+		for _, table := range tables {
+			policy := "eye_tenant_isolation_" + table
+			// A restrictive policy prevents another permissive policy
+			// from accidentally widening the managed tenant boundary.
+			guard := policy + "_guard"
+			statement := `DO $$ BEGIN
+EXECUTE 'ALTER TABLE ` + table + ` ENABLE ROW LEVEL SECURITY';
+EXECUTE 'DROP POLICY IF EXISTS ` + policy + ` ON ` + table + `';
+EXECUTE 'CREATE POLICY ` + policy + ` ON ` + table + ` AS PERMISSIVE FOR ALL TO PUBLIC USING (tenant_id = current_setting(''app.tenant_id'', true)) WITH CHECK (tenant_id = current_setting(''app.tenant_id'', true))';
+EXECUTE 'DROP POLICY IF EXISTS ` + guard + ` ON ` + table + `';
+EXECUTE 'CREATE POLICY ` + guard + ` ON ` + table + ` AS RESTRICTIVE FOR ALL TO PUBLIC USING (tenant_id = current_setting(''app.tenant_id'', true)) WITH CHECK (tenant_id = current_setting(''app.tenant_id'', true))';
 END $$;`
-		if err := db.Exec(statement).Error; err != nil {
-			return err
+			if err := tx.Exec(statement).Error; err != nil {
+				return err
+			}
 		}
-	}
-	return nil
+		return nil
+	})
 }
