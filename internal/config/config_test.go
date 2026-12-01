@@ -237,3 +237,17 @@ func TestMaterializedQuotaConfiguration(t *testing.T) {
 	cfg,err=Load()
 	if err!=nil || cfg.MaterializedQuotaUsage { t.Fatalf("disabled configuration: %v",err) }
 }
+
+func TestIngestDrainAdaptiveConfiguration(t *testing.T) {
+	for _,tc:=range []struct{ raw string; want int; invalid bool }{
+		{"",0,false},{"0",0,false},{"500",500,false},{"1000",1000,false},{"2000",2000,false},{"499",0,true},{"2001",0,true},{"-1",0,true},{"invalid",0,true},
+	} {
+		t.Run(tc.raw,func(t *testing.T){
+			t.Setenv("INGEST_DRAIN_ADAPTIVE_MAX_EVENTS",tc.raw)
+			cfg,err:=Load()
+			if tc.invalid { if err==nil { t.Fatal("invalid adaptive cap accepted") };return }
+			if err!=nil { t.Fatal(err) }
+			if cfg.IngestDrainAdaptiveMaxEvents!=tc.want { t.Fatalf("adaptive=%d want=%d",cfg.IngestDrainAdaptiveMaxEvents,tc.want) }
+		})
+	}
+}
