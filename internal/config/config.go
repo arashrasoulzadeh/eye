@@ -14,6 +14,7 @@ type Config struct {
 	DBPath              string `mapstructure:"db_path"`
 	DBDriver            string `mapstructure:"db_driver"`
 	DatabaseURL         string `mapstructure:"database_url"`
+	DBMigrationMode string `mapstructure:"db_migration_mode"`
 	CORSOrigins         string `mapstructure:"cors_origins"`
 	APIKeyTTLHours      int    `mapstructure:"api_key_ttl_hours"`
 	BrokerURL           string `mapstructure:"broker_url"`
@@ -65,6 +66,7 @@ func Load() (*Config, error) {
 		"db_path",
 		"db_driver",
 		"database_url",
+		"db_migration_mode",
 		"cors_origins",
 		"api_key_ttl_hours",
 		"broker_url",
@@ -98,6 +100,7 @@ func Load() (*Config, error) {
 	viper.SetDefault("port", 8080)
 	viper.SetDefault("db_path", "eye.db")
 	viper.SetDefault("db_driver", "sqlite")
+	viper.SetDefault("db_migration_mode", "startup")
 	viper.SetDefault("api_key_salt", "dev-insecure-salt")
 	viper.SetDefault("admin_key", "dev-insecure-admin-key")
 	viper.SetDefault("retention_hours", 24*30)
@@ -112,6 +115,15 @@ func Load() (*Config, error) {
 	c := &Config{}
 	if err := viper.Unmarshal(c); err != nil {
 		return nil, err
+	}
+	c.DBMigrationMode = strings.ToLower(strings.TrimSpace(c.DBMigrationMode))
+	switch c.DBMigrationMode {
+	case "startup", "only", "external":
+	default:
+		return nil, fmt.Errorf("db_migration_mode must be startup, only or external")
+	}
+	if c.DBMigrationMode == "external" && !c.IsPostgres() {
+		return nil, fmt.Errorf("external migration mode requires PostgreSQL")
 	}
 	if c.IngestReceiptRetentionHours < 0 || c.IngestReceiptRetentionHours > 87600 {
 		return nil, fmt.Errorf("ingest_receipt_retention_hours must be between 0 and 87600")
@@ -169,4 +181,11 @@ func (c *Config) ValidateForProduction() error {
 		}
 	}
 	return nil
+}
+
+func (c *Config) IsPostgres() bool {
+	switch strings.ToLower(strings.TrimSpace(c.DBDriver)) {
+	case "postgres", "postgresql", "timescale": return true
+	default: return false
+	}
 }
