@@ -100,6 +100,20 @@ const maxIngestRequestBytes = 4 << 20
 // allowed for replay/internal workflows. The body is restored before the
 // wrapped handler runs.
 func TenantIngestAuth(adminKey string, verify func(tenantID, apiKey string) bool, lookup func(sessionID string) (string, bool), next http.Handler) http.Handler {
+	return TenantIngestAuthWithBatch(adminKey, func(_ context.Context, sessions []string, apiKey string) (string, bool) {
+		tenantID := ""
+		for _, sessionID := range sessions {
+			resolved, ok := lookup(sessionID)
+			if !ok || resolved == "" || (tenantID != "" && tenantID != resolved) { return "", false }
+			tenantID = resolved
+		}
+		return tenantID, tenantID != "" && verify(tenantID, apiKey)
+	}, next)
+}
+
+// TenantIngestAuthWithBatch keeps the HTTP contract while allowing a
+// credential-gated database bootstrap to resolve all sessions at once.
+func TenantIngestAuthWithBatch(adminKey string, authenticate func(context.Context, []string, string) (string, bool), next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, maxIngestRequestBytes)
 		if secureKeyEqual(adminKey, r.Header.Get("x-admin-key")) {
@@ -129,23 +143,20 @@ func TenantIngestAuth(adminKey string, verify func(tenantID, apiKey string) bool
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		tenantID := ""
-		resolvedSessions := make(map[string]string)
+		sessions := make([]string, 0)
+		seen := make(map[string]bool)
 		for _, event := range envelope.Events {
-			resolved, ok := resolvedSessions[event.SessionID]
-			if !ok {
-				resolved, ok = lookup(event.SessionID)
-				if ok && resolved != "" {
-					resolvedSessions[event.SessionID] = resolved
-				}
-			}
-			if !ok || resolved == "" || (tenantID != "" && tenantID != resolved) {
+			if event.SessionID == "" {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}
-			tenantID = resolved
+			if !seen[event.SessionID] {
+				seen[event.SessionID] = true
+				sessions = append(sessions, event.SessionID)
+			}
 		}
-		if !verify(tenantID, r.Header.Get("x-api-key")) {
+		tenantID, ok := authenticate(r.Context(), sessions, r.Header.Get("x-api-key"))
+		if !ok || tenantID == "" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
