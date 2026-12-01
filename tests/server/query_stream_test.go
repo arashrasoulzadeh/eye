@@ -2,6 +2,8 @@ package test
 
 import (
 	"context"
+	"io"
+	"reflect"
 	"net"
 	"testing"
 	"time"
@@ -163,4 +165,84 @@ func TestQueryStreamEmptyResultClosesCleanly(t *testing.T) {
 	if _, err := stream.Recv(); err == nil {
 		t.Fatalf("expected immediate stream close for no matching events")
 	}
+}
+
+func TestQueryStreamFreshAfterPreviouslyCachedPages(t *testing.T) {
+	db := newQueryStreamTestDB(t)
+	insert := func(id string, ts int64) {
+		t.Helper()
+		if err := db.Create(&model.Event{EventID: id, TenantID: "tenant-a", SessionID: "s1", EventName: "click", ClientTS: ts, Payload: "{}", Dims: "{}"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("a", 1)
+	insert("c", 1)
+	insert("d", 2)
+	qs := &service.QueryService{DB: db}
+	client, cleanup := startQueryStreamServer(t, qs, 1)
+	defer cleanup()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	read := func(want []string) {
+		t.Helper()
+		stream, err := client.QueryStream(ctx, &eyev1.QueryStreamRequest{TenantId: "tenant-a", EventName: "click", PageSize: 1})
+		if err != nil { t.Fatal(err) }
+		var ids []string
+		for {
+			page, err := stream.Recv()
+			if err == io.EOF { break }
+			if err != nil { t.Fatal(err) }
+			if len(page.GetEvents()) != 1 { t.Fatalf("unexpected page: %v", page) }
+			ids = append(ids, page.GetEvents()[0].GetEventId())
+		}
+		if !reflect.DeepEqual(ids, want) { t.Fatalf("got %v want %v", ids, want) }
+	}
+	read([]string{"a", "c", "d"})
+	// Reproduce a cached offset result including the terminal empty page.
+	f := service.EventFilter{TenantID: "tenant-a", EventName: "click"}
+	for offset := 0; offset <= 3; offset++ {
+		if _, err := qs.FilterContext(ctx, f, 1, offset); err != nil { t.Fatal(err) }
+	}
+	insert("b", 1) // same timestamp, between existing IDs
+	read([]string{"a", "b", "c", "d"})
+	if err := db.Delete(&model.Event{}, "event_id = ?", "a").Error; err != nil { t.Fatal(err) }
+	read([]string{"b", "c", "d"})
+}
+
+type queryMutationStream struct {
+	eyev1.Collector_QueryStreamServer
+	ctx context.Context
+	onSend func(*eyev1.QueryStreamResponse) error
+}
+
+func (s *queryMutationStream) Context() context.Context { return s.ctx }
+func (s *queryMutationStream) Send(page *eyev1.QueryStreamResponse) error { return s.onSend(page) }
+
+func TestQueryStreamKeysetSurvivesEarlierRowMutation(t *testing.T) {
+	db := newQueryStreamTestDB(t)
+	insert := func(id string, ts int64) error {
+		return db.Create(&model.Event{EventID: id, TenantID: "tenant-a", SessionID: "s1", EventName: "click", ClientTS: ts, Payload: "{}", Dims: "{}"}).Error
+	}
+	for i, id := range []string{"a", "b", "c"} {
+		if err := insert(id, int64(i+1)); err != nil { t.Fatal(err) }
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var ids []string
+	stream := &queryMutationStream{ctx: ctx, onSend: func(page *eyev1.QueryStreamResponse) error {
+		for _, e := range page.GetEvents() { ids = append(ids, e.GetEventId()) }
+		if len(ids) == 1 {
+			// Removing a previously returned row shifts offsets. A newly
+			// inserted earlier row is outside this stream's forward cursor.
+			if err := db.Delete(&model.Event{}, "event_id = ?", "a").Error; err != nil { return err }
+			// Insert two earlier rows so offset pagination would repeat or
+			// include an already passed key rather than continue at b.
+			if err := insert("early-1", 0); err != nil { return err }
+			return insert("early-2", 0)
+		}
+		return nil
+	}}
+	server := &service.QueryStreamServer{Svc: &service.QueryService{DB: db}, PageSize: 1}
+	if err := server.QueryStream(&eyev1.QueryStreamRequest{TenantId: "tenant-a", EventName: "click"}, stream); err != nil { t.Fatal(err) }
+	if want := []string{"a", "b", "c"}; !reflect.DeepEqual(ids, want) { t.Fatalf("got %v want %v", ids, want) }
 }
