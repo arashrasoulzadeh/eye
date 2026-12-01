@@ -13,6 +13,9 @@ func TestInit(t *testing.T) {
 	prometheus.Unregister(IngestLastDrain)
 	prometheus.Unregister(IngestWorkerReady)
 	prometheus.Unregister(IngestQuarantinedRows)
+	prometheus.Unregister(IngestReceiptCleanupDeleted)
+	prometheus.Unregister(IngestReceiptCleanupErrors)
+	prometheus.Unregister(IngestReceiptCleanupSaturated)
 	prometheus.Unregister(IngestSampleRate)
 	prometheus.Unregister(HTTPRequestDuration)
 	prometheus.Unregister(IngestTotal)
@@ -55,5 +58,8 @@ func TestInit(t *testing.T) {
 	IngestLastDrain.Set(456)
 	IngestWorkerReady.Set(1)
 	IngestQuarantinedRows.Set(2)
+	IngestReceiptCleanupDeleted.Add(10)
+	IngestReceiptCleanupErrors.Inc()
+	IngestReceiptCleanupSaturated.Inc()
 	IngestSampleRate.Set(0.5)
 }
