@@ -62,3 +62,51 @@ func TestPostgresTenantErasureCoordinatesQueue(t *testing.T) {
 	var count int64
 	if err := owner.Model(&model.Event{}).Where("tenant_id = ?",tenant).Count(&count).Error; err != nil || count!=0 { t.Fatalf("resurrected events: %d %v",count,err) }
 }
+
+func TestPostgresSessionErasureCoordinatesQueue(t *testing.T) {
+	ownerURL, appURL := os.Getenv("DATABASE_URL"), os.Getenv("RLS_DATABASE_URL")
+	if ownerURL == "" || appURL == "" { t.Skip("integration database required") }
+	owner, err := storage.OpenDatabase(&config.Config{DBDriver:"postgres",DatabaseURL:ownerURL})
+	if err != nil { t.Fatal(err) }
+	ownerPool, err := owner.DB()
+	if err != nil { t.Fatal(err) }
+	defer ownerPool.Close()
+	app, err := storage.OpenDatabase(&config.Config{DBDriver:"postgres",DatabaseURL:appURL})
+	if err != nil { t.Fatal(err) }
+	appPool, err := app.DB()
+	if err != nil { t.Fatal(err) }
+	defer appPool.Close()
+	prefix := uuid.NewString()
+	tenant, session := prefix+"-tenant", prefix+"-session"
+	defer func(){
+		for _, table := range []any{&model.PendingStreamEvent{},&model.IngestReceipt{}} {
+			if err := owner.Where("event_id LIKE ?",prefix+"%").Delete(table).Error;err!=nil { t.Errorf("cleanup: %v",err) }
+		}
+		for _, table := range []any{&model.Event{},&model.Session{}} {
+			if err := owner.Where("tenant_id = ?",tenant).Delete(table).Error;err!=nil { t.Errorf("cleanup: %v",err) }
+		}
+	}()
+	if err:=owner.Create(&model.Session{ID:session,TenantID:tenant}).Error;err!=nil { t.Fatal(err) }
+	event:= &model.Event{EventID:prefix+"-event",TenantID:tenant,SessionID:session,EventName:"click",IngestTS:time.Now(),Payload:"{}",Dims:"{}"}
+	q:= &service.IngestQueue{DB:app,SetTenantContext:storage.SetTenantContext}
+	if got,err:=q.EnqueueForSessions([]*model.Event{event},true);err!=nil || len(got)!=1 { t.Fatalf("enqueue: %d %v",len(got),err) }
+	tx:=app.Begin()
+	if tx.Error!=nil { t.Fatal(tx.Error) }
+	defer tx.Rollback()
+	if err:=tx.Exec("SELECT pg_advisory_xact_lock_shared(?)",int64(0x4559454552415345)).Error;err!=nil { t.Fatal(err) }
+	svc:= &service.ComplianceService{DB:owner}
+	ctx,cancel:=context.WithTimeout(context.Background(),500*time.Millisecond)
+	_,err=svc.EraseSessionContext(ctx,session)
+	cancel()
+	if err==nil { t.Fatal("session erase ignored active queue transaction") }
+	if err:=tx.Commit().Error;err!=nil { t.Fatal(err) }
+	ctx,cancel=context.WithTimeout(context.Background(),10*time.Second)
+	defer cancel()
+	if deleted,err:=svc.EraseSessionContext(ctx,session);err!=nil || deleted!=0 { t.Fatalf("erase: %d %v",deleted,err) }
+	for _,table:=range []any{&model.PendingStreamEvent{},&model.IngestReceipt{},&model.Event{}} {
+		var count int64
+		if err:=owner.Model(table).Where("event_id = ?",event.EventID).Count(&count).Error;err!=nil || count!=0 { t.Fatalf("remaining %T: %d %v",table,count,err) }
+	}
+	if got,err:=q.EnqueueForSessions([]*model.Event{event},true);err!=nil || len(got)!=0 { t.Fatalf("stale admission: %d %v",len(got),err) }
+	if err:=q.Drain(ctx);err!=nil { t.Fatal(err) }
+}
