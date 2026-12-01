@@ -171,6 +171,27 @@ jobs:
           name: postgres-ingest-capacity
           path: postgres-ingest-capacity.txt
           if-no-files-found: ignore
+      - name: Compare independent ingestion workers at 800 events per second
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          for workers in 1 2 4; do
+            EYE_LOAD_WORKERS="$workers" go test ./tests/server -run '^TestPostgresIngestSustainedLoad$' -v -count=1 -timeout=3m | tee -a postgres-ingest-workers.txt
+          done
+          grep 'INGEST_LOAD quota_mode=' postgres-ingest-workers.txt >> "$GITHUB_STEP_SUMMARY"
+        env:
+          EYE_RUN_INGEST_LOAD: "1"
+          EYE_LOAD_QUOTA_MODE: materialized
+          EYE_LOAD_BATCH_EVENTS: "200"
+          INGEST_DRAIN_MIN_EVENTS: "500"
+          DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
+          INGEST_DATABASE_URL: postgres://eye_ingest:eye-ingest-test@localhost:5432/eye?sslmode=disable
+      - uses: actions/upload-artifact@v4
+        if: always() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
+        with:
+          name: postgres-ingest-workers
+          path: postgres-ingest-workers.txt
+          if-no-files-found: ignore
       - name: Sustained PostgreSQL ingestion and cleanup measurements
         run: |
           set -o pipefail
