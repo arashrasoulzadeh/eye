@@ -112,3 +112,37 @@ func TestPostgresReceiptCleanupCapacity(t *testing.T) {
 	t.Logf("RECEIPT_CLEANUP rows=%d seconds=%.3f delete_rows_per_second=%.2f", removed, elapsed.Seconds(), float64(removed)/elapsed.Seconds())
 	if err := db.Model(&model.IngestReceipt{}).Count(&count).Error; err != nil || count != 0 { t.Fatalf("remaining receipts: %d %v", count, err) }
 }
+
+func TestPostgresReceiptCleanupSkipsLockedRows(t *testing.T) {
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" { t.Skip("DATABASE_URL required") }
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	if err != nil { t.Fatal(err) }
+	pool, err := db.DB()
+	if err != nil { t.Fatal(err) }
+	defer pool.Close()
+	pool.SetMaxOpenConns(4)
+	prefix := uuid.NewString()
+	cutoff := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	lockedID, freeID := prefix+"-locked", prefix+"-free"
+	defer func() {
+		if err := db.Where("event_id IN ?", []string{lockedID, freeID}).Delete(&model.IngestReceipt{}).Error; err != nil { t.Errorf("cleanup: %v", err) }
+	}()
+	if err := db.Create(&[]model.IngestReceipt{
+		{EventID: lockedID, AcceptedAt: cutoff.Add(-2*time.Hour)},
+		{EventID: freeID, AcceptedAt: cutoff.Add(-time.Hour)},
+	}).Error; err != nil { t.Fatal(err) }
+	tx := db.Begin()
+	if tx.Error != nil { t.Fatal(tx.Error) }
+	defer tx.Rollback()
+	var receipt model.IngestReceipt
+	if err := tx.Raw("SELECT * FROM ingest_receipts WHERE event_id = ? FOR UPDATE", lockedID).Scan(&receipt).Error; err != nil { t.Fatal(err) }
+	if receipt.EventID != lockedID { t.Fatal("failed to lock fixture") }
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if n, err := DeleteExpiredIngestReceipts(ctx, db, cutoff); err != nil || n != 1 { t.Fatalf("skip locked: %d %v", n, err) }
+	var count int64
+	if err := db.Model(&model.IngestReceipt{}).Where("event_id = ?", lockedID).Count(&count).Error; err != nil || count != 1 { t.Fatalf("locked receipt: %d %v", count, err) }
+	if err := tx.Commit().Error; err != nil { t.Fatal(err) }
+	if n, err := DeleteExpiredIngestReceipts(ctx, db, cutoff); err != nil || n != 1 { t.Fatalf("cleanup unlocked receipt: %d %v", n, err) }
+}
