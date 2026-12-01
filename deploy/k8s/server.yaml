@@ -41,6 +41,7 @@ spec:
             - { name: DB_PATH, value: /data/eye.db }
             - { name: DB_DRIVER, value: postgres }
             - { name: DB_MIGRATION_MODE, value: "startup" }
+            - { name: MATERIALIZED_QUOTA_USAGE, value: "false" }
             - { name: ENABLE_POSTGRES_RLS, value: "false" }
             - { name: DATABASE_URL, valueFrom: { secretKeyRef: { name: eye-server-secrets, key: DATABASE_URL } } }
             - { name: INGEST_DATABASE_URL, valueFrom: { secretKeyRef: { name: eye-server-secrets, key: INGEST_DATABASE_URL, optional: true } } }

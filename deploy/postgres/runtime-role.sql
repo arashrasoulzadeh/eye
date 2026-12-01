@@ -23,3 +23,13 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE O
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO eye_runtime;
 -- Run default-privilege statements as the actual object-creating role.
 -- Do not grant the runtime membership in the migration/owner role.
+
+-- Preserve the optional trigger-maintained ledger's read-only grants on re-provisioning.
+DO $$
+BEGIN
+  IF to_regclass('public.eye_monthly_event_usage') IS NOT NULL THEN
+    REVOKE ALL ON public.eye_monthly_event_usage FROM eye_runtime;
+    GRANT SELECT ON public.eye_monthly_event_usage TO eye_runtime;
+  END IF;
+END
+$$;

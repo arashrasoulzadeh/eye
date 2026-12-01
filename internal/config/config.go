@@ -16,6 +16,7 @@ type Config struct {
 	DatabaseURL         string `mapstructure:"database_url"`
 	IngestDatabaseURL string `mapstructure:"ingest_database_url"`
 	DBMigrationMode string `mapstructure:"db_migration_mode"`
+	MaterializedQuotaUsage bool `mapstructure:"materialized_quota_usage"`
 	CORSOrigins         string `mapstructure:"cors_origins"`
 	APIKeyTTLHours      int    `mapstructure:"api_key_ttl_hours"`
 	BrokerURL           string `mapstructure:"broker_url"`
@@ -69,6 +70,7 @@ func Load() (*Config, error) {
 		"database_url",
 		"ingest_database_url",
 		"db_migration_mode",
+		"materialized_quota_usage",
 		"cors_origins",
 		"api_key_ttl_hours",
 		"broker_url",
@@ -103,6 +105,7 @@ func Load() (*Config, error) {
 	viper.SetDefault("db_path", "eye.db")
 	viper.SetDefault("db_driver", "sqlite")
 	viper.SetDefault("db_migration_mode", "startup")
+	viper.SetDefault("materialized_quota_usage", false)
 	viper.SetDefault("api_key_salt", "dev-insecure-salt")
 	viper.SetDefault("admin_key", "dev-insecure-admin-key")
 	viper.SetDefault("retention_hours", 24*30)
@@ -152,6 +155,9 @@ func Load() (*Config, error) {
 	}
 	if strings.TrimSpace(c.IngestDatabaseURL) != "" && (!c.IsPostgres() || !c.EnablePostgresRLS || c.DBMigrationMode != "external") {
 		return nil, fmt.Errorf("ingest_database_url requires PostgreSQL, enabled RLS and external migration mode")
+	}
+	if c.MaterializedQuotaUsage && (!c.IsPostgres() || c.DBMigrationMode != "external") {
+		return nil, fmt.Errorf("materialized_quota_usage requires externally migrated PostgreSQL")
 	}
 	return c, nil
 }

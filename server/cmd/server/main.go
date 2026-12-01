@@ -92,6 +92,12 @@ func main() {
 		os.Exit(1)
 	}
 	defer closeIngestDB()
+	if cfg.MaterializedQuotaUsage {
+		if err:=storage.ValidateMaterializedQuotaUsage(ingestDB);err!=nil {
+			logger.Error("materialized quota preparation failed","err",err)
+			os.Exit(1)
+		}
+	}
 	geoIP, err := service.OpenGeoIP(cfg.GeoIPDatabasePath)
 	if err != nil {
 		logger.Error("geoip database open failed", "path", cfg.GeoIPDatabasePath, "err", err)
@@ -239,7 +245,7 @@ func main() {
 	mux.Handle("/settings", adminAuth(&handler.SettingsHandler{Svc: settingsSvc}))
 	liveLimiter := &service.LiveRateLimiter{Provider: settingsSvc}
 
-	ingestQueue := &service.IngestQueue{DB: ingestDB, SetTenantContext: svc.SetTenantContext, Sessions: liveSessions, MinPerDrain: cfg.IngestDrainMinEvents, EnforceQuotas: true}
+	ingestQueue := &service.IngestQueue{DB: ingestDB, SetTenantContext: svc.SetTenantContext, Sessions: liveSessions, MinPerDrain: cfg.IngestDrainMinEvents, EnforceQuotas: true, MaterializedQuotaUsage: cfg.MaterializedQuotaUsage}
 	queuedIngest := *svc
 	queuedIngest.Queue = ingestQueue
 	if ingestDB != db { queuedIngest.ScopedPreflight = ingestDB }

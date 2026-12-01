@@ -335,6 +335,12 @@ func TestPostgresScopedIngestQuotaReadCost(t *testing.T) {
 		t.Logf("QUOTA_READ_COST mode=%s raw=%d pending=%d median_ms=%.3f samples=%d",label,rawCount,pendingCount,durations[len(durations)/2],len(durations))
 	}
 	measure("indexed_bytes")
+	if os.Getenv("EYE_TEST_MATERIALIZED_QUOTA")=="1" {
+		if err:=storage.ValidateMaterializedQuotaUsage(scoped);err!=nil { t.Fatal(err) }
+		q.MaterializedQuotaUsage=true
+		measure("materialized_bytes")
+		q.MaterializedQuotaUsage=false
+	}
 	// The same physical rows, but without precomputed metadata, exercise
 	// the compatibility path. No drain or concurrent writer in this test.
 	if err:=runtime.Model(&model.PendingStreamEvent{}).Where("quota_tenant_id = ?",id).Updates(map[string]any{"quota_tenant_id":nil,"quota_month":nil,"quota_bytes":nil}).Error;err!=nil { t.Fatal(err) }
@@ -345,4 +351,110 @@ func TestPostgresScopedIngestQuotaReadCost(t *testing.T) {
 	measure("indexed_count_only_limit100")
 	var receipts int64
 	if err:=runtime.Model(&model.IngestReceipt{}).Where("tenant_id = ?",id).Count(&receipts).Error;err!=nil||receipts!=pendingCount { t.Fatalf("unexpected receipt count: %d %v",receipts,err) }
+}
+
+
+func TestPostgresMaterializedMonthlyUsage(t *testing.T) {
+	runtimeURL, ingestURL, ownerURL := os.Getenv("RUNTIME_DATABASE_URL"), os.Getenv("INGEST_DATABASE_URL"), os.Getenv("DATABASE_URL")
+	if runtimeURL=="" || ingestURL=="" || ownerURL=="" || os.Getenv("EYE_TEST_MATERIALIZED_QUOTA")!="1" { t.Skip("materialized quota fixture required") }
+	ctx,cancel:=context.WithTimeout(context.Background(),60*time.Second)
+	defer cancel()
+	cfg:=&config.Config{DBDriver:"postgres",DBMigrationMode:"external",EnablePostgresRLS:true,DatabaseURL:runtimeURL,IngestDatabaseURL:ingestURL}
+	runtime,err:=storage.OpenDatabase(cfg)
+	if err!=nil { t.Fatal(err) }
+	pool,err:=runtime.DB()
+	if err!=nil { t.Fatal(err) }
+	defer pool.Close()
+	scoped,closeScoped,err:=openIngestDatabase(ctx,runtime,cfg)
+	if err!=nil { t.Fatal(err) }
+	defer closeScoped()
+	if err:=storage.ValidateMaterializedQuotaUsage(scoped);err!=nil { t.Fatal(err) }
+	ownerCfg:=*cfg
+	ownerCfg.DatabaseURL=ownerURL
+	owner,err:=storage.OpenDatabase(&ownerCfg)
+	if err!=nil { t.Fatal(err) }
+	ownerPool,err:=owner.DB()
+	if err!=nil { t.Fatal(err) }
+	defer ownerPool.Close()
+	// Even an owner must not truncate the tracked hypertable inadvertently.
+	tx:=owner.Begin()
+	if tx.Error!=nil { t.Fatal(tx.Error) }
+	if err:=tx.Exec("TRUNCATE public.events").Error;err==nil {
+		tx.Rollback()
+		t.Fatal("tracked event TRUNCATE succeeded")
+	}
+	tx.Rollback()
+	prefix:=uuid.NewString()
+	a,b:=prefix+"-a",prefix+"-b"
+	defer func(){
+		for _,table:=range []any{&model.PendingStreamEvent{},&model.IngestReceipt{}} {
+			if err:=runtime.Where("event_id LIKE ?",prefix+"%").Delete(table).Error;err!=nil { t.Errorf("cleanup: %v",err) }
+		}
+		for _,table:=range []any{&model.Event{},&model.EventBucket{},&model.AggregateCount{},&model.Session{}} {
+			if err:=runtime.Where("tenant_id IN ?",[]string{a,b}).Delete(table).Error;err!=nil { t.Errorf("cleanup: %v",err) }
+		}
+		if err:=runtime.Where("id IN ?",[]string{a,b}).Delete(&model.Tenant{}).Error;err!=nil { t.Errorf("cleanup: %v",err) }
+	}()
+	for _,id:=range []string{a,b} {
+		if err:=runtime.Create(&model.Tenant{ID:id,MonthlyEventLimit:3,MonthlyStorageLimit:12}).Error;err!=nil { t.Fatal(err) }
+		if err:=runtime.Create(&model.Session{ID:id,TenantID:id}).Error;err!=nil { t.Fatal(err) }
+	}
+	now:=time.Now().UTC()
+	month:=time.Date(now.Year(),now.Month(),1,0,0,0,0,time.UTC)
+	event:=func(suffix,tenant string)*model.Event {
+		return &model.Event{EventID:prefix+"-"+suffix,TenantID:tenant,SessionID:tenant,EventName:"click",Payload:"é",Dims:"{}",IngestTS:now}
+	}
+	type usage struct{ EventCount,StorageBytes int64 }
+	verify:=func(tenant string,when time.Time,wantCount,wantBytes int64){
+		t.Helper()
+		expected,err:=(&service.UsageService{DB:runtime}).Current(tenant,when)
+		if err!=nil { t.Fatal(err) }
+		var got usage
+		if err:=scoped.Transaction(func(tx *gorm.DB)error{
+			if err:=storage.SetTenantContext(tx,tenant);err!=nil { return err }
+			period:=time.Date(when.Year(),when.Month(),1,0,0,0,0,time.UTC)
+			return tx.Raw("SELECT event_count,storage_bytes FROM public.eye_monthly_event_usage WHERE tenant_id = ? AND month_start = ?",tenant,period.Unix()).Scan(&got).Error
+		});err!=nil { t.Fatal(err) }
+		if got.EventCount!=wantCount||got.StorageBytes!=wantBytes||expected.EventCount!=wantCount||expected.StorageBytes!=wantBytes { t.Fatalf("materialized=%+v raw=%+v want=%d/%d",got,expected,wantCount,wantBytes) }
+	}
+	raw:=event("raw",a)
+	if err:=runtime.Create(raw).Error;err!=nil { t.Fatal(err) }
+	if err:=runtime.Create(event("other",b)).Error;err!=nil { t.Fatal(err) }
+	verify(a,now,1,4)
+	verify(b,now,1,4)
+	// Rollback must undo the trigger update too.
+	rollback:=runtime.Begin()
+	if rollback.Error!=nil { t.Fatal(rollback.Error) }
+	if err:=rollback.Create(event("rollback",a)).Error;err!=nil { rollback.Rollback();t.Fatal(err) }
+	rollback.Rollback()
+	verify(a,now,1,4)
+	if err:=runtime.Model(&model.Event{}).Where("event_id = ?",raw.EventID).Update("payload","éé").Error;err!=nil { t.Fatal(err) }
+	verify(a,now,1,6)
+	// Move a historical row across both tenant and month.
+	prior:=month.Add(-time.Hour)
+	if err:=runtime.Model(&model.Event{}).Where("event_id = ?",raw.EventID).Updates(map[string]any{"tenant_id":b,"ingest_ts":prior}).Error;err!=nil { t.Fatal(err) }
+	verify(a,now,0,0)
+	verify(b,prior,1,6)
+	if err:=runtime.Where("event_id = ?",raw.EventID).Delete(&model.Event{}).Error;err!=nil { t.Fatal(err) }
+	verify(b,prior,0,0)
+	q:=&service.IngestQueue{DB:scoped,SetTenantContext:storage.SetTenantContext,MinPerDrain:50,EnforceQuotas:true,MaterializedQuotaUsage:true}
+	events:=[]*model.Event{event("one",a),event("two",a),event("three",a),event("over",a)}
+	if got,err:=q.EnqueueForSessions(events,true);err!=nil||len(got)!=3 { t.Fatalf("materialized admission: %d %v",len(got),err) }
+	verify(a,now,0,0)
+	if err:=q.Drain(ctx);err!=nil { t.Fatal(err) }
+	verify(a,now,3,12)
+	if got,err:=q.EnqueueForSessions([]*model.Event{event("still-full",a)},true);err!=nil||len(got)!=0 { t.Fatalf("drain released capacity: %d %v",len(got),err) }
+	// Ordinary retention/erasure-style deletes release current usage.
+	if err:=runtime.Where("event_id = ?",events[0].EventID).Delete(&model.Event{}).Error;err!=nil { t.Fatal(err) }
+	verify(a,now,2,8)
+	if got,err:=q.EnqueueForSessions([]*model.Event{event("replacement",a)},true);err!=nil||len(got)!=1 { t.Fatalf("released capacity: %d %v",len(got),err) }
+	if err:=q.Drain(ctx);err!=nil { t.Fatal(err) }
+	verify(a,now,3,12)
+	var count int64
+	if err:=scoped.Transaction(func(tx *gorm.DB)error{
+		if err:=storage.SetTenantContext(tx,a);err!=nil { return err }
+		return tx.Table("public.eye_monthly_event_usage").Where("tenant_id = ?",b).Count(&count).Error
+	});err!=nil||count!=0 { t.Fatalf("foreign summary visible: %d %v",count,err) }
+	if err:=scoped.Exec("UPDATE public.eye_monthly_event_usage SET event_count = 0 WHERE tenant_id = ?",a).Error;err==nil { t.Fatal("ingestion role can alter usage ledger") }
+	if err:=runtime.Exec("UPDATE public.eye_monthly_event_usage SET event_count = 0 WHERE tenant_id = ?",a).Error;err==nil { t.Fatal("shared runtime can alter usage ledger") }
 }
