@@ -29,6 +29,7 @@ type Config struct {
 	RetentionHours      int    `mapstructure:"retention_hours"`
 	IngestReceiptRetentionHours int `mapstructure:"ingest_receipt_retention_hours"`
 	IngestDrainMinEvents int `mapstructure:"ingest_drain_min_events"`
+	IngestDrainAdaptiveMaxEvents int `mapstructure:"ingest_drain_adaptive_max_events"`
 	SnapshotDir         string `mapstructure:"snapshot_dir"`
 	PIIFields           string `mapstructure:"pii_fields"`
 	PIIDetection        bool   `mapstructure:"pii_detection"`
@@ -83,6 +84,7 @@ func Load() (*Config, error) {
 		"retention_hours",
 		"ingest_receipt_retention_hours",
 		"ingest_drain_min_events",
+		"ingest_drain_adaptive_max_events",
 		"snapshot_dir",
 		"pii_fields",
 		"pii_detection",
@@ -111,6 +113,7 @@ func Load() (*Config, error) {
 	viper.SetDefault("retention_hours", 24*30)
 	viper.SetDefault("ingest_receipt_retention_hours", 24*30)
 	viper.SetDefault("ingest_drain_min_events", 0)
+	viper.SetDefault("ingest_drain_adaptive_max_events", 0)
 	viper.SetDefault("snapshot_dir", "./snapshots")
 	viper.SetDefault("geoip_database_path", "")
 	viper.SetDefault("model_registry_dir", "./models")
@@ -132,6 +135,9 @@ func Load() (*Config, error) {
 	}
 	if c.IngestReceiptRetentionHours < 0 || c.IngestReceiptRetentionHours > 87600 {
 		return nil, fmt.Errorf("ingest_receipt_retention_hours must be between 0 and 87600")
+	}
+	if c.IngestDrainAdaptiveMaxEvents != 0 && (c.IngestDrainAdaptiveMaxEvents < 500 || c.IngestDrainAdaptiveMaxEvents > 2000) {
+		return nil, fmt.Errorf("ingest_drain_adaptive_max_events must be 0 or between 500 and 2000")
 	}
 	if c.IngestDrainMinEvents < 0 || c.IngestDrainMinEvents > 500 {
 		return nil, fmt.Errorf("ingest_drain_min_events must be between 0 and 500")
