@@ -2,6 +2,8 @@ package handler
 
 import (
 	"net/http"
+	"context"
+	"io"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -128,4 +130,31 @@ func TestAdminRoleAuth(t *testing.T) {
 			}
 		})
 	}
+}
+
+
+func TestTenantIngestBatchBootstrap(t *testing.T) {
+	body := `{"events":[{"session_id":"s1"},{"session_id":"s2"},{"session_id":"s1"}]}`
+	calls:=0
+	auth:=func(ctx context.Context,sessions []string,key string)(string,bool){
+		calls++
+		if len(sessions)!=2 || sessions[0]!="s1" || sessions[1]!="s2" || key!="client" { t.Fatalf("unexpected bootstrap inputs") }
+		return "tenant-a",true
+	}
+	h:=TenantIngestAuthWithBatch("admin",auth,http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		if tenant,_:=r.Context().Value(authenticatedIngestTenantKey{}).(string);tenant!="tenant-a" { t.Fatal("missing tenant context") }
+		got,err:=io.ReadAll(r.Body)
+		if err!=nil || string(got)!=body { t.Fatal("request body not restored") }
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	req:=httptest.NewRequest(http.MethodPost,"/ingest",strings.NewReader(body))
+	req.Header.Set("x-api-key","client")
+	w:=httptest.NewRecorder()
+	h.ServeHTTP(w,req)
+	if w.Code!=http.StatusNoContent || calls!=1 { t.Fatalf("status=%d calls=%d",w.Code,calls) }
+	req=httptest.NewRequest(http.MethodPost,"/ingest",strings.NewReader(`{"events":[{"session_id":""}]}`))
+	req.Header.Set("x-api-key","client")
+	w=httptest.NewRecorder()
+	h.ServeHTTP(w,req)
+	if w.Code!=http.StatusUnauthorized || calls!=1 { t.Fatalf("invalid session reached bootstrap: %d %d",w.Code,calls) }
 }
