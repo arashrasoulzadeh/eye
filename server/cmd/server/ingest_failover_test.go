@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -64,7 +66,7 @@ func TestPostgresIngestWorkerConnectionLoss(t *testing.T) {
 		}
 		if err := runtime.Where("id = ?", id).Delete(&model.Tenant{}).Error; err != nil { t.Errorf("cleanup tenant: %v", err) }
 	}()
-	if err := runtime.Create(&model.Tenant{ID: id, Name: id, MonthlyEventLimit: total+1, MonthlyStorageLimit: (total+1)*4}).Error; err != nil { t.Fatal(err) }
+	if err := runtime.Create(&model.Tenant{ID: id, Name: id, MonthlyEventLimit: total+4, MonthlyStorageLimit: (total+4)*4}).Error; err != nil { t.Fatal(err) }
 	if err := runtime.Create(&model.Session{ID: id, TenantID: id}).Error; err != nil { t.Fatal(err) }
 	events := make([]*model.Event, total)
 	for i := range events {
@@ -149,7 +151,7 @@ func TestPostgresIngestWorkerConnectionLoss(t *testing.T) {
 	if err := first.CheckReady(ctx); err == nil { t.Fatal("failed worker still ready") }
 	verify(0, total)
 
-	// Leave one unused quota slot so duplicates are rejected by receipts,
+	// Leave unused quota slots so duplicates are rejected by receipts,
 	// not merely by an exhausted quota. Repeat before and after recovery.
 	if got, err := second.EnqueueForSessions(events, true); err != nil || len(got) != 0 { t.Fatalf("retry before recovery: %d %v", len(got), err) }
 	if err := second.Drain(ctx); err != nil { t.Fatalf("survivor recovery: %v", err) }
@@ -171,4 +173,101 @@ func TestPostgresIngestWorkerConnectionLoss(t *testing.T) {
 	if err := second.Drain(ctx); err != nil { t.Fatalf("survivor after rejoin: %v", err) }
 	verify(total+1, 0)
 	t.Logf("INGEST_FAILOVER interrupted_backend=%d recovered_events=%d rejoined_events=1 receipts=%d pending=0 duplicate_admissions=0", pid, total, total+1)
+
+	// Simulate a lost COMMIT acknowledgement at the transaction boundary:
+	// PostgreSQL commits successfully, but GORM receives an error. This is
+	// deterministic and does not pretend to exercise a real network proxy.
+	pool, err := firstDB.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fault := &lostCommitAckPool{DB: pool}
+	faultDB := firstDB.Session(&gorm.Session{Context: ctx, NewDB: true})
+	faultDB.Statement.ConnPool = fault
+	uncertain := newQueue(faultDB)
+	if err := uncertain.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := uncertain.CheckReady(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	ambiguous := fresh
+	ambiguous.EventID = id + "-ambiguous"
+	ambiguous.ContentHash = ambiguous.EventID
+	fault.armed = true
+	got, err := uncertain.EnqueueForSessions([]*model.Event{&ambiguous}, true)
+	if !errors.Is(err, errLostCommitAck) || len(got) != 0 || fault.armed {
+		t.Fatalf("ambiguous admission: accepted=%d armed=%t err=%v", len(got), fault.armed, err)
+	}
+	verify(total+1, 1)
+	// There is still quota headroom; deduplication must be due to the
+	// committed receipt, not a quota rejection.
+	if got, err := second.EnqueueForSessions([]*model.Event{&ambiguous}, true); err != nil || len(got) != 0 {
+		t.Fatalf("ambiguous admission retry: %d %v", len(got), err)
+	}
+	verify(total+1, 1)
+
+	fault.armed = true
+	if err := uncertain.Drain(ctx); !errors.Is(err, errLostCommitAck) || fault.armed {
+		t.Fatalf("ambiguous drain: armed=%t err=%v", fault.armed, err)
+	}
+	if err := uncertain.CheckReady(ctx); err == nil {
+		t.Fatal("worker remained ready after ambiguous drain")
+	}
+	// The drain actually committed. Another worker must not reapply any
+	// writes, even though the original worker reported an error.
+	verify(total+2, 0)
+	if err := second.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := second.EnqueueForSessions([]*model.Event{&ambiguous}, true); err != nil || len(got) != 0 {
+		t.Fatalf("ambiguous drain retry: %d %v", len(got), err)
+	}
+	verify(total+2, 0)
+	if err := uncertain.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := uncertain.CheckReady(ctx); err != nil {
+		t.Fatalf("readiness after ambiguous drain: %v", err)
+	}
+	verify(total+2, 0)
+	t.Log("INGEST_AMBIGUOUS_COMMIT admission_committed=true drain_committed=true duplicate_admissions=0 pending=0")
 }
+
+var errLostCommitAck = errors.New("test: commit succeeded but acknowledgement was lost")
+
+// Only used synchronously by the fault-injection test. The embedded pool
+// retains normal query behaviour; BeginTx wraps just the transaction.
+type lostCommitAckPool struct {
+	*sql.DB
+	armed bool
+}
+
+func (p *lostCommitAckPool) BeginTx(ctx context.Context, opts *sql.TxOptions) (gorm.ConnPool, error) {
+	tx, err := p.DB.BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return &lostCommitAckTx{Tx: tx, pool: p}, nil
+}
+
+type lostCommitAckTx struct {
+	*sql.Tx
+	pool *lostCommitAckPool
+}
+
+func (tx *lostCommitAckTx) Commit() error {
+	if err := tx.Tx.Commit(); err != nil {
+		return err
+	}
+	if tx.pool.armed {
+		tx.pool.armed = false
+		return errLostCommitAck
+	}
+	return nil
+}
+
+var _ gorm.ConnPoolBeginner = (*lostCommitAckPool)(nil)
+var _ gorm.TxCommitter = (*lostCommitAckTx)(nil)
+
