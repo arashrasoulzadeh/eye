@@ -155,3 +155,25 @@ func TestLoadRejectsUnavailableExplicitSecretFiles(t *testing.T) {
 		})
 	}
 }
+
+func TestIngestReceiptRetentionConfiguration(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want int
+		invalid bool
+	}{
+		{"", 720, false}, {"0", 0, false}, {"168", 168, false},
+		{"-1", 0, true}, {"87601", 0, true}, {"invalid", 0, true},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			t.Setenv("INGEST_RECEIPT_RETENTION_HOURS", tc.value)
+			cfg, err := Load()
+			if tc.invalid {
+				if err == nil { t.Fatal("invalid receipt retention accepted") }
+				return
+			}
+			if err != nil { t.Fatal(err) }
+			if cfg.IngestReceiptRetentionHours != tc.want { t.Fatalf("retention=%d want %d", cfg.IngestReceiptRetentionHours, tc.want) }
+		})
+	}
+}
