@@ -222,3 +222,18 @@ func TestSeparateIngestDatabaseConfiguration(t *testing.T) {
 	t.Setenv("DB_MIGRATION_MODE","startup")
 	if _,err:=Load();err==nil { t.Fatal("accepted scoped credentials with startup migrations") }
 }
+
+func TestMaterializedQuotaConfiguration(t *testing.T) {
+	t.Setenv("MATERIALIZED_QUOTA_USAGE","true")
+	t.Setenv("DB_DRIVER","sqlite")
+	t.Setenv("DB_MIGRATION_MODE","startup")
+	if _,err:=Load();err==nil { t.Fatal("materialized usage enabled on SQLite") }
+	t.Setenv("DB_DRIVER","postgres")
+	if _,err:=Load();err==nil { t.Fatal("materialized usage enabled without external migrations") }
+	t.Setenv("DB_MIGRATION_MODE","external")
+	cfg,err:=Load()
+	if err!=nil || !cfg.MaterializedQuotaUsage { t.Fatalf("valid configuration: %v",err) }
+	t.Setenv("MATERIALIZED_QUOTA_USAGE","false")
+	cfg,err=Load()
+	if err!=nil || cfg.MaterializedQuotaUsage { t.Fatalf("disabled configuration: %v",err) }
+}
