@@ -236,6 +236,7 @@ func main() {
 	ingestQueue := &service.IngestQueue{DB: ingestDB, SetTenantContext: svc.SetTenantContext, Sessions: liveSessions, MinPerDrain: cfg.IngestDrainMinEvents}
 	queuedIngest := *svc
 	queuedIngest.Queue = ingestQueue
+	if ingestDB != db { queuedIngest.ScopedPreflight = ingestDB }
 	ih := &handler.IngestHandler{Svc: &queuedIngest, Sampler: sampler, Limiter: liveLimiter}
 	lookupSessionTenant := func(sessionID string) (string, bool) {
 		var session model.Session
@@ -247,6 +248,10 @@ func main() {
 	mux.Handle("/ingest", handler.TenantIngestAuth(cfg.AdminKey, adminSvc.VerifyAPIKey, lookupSessionTenant, ih))
 
 	streamPipeline := &service.StreamIngestPipeline{Repo: repo, Queue: ingestQueue, TierLimiter: tenantLimiter, QuotaLimiter: quotaLimiter, PIIFields: piiFields, DetectPII: cfg.PIIDetection, SchemaMode: cfg.SchemaMode}
+	if ingestDB != db {
+		streamPipeline.ScopedPreflight = ingestDB
+		streamPipeline.SetTenantContext = storage.SetTenantContext
+	}
 	streamCtx, cancelStream := context.WithCancel(context.Background())
 	defer cancelStream()
 	go ingestQueue.Run(streamCtx, logger)
