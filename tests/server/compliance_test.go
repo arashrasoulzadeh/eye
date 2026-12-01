@@ -2,6 +2,9 @@ package test
 
 import (
 	"testing"
+	"context"
+	"encoding/json"
+	"time"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -15,7 +18,7 @@ func newComplianceTestDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Tenant{}, &model.Session{}, &model.Event{}); err != nil {
+	if err := db.AutoMigrate(&model.Tenant{}, &model.Session{}, &model.Event{}, &model.IngestReceipt{}, &model.PendingStreamEvent{}, &model.CohortMembership{}, &model.ExperimentAssignment{}, &model.EventBucket{}, &model.AggregateCount{}); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -72,4 +75,49 @@ func TestComplianceServiceEraseUnknownSessionErrors(t *testing.T) {
 	if err != service.ErrSessionNotFound {
 		t.Fatalf("expected ErrSessionNotFound, got %v", err)
 	}
+}
+
+func TestComplianceErasureRemovesPendingAndReceiptIdentities(t *testing.T) {
+	db := newComplianceTestDB(t)
+	pool, err := db.DB()
+	if err != nil { t.Fatal(err) }
+	defer pool.Close()
+	for _, session := range []model.Session{{ID:"a",TenantID:"tenant"},{ID:"b",TenantID:"tenant"},{ID:"c",TenantID:"other"}} {
+		if err := db.Create(&session).Error; err != nil { t.Fatal(err) }
+	}
+	q := &service.IngestQueue{DB:db}
+	ctx := context.Background()
+	event := func(id,sid,tenant string)*model.Event {
+		return &model.Event{EventID:id,SessionID:sid,TenantID:tenant,EventName:"click",Dims:"{}",IngestTS:time.Now()}
+	}
+	persisted := event("a-persisted","a","tenant")
+	if got,err:=q.EnqueueForSessions([]*model.Event{persisted},true);err!=nil || len(got)!=1 { t.Fatalf("enqueue: %d %v",len(got),err) }
+	if err := q.Drain(ctx); err != nil { t.Fatal(err) }
+	pending := event("a-pending","a","tenant")
+	if got,err:=q.EnqueueForSessions([]*model.Event{pending,event("b-pending","b","tenant"),event("c-pending","c","other")},true);err!=nil || len(got)!=3 { t.Fatalf("enqueue: %d %v",len(got),err) }
+	legacy := event("a-legacy","a","tenant")
+	payload,err := json.Marshal(legacy)
+	if err != nil { t.Fatal(err) }
+	if err := db.Create(&model.PendingStreamEvent{EventID:legacy.EventID,Payload:string(payload)}).Error;err!=nil { t.Fatal(err) }
+	if err := db.Create(&model.IngestReceipt{EventID:legacy.EventID,TenantID:"tenant",AcceptedAt:time.Now()}).Error;err!=nil { t.Fatal(err) }
+	if err := db.Create(&model.CohortMembership{CohortID:"cohort",SessionID:"a"}).Error;err!=nil { t.Fatal(err) }
+	if err := db.Create(&model.ExperimentAssignment{ExperimentID:"experiment",SessionID:"a"}).Error;err!=nil { t.Fatal(err) }
+	svc := &service.ComplianceService{DB:db}
+	if err := db.Migrator().DropTable(&model.ExperimentAssignment{});err!=nil { t.Fatal(err) }
+	if _,err:=svc.EraseSession("a");err==nil { t.Fatal("expected rollback") }
+	var count int64
+	if err:=db.Model(&model.PendingStreamEvent{}).Where("event_id = ?",pending.EventID).Count(&count).Error;err!=nil || count!=1 { t.Fatalf("rollback: %d %v",count,err) }
+	if err:=db.AutoMigrate(&model.ExperimentAssignment{});err!=nil { t.Fatal(err) }
+	if err:=db.Create(&model.ExperimentAssignment{ExperimentID:"experiment",SessionID:"a"}).Error;err!=nil { t.Fatal(err) }
+	if deleted,err:=svc.EraseSessionContext(ctx,"a");err!=nil || deleted!=1 { t.Fatalf("erase: %d %v",deleted,err) }
+	for _, table:=range []any{&model.Event{},&model.PendingStreamEvent{},&model.IngestReceipt{}} {
+		if err:=db.Model(table).Where("event_id LIKE ?","a-%").Count(&count).Error;err!=nil || count!=0 { t.Fatalf("remaining %T: %d %v",table,count,err) }
+	}
+	for _, table:=range []any{&model.PendingStreamEvent{},&model.IngestReceipt{}} {
+		if err:=db.Model(table).Where("event_id IN ?",[]string{"b-pending","c-pending"}).Count(&count).Error;err!=nil || count!=2 { t.Fatalf("unrelated %T: %d %v",table,count,err) }
+	}
+	for _, table:=range []any{&model.CohortMembership{},&model.ExperimentAssignment{}} {
+		if err:=db.Model(table).Where("session_id = ?","a").Count(&count).Error;err!=nil || count!=0 { t.Fatalf("remaining %T: %d %v",table,count,err) }
+	}
+	if got,err:=q.EnqueueForSessions([]*model.Event{pending},true);err!=nil || len(got)!=0 { t.Fatalf("stale session: %d %v",len(got),err) }
 }
