@@ -394,6 +394,11 @@ func (q *IngestQueue) drainBatch(ctx context.Context, limit int) (int, error) {
 			skipAggregate = append(skipAggregate, row.SkipAggregate)
 			ids = append(ids, row.EventID)
 		}
+		// Workers can claim interleaved batches using SKIP LOCKED. Serialize
+		// writes for overlapping tenants in a consistent advisory-lock order,
+		// independently of admission locks. This prevents worker-to-worker
+		// lock inversions across session, aggregate, bucket and usage rows.
+		if err := lockDrainTenants(tx, events); err != nil { return err }
 		for start := 0; start < len(events); {
 			end := start + 1
 			for end < len(events) && events[end].TenantID == events[start].TenantID {
