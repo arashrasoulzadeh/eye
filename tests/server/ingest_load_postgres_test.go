@@ -58,8 +58,14 @@ func TestPostgresIngestSustainedLoad(t *testing.T) {
 	var pending int64
 	if err := owner.Model(&model.PendingStreamEvent{}).Count(&pending).Error; err != nil || pending != 0 { t.Fatalf("load test requires an empty queue: %d %v", pending, err) }
 
-	const producers, batch, rounds = 4, 50, 20
-	const expected = producers * batch * rounds
+	const producers, rounds = 4, 20
+	batch := 50
+	if raw := os.Getenv("EYE_LOAD_BATCH_EVENTS"); raw != "" {
+		batch, err = strconv.Atoi(raw)
+		if err != nil || batch < 1 || batch > 300 { t.Fatalf("invalid load batch %q",raw) }
+	}
+	expectedPerTenant := int64(batch * rounds)
+	expected := int64(producers) * expectedPerTenant
 	prefix := uuid.NewString()
 	tenants := make([]string, producers)
 	sessions := make([]string, producers)
@@ -80,7 +86,7 @@ func TestPostgresIngestSustainedLoad(t *testing.T) {
 	}()
 	for i := range tenants {
 		if withQuota {
-			if err:=owner.Create(&model.Tenant{ID:tenants[i],Name:tenants[i],MonthlyEventLimit:rounds*batch,MonthlyStorageLimit:rounds*batch*4}).Error;err!=nil { t.Fatal(err) }
+			if err:=owner.Create(&model.Tenant{ID:tenants[i],Name:tenants[i],MonthlyEventLimit:expectedPerTenant,MonthlyStorageLimit:expectedPerTenant*4}).Error;err!=nil { t.Fatal(err) }
 		}
 		if err := owner.Create(&model.Session{ID: sessions[i], TenantID: tenants[i], StartedAt: time.Now(), LastSeen: time.Now()}).Error; err != nil { t.Fatal(err) }
 	}
@@ -98,11 +104,14 @@ func TestPostgresIngestSustainedLoad(t *testing.T) {
 	q := &service.IngestQueue{DB: app.WithContext(ctx), SetTenantContext: storage.SetTenantContext, EnforceQuotas:withQuota, MaterializedQuotaUsage:materialized}
 	latencies := make([]time.Duration, 0, rounds*producers)
 	var maxDepth int64
+	var missedPacingIntervals int
+	var roundElapsed time.Duration
 	start := time.Now()
 	fixtureIngestTS := start.UTC()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for round := 0; round < rounds; round++ {
+		roundStart:=time.Now()
 		type result struct { elapsed time.Duration; accepted int; err error }
 		results := make(chan result, producers)
 		var wg sync.WaitGroup
@@ -130,6 +139,8 @@ func TestPostgresIngestSustainedLoad(t *testing.T) {
 		}
 		if err := owner.WithContext(ctx).Model(&model.PendingStreamEvent{}).Count(&pending).Error; err != nil { t.Fatal(err) }
 		if pending > maxDepth { maxDepth = pending }
+		roundElapsed=time.Since(roundStart)
+		if roundElapsed>time.Second { missedPacingIntervals++ }
 		select {
 		case <-ctx.Done(): t.Fatal(ctx.Err())
 		case <-ticker.C:
@@ -137,6 +148,8 @@ func TestPostgresIngestSustainedLoad(t *testing.T) {
 	}
 	admissionElapsed := time.Since(start)
 	tailStart := time.Now()
+	pendingAtEnd:=pending
+	if err:=owner.WithContext(ctx).Model(&model.PendingStreamEvent{}).Count(&pendingAtEnd).Error;err!=nil { t.Fatal(err) }
 	for {
 		if err := owner.WithContext(ctx).Model(&model.PendingStreamEvent{}).Count(&pending).Error; err != nil { t.Fatal(err) }
 		if pending == 0 { break }
@@ -146,26 +159,27 @@ func TestPostgresIngestSustainedLoad(t *testing.T) {
 		}
 	}
 	if err := worker.CheckReady(ctx); err != nil { t.Fatal(err) }
+	finished:=time.Now()
 	cancel()
 	<-done
 	// Worker has stopped before verifying final counts or cleaning fixtures.
 	sort.Slice(latencies, func(i,j int) bool { return latencies[i] < latencies[j] })
 	p95 := latencies[(95*len(latencies)+99)/100-1]
-	t.Logf("INGEST_LOAD quota_mode=%s drain_floor=%d events=%d admission_seconds=%.3f admission_events_per_second=%.2f enqueue_p95_ms=%.3f sampled_peak_pending=%d tail_seconds=%.3f total_seconds=%.3f", quotaMode, floor, expected, admissionElapsed.Seconds(), float64(expected)/admissionElapsed.Seconds(), float64(p95)/float64(time.Millisecond), maxDepth, time.Since(tailStart).Seconds(), time.Since(start).Seconds())
+	t.Logf("INGEST_LOAD quota_mode=%s drain_floor=%d events=%d target_events_per_second=%d admission_seconds=%.3f admission_events_per_second=%.2f enqueue_p95_ms=%.3f sampled_peak_pending=%d pending_at_admission_end=%d tail_seconds=%.3f total_seconds=%.3f completed_events_per_second=%.2f rounds_over_one_second=%d", quotaMode, floor, expected, producers*batch, admissionElapsed.Seconds(), float64(expected)/admissionElapsed.Seconds(), float64(p95)/float64(time.Millisecond), maxDepth, pendingAtEnd, finished.Sub(tailStart).Seconds(), finished.Sub(start).Seconds(), float64(expected)/finished.Sub(start).Seconds(),missedPacingIntervals)
 	for i, tenant := range tenants {
 		if err := app.Transaction(func(tx *gorm.DB) error {
 			if err := storage.SetTenantContext(tx, tenant); err != nil { return err }
 			var count int64
 			if err := tx.Model(&model.Event{}).Where("tenant_id = ?", tenant).Count(&count).Error; err != nil { return err }
-			if count != rounds*batch { return fmt.Errorf("event count %d", count) }
+			if count != expectedPerTenant { return fmt.Errorf("event count %d", count) }
 			var session model.Session
 			if err := tx.First(&session, "id = ?", sessions[i]).Error; err != nil { return err }
-			if session.EventCount != rounds*batch { return fmt.Errorf("session count %d", session.EventCount) }
+			if session.EventCount != expectedPerTenant { return fmt.Errorf("session count %d", session.EventCount) }
 			aggregate, err := service.GetAggregateCount(tx, tenant, "click", "{}")
 			if err != nil { return err }
-			if aggregate != rounds*batch { return fmt.Errorf("aggregate count %d", aggregate) }
+			if aggregate != expectedPerTenant { return fmt.Errorf("aggregate count %d", aggregate) }
 			if err := tx.Model(&model.EventBucket{}).Where("tenant_id = ? AND bucket = ?", tenant, "minute").Select("COALESCE(SUM(count),0)").Scan(&count).Error; err != nil { return err }
-			if count != rounds*batch { return fmt.Errorf("bucket count %d", count) }
+			if count != expectedPerTenant { return fmt.Errorf("bucket count %d", count) }
 			return nil
 		}); err != nil { t.Fatal(err) }
 	}
@@ -173,11 +187,11 @@ func TestPostgresIngestSustainedLoad(t *testing.T) {
 	if withQuota {
 		for _,tenant:=range tenants {
 			usage,err:=(&service.UsageService{DB:owner}).Current(tenant,fixtureIngestTS)
-			if err!=nil || usage.EventCount!=rounds*batch || usage.StorageBytes!=rounds*batch*4 { t.Fatalf("quota usage: %+v %v",usage,err) }
+			if err!=nil || usage.EventCount!=expectedPerTenant || usage.StorageBytes!=expectedPerTenant*4 { t.Fatalf("quota usage: %+v %v",usage,err) }
 			if quotaMode!="indexed_baseline" {
 				var summary struct{ EventCount,StorageBytes int64 }
 				if err:=owner.Raw("SELECT COALESCE(SUM(event_count),0) AS event_count,COALESCE(SUM(storage_bytes),0) AS storage_bytes FROM public.eye_monthly_event_usage WHERE tenant_id = ?",tenant).Scan(&summary).Error;err!=nil { t.Fatal(err) }
-				if summary.EventCount!=rounds*batch || summary.StorageBytes!=rounds*batch*4 { t.Fatalf("summary mismatch: %+v",summary) }
+				if summary.EventCount!=expectedPerTenant || summary.StorageBytes!=expectedPerTenant*4 { t.Fatalf("summary mismatch: %+v",summary) }
 			}
 		}
 		// Check the exact boundary using the same scoped admission path.
