@@ -215,6 +215,13 @@ type IngestReceipt struct {
 	AcceptedAt time.Time
 }
 
+// LiveCacheRevision is a singleton, payload-free invalidation token.
+// Every committed erasure replaces the token in the same transaction.
+type LiveCacheRevision struct {
+	ID int `gorm:"primaryKey;autoIncrement:false"`
+	Revision string
+}
+
 type PendingStreamEvent struct {
 	EventID       string `gorm:"primaryKey"`
 	Payload       string
