@@ -24,6 +24,7 @@ func validatePostgresRole(db *gorm.DB, requireRLS, scoped bool) error {
 		OwnsObjects bool
 		CanCreate bool
 		BypassRLS bool
+		CanBypassRLS bool
 	}
 	err := db.Raw(`
 SELECT
@@ -39,7 +40,8 @@ SELECT
        WHERE n.nspname = current_schema() AND pg_has_role(c.relowner, 'MEMBER'))) AS owns_objects,
   (has_database_privilege(current_database(), 'CREATE')
    OR has_schema_privilege(current_schema(), 'CREATE')) AS can_create,
-  (EXISTS (SELECT 1 FROM pg_roles r WHERE r.rolbypassrls AND pg_has_role(r.oid, 'MEMBER'))) AS bypass_rls
+  (EXISTS (SELECT 1 FROM pg_roles r WHERE r.rolbypassrls AND pg_has_role(r.oid, 'MEMBER'))) AS can_bypass_rls,
+  (SELECT rolbypassrls FROM pg_roles WHERE rolname = current_user) AS bypass_rls
 `).Scan(&role).Error
 	if err != nil { return fmt.Errorf("runtime role verification failed: %w", err) }
 	if role.Elevated || role.OwnsObjects || role.CanCreate {
@@ -47,7 +49,7 @@ SELECT
 	}
 	var enabled int64
 	if err := db.Raw(`SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = current_schema() AND c.relrowsecurity`).Scan(&enabled).Error; err != nil { return err }
-	if scoped && role.BypassRLS {
+	if scoped && role.CanBypassRLS {
 		return fmt.Errorf("ingestion role must not have BYPASSRLS or membership in a bypass role")
 	}
 	if !scoped && (requireRLS || enabled > 0) && !role.BypassRLS {
