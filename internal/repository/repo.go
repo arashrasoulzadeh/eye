@@ -9,20 +9,26 @@ type Repo struct{ DB *gorm.DB }
 
 func New(db *gorm.DB) *Repo { return &Repo{DB: db} }
 
-func (r *Repo) Migrate() error {
-	models := []any{
+// SchemaModels is the portable schema shared by migration and runtime checks.
+func SchemaModels() []any {
+	return []any{
+		&model.Event{},
 		&model.Tenant{}, &model.PinnedFunnel{}, &model.Session{}, &model.Schema{},
 		&model.Aggregation{}, &model.Experiment{}, &model.ExperimentAssignment{}, &model.Cohort{}, &model.CohortMembership{},
 		&model.AggregateCount{}, &model.AlertRule{}, &model.RuntimeSettings{},
 		&model.WebhookDeadLetter{}, &model.AuditLog{}, &model.AdminUser{}, &model.FeatureFlag{}, &model.DashboardCache{}, &model.Question{},
 		&model.PendingStreamEvent{}, &model.IngestReceipt{}, &model.LiveCacheRevision{}, &model.EventBucket{}, &model.CompactedEventBucket{}, &model.UserIntelligence{}, &model.UserIntelligenceLabel{}, &model.IntelligenceTrainingRun{}, &model.IntelligencePipelineRun{}, &model.IntelligenceInference{}, &model.IntelligenceInferenceRun{}, &model.GlobalIntelligenceRelease{}, &model.IntelligenceModel{}, &model.IntelligenceEvaluation{}, &model.IntelligenceDataQuality{}, &model.IntelligenceAlert{}, &model.AdminTeam{}, &model.AdminTeamMember{}, &model.AdminSession{},
 	}
+}
+
+func (r *Repo) Migrate() error {
+	models := SchemaModels()
 	// Timescale hypertables must not be rewritten by GORM on every restart:
 	// AutoMigrate attempts to alter ingest_ts and Timescale rejects that ALTER.
 	// The event table is created here on first boot, then managed by the
 	// Timescale feature migration thereafter.
-	if r.DB.Dialector.Name() != "postgres" || !r.DB.Migrator().HasTable("events") {
-		models = append([]any{&model.Event{}}, models...)
+	if r.DB.Dialector.Name() == "postgres" && r.DB.Migrator().HasTable("events") {
+		models = models[1:]
 	}
 	if err := r.DB.AutoMigrate(models...); err != nil { return err }
 	for _, statement := range []string{
