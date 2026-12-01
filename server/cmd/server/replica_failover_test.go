@@ -516,6 +516,15 @@ backend query_nodes
 	default: t.Fatal("expected failover interval 125 or 250 ms")
 	}
 	offered := float64(producers*batchSize) / interval.Seconds()
+	// The default free tier permits only five events/s per replica. Use the
+	// existing enterprise tier (500/s) for the disposable load tenant so
+	// admission throttling does not dominate the recovery experiment.
+	request(lb, "PUT", "/tenants/"+tenant.ID+"/tier", "x-admin-key", admin,
+		map[string]string{"tier": "enterprise"}, nil)
+	var loadTenant model.Tenant
+	if err := db.First(&loadTenant, "id = ?", tenant.ID).Error; err != nil || loadTenant.Tier != "enterprise" {
+		t.Fatalf("load tenant tier: %s %v", loadTenant.Tier, err)
+	}
 	const loadEvents = producers * rounds * batchSize
 	const finalEvents = 4 + loadEvents
 	request(lb, "PUT", "/tenants/"+tenant.ID+"/quota", "x-admin-key", admin,
