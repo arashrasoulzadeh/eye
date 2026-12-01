@@ -69,7 +69,7 @@ func (s *UsageService) Current(tenantID string, now time.Time) (UsageSnapshot, e
 		DimsBytes    int64
 	}
 	query := s.DB.Model(&model.Event{}).
-		Select("count(*) as event_count, coalesce(sum(length(payload)), 0) as payload_bytes, coalesce(sum(length(dims)), 0) as dims_bytes").
+		Select("count(*) as event_count, coalesce(sum("+payloadByteLengthSQL(s.DB,"payload")+"), 0) as payload_bytes, coalesce(sum("+payloadByteLengthSQL(s.DB,"dims")+"), 0) as dims_bytes").
 		Where("tenant_id = ? AND ingest_ts >= ? AND ingest_ts < ?", tenantID, start, end).
 		Scan(&row)
 	if query.Error != nil {
