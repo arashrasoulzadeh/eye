@@ -86,11 +86,22 @@ func (q *IngestQueue) Enqueue(events []*model.Event, aggregate bool) ([]*model.E
 				seen[event.EventID] = true
 				end++
 			}
-			inserted, err := insertPendingEvents(tx, events[start:end], aggregate)
+			claimed, err := claimIngestReceipts(tx, events[start:end])
 			if err != nil {
 				return err
 			}
-			accepted = append(accepted, inserted...)
+			if len(claimed) > 0 {
+				inserted, err := insertPendingEvents(tx, claimed, aggregate)
+				if err != nil {
+					return err
+				}
+				// Only the receipt-owning writer may insert pending rows.
+				// A conflict indicates an unmigrated legacy writer/row.
+				if len(inserted) != len(claimed) {
+					return fmt.Errorf("pending queue receipt mismatch")
+				}
+				accepted = append(accepted, inserted...)
+			}
 			start = end
 		}
 		return nil
@@ -99,6 +110,42 @@ func (q *IngestQueue) Enqueue(events []*model.Event, aggregate bool) ([]*model.E
 		return nil, err
 	}
 	return accepted, nil
+}
+
+// claimIngestReceipts reserves identity for the lifetime of the receipt.
+// The unique constraints serialize retries even across a drain commit.
+func claimIngestReceipts(tx *gorm.DB, events []*model.Event) ([]*model.Event, error) {
+	var query strings.Builder
+	query.WriteString("INSERT INTO ingest_receipts (event_id, content_hash, accepted_at) VALUES ")
+	args := make([]any, 0, len(events)*3)
+	now := time.Now()
+	for i, event := range events {
+		var hash any
+		if event.Source != "replay" && event.ContentHash != "" {
+			hash = event.ContentHash
+		}
+		if i > 0 {
+			query.WriteByte(',')
+		}
+		query.WriteString("(?, ?, ?)")
+		args = append(args, event.EventID, hash, now)
+	}
+	query.WriteString(" ON CONFLICT DO NOTHING RETURNING event_id")
+	var ids []string
+	if err := tx.Raw(query.String(), args...).Scan(&ids).Error; err != nil {
+		return nil, err
+	}
+	inserted := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		inserted[id] = true
+	}
+	claimed := make([]*model.Event, 0, len(ids))
+	for _, event := range events {
+		if inserted[event.EventID] {
+			claimed = append(claimed, event)
+		}
+	}
+	return claimed, nil
 }
 
 // RETURNING reports only successful inserts on both PostgreSQL and SQLite.
