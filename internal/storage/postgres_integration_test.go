@@ -104,3 +104,62 @@ func TestPostgresRLSRejectsCrossTenantRead(t *testing.T) {
 		t.Fatalf("tenant context leaked outside transaction: %d rows", count)
 	}
 }
+
+func TestPostgresRLSRestoresDriftedPolicy(t *testing.T) {
+	ownerURL, appURL := os.Getenv("DATABASE_URL"), os.Getenv("RLS_DATABASE_URL")
+	if ownerURL == "" || appURL == "" {
+		t.Skip("DATABASE_URL and RLS_DATABASE_URL are required")
+	}
+	owner, err := OpenDatabase(&config.Config{DBDriver: "postgres", DatabaseURL: ownerURL})
+	if err != nil { t.Fatal(err) }
+	ownerPool, err := owner.DB()
+	if err != nil { t.Fatal(err) }
+	defer ownerPool.Close()
+	app, err := OpenDatabase(&config.Config{DBDriver: "postgres", DatabaseURL: appURL})
+	if err != nil { t.Fatal(err) }
+	appPool, err := app.DB()
+	if err != nil { t.Fatal(err) }
+	defer appPool.Close()
+	appPool.SetMaxOpenConns(1)
+	prefix := uuid.NewString()
+	tenantA, tenantB := prefix+"-a", prefix+"-b"
+	idA, idB := prefix+"-session-a", prefix+"-session-b"
+	defer func() {
+		if err := owner.Exec("DROP POLICY IF EXISTS eye_test_extra_permissive ON sessions").Error; err != nil { t.Errorf("drop test policy: %v", err) }
+		if err := ApplyPostgresRLS(owner); err != nil { t.Errorf("restore policies: %v", err) }
+		if err := owner.Where("id IN ?", []string{idA, idB, prefix+"-bad"}).Delete(&model.Session{}).Error; err != nil { t.Errorf("cleanup: %v", err) }
+	}()
+	if err := ApplyPostgresRLS(owner); err != nil { t.Fatal(err) }
+	for _, fixture := range []model.Session{{ID:idA, TenantID:tenantA}, {ID:idB, TenantID:tenantB}} {
+		if err := owner.Create(&fixture).Error; err != nil { t.Fatal(err) }
+	}
+	for _, sql := range []string{
+		"ALTER TABLE sessions DISABLE ROW LEVEL SECURITY",
+		"ALTER POLICY eye_tenant_isolation_sessions ON sessions USING (true) WITH CHECK (true)",
+		"CREATE POLICY eye_test_extra_permissive ON sessions AS PERMISSIVE FOR ALL TO PUBLIC USING (true) WITH CHECK (true)",
+	} {
+		if err := owner.Exec(sql).Error; err != nil { t.Fatal(err) }
+	}
+	for i := 0; i < 2; i++ {
+		if err := ApplyPostgresRLS(owner); err != nil { t.Fatalf("migration pass %d: %v", i, err) }
+	}
+	var enabled int
+	if err := owner.Raw("SELECT count(*) FROM pg_class WHERE oid = 'sessions'::regclass AND relrowsecurity").Scan(&enabled).Error; err != nil || enabled != 1 { t.Fatalf("RLS not restored: %d %v", enabled, err) }
+	if err := app.Transaction(func(tx *gorm.DB) error {
+		if err := SetTenantContext(tx, tenantA); err != nil { return err }
+		var count int64
+		if err := tx.Model(&model.Session{}).Where("id IN ?", []string{idA,idB}).Count(&count).Error; err != nil { return err }
+		if count != 1 { t.Fatalf("unexpected visible rows: %d", count) }
+		result := tx.Model(&model.Session{}).Where("id = ?", idB).Update("event_count", 99)
+		if result.Error != nil { return result.Error }
+		if result.RowsAffected != 0 { t.Fatal("cross-tenant update succeeded") }
+		return nil
+	}); err != nil { t.Fatal(err) }
+	err = app.Transaction(func(tx *gorm.DB) error {
+		if err := SetTenantContext(tx, tenantA); err != nil { return err }
+		return tx.Create(&model.Session{ID:prefix+"-bad", TenantID:tenantB}).Error
+	})
+	if err == nil { t.Fatal("cross-tenant insert succeeded") }
+	var count int64
+	if err := app.Model(&model.Session{}).Where("id IN ?", []string{idA,idB}).Count(&count).Error; err != nil || count != 0 { t.Fatalf("unscoped connection sees %d rows: %v", count, err) }
+}
