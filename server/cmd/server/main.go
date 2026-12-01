@@ -239,7 +239,7 @@ func main() {
 	mux.Handle("/settings", adminAuth(&handler.SettingsHandler{Svc: settingsSvc}))
 	liveLimiter := &service.LiveRateLimiter{Provider: settingsSvc}
 
-	ingestQueue := &service.IngestQueue{DB: ingestDB, SetTenantContext: svc.SetTenantContext, Sessions: liveSessions, MinPerDrain: cfg.IngestDrainMinEvents}
+	ingestQueue := &service.IngestQueue{DB: ingestDB, SetTenantContext: svc.SetTenantContext, Sessions: liveSessions, MinPerDrain: cfg.IngestDrainMinEvents, EnforceQuotas: true}
 	queuedIngest := *svc
 	queuedIngest.Queue = ingestQueue
 	if ingestDB != db { queuedIngest.ScopedPreflight = ingestDB }
