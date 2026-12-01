@@ -68,7 +68,8 @@ func (h *LiveEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-ctx.Done():
 			return
-		case events := <-ch:
+		case events, ok := <-ch:
+			if !ok { return }
 			if !send(events) {
 				return
 			}
