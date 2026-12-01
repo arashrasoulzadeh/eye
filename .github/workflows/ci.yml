@@ -58,7 +58,7 @@ jobs:
         run: go test ./... -v
 
       - name: Analytics concurrency race tests
-        run: go test -race ./internal/service -run '^(TestDimensionSummary|TestExplorer)' -count=1
+        run: go test -race ./internal/service -run '^(TestDimensionSummary|TestExplorer|TestLiveSession)' -count=1
 
       - name: Analytics performance measurements
         run: |

@@ -163,6 +163,8 @@ func (p *StreamIngestPipeline) ingestForTenant(tenantID string, events []map[str
 // the event, bump the session's event count, and fold the event into the
 // materialized per-(tenant, event_name, dims) aggregate count.
 func (p *StreamIngestPipeline) Consume(msg StreamMessage) error {
+	unlock := p.Sessions.lockPublication()
+	defer unlock()
 	ev := msg.Event
 	if p.SetTenantContext == nil {
 		if err := p.Repo.InsertEvent(ev); err != nil {

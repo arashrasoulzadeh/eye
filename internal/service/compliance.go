@@ -12,7 +12,10 @@ import (
 // ComplianceService erases a session, its raw events and attributable
 // queue identities. Historical aggregate counts and buckets are not
 // reconstructed: they lack reliable per-session contribution provenance.
-type ComplianceService struct{ DB *gorm.DB }
+type ComplianceService struct {
+	DB *gorm.DB
+	Sessions *LiveSessionHub
+}
 
 var ErrSessionNotFound = errors.New("session not found")
 
@@ -21,6 +24,8 @@ func (c *ComplianceService) EraseSession(sessionID string) (int64, error) {
 }
 
 func (c *ComplianceService) EraseSessionContext(ctx context.Context, sessionID string) (int64, error) {
+	unlock := c.Sessions.lockErasure()
+	defer unlock()
 	var deleted int64
 	err := c.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockIngestErasure(tx, true); err != nil { return err }
@@ -74,5 +79,6 @@ func (c *ComplianceService) EraseSessionContext(ctx context.Context, sessionID s
 		return tx.Where("id = ? AND tenant_id = ?", sessionID, tenantID).Delete(&model.Session{}).Error
 	})
 	if err != nil { return 0, err }
+	c.Sessions.forgetSession(sessionID)
 	return deleted, nil
 }

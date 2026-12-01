@@ -324,6 +324,8 @@ func (q *IngestQueue) Drain(ctx context.Context) (err error) {
 }
 
 func (q *IngestQueue) drainBatch(ctx context.Context, limit int) (int, error) {
+	unlock := q.Sessions.lockPublication()
+	defer unlock()
 	var rows []model.PendingStreamEvent
 	type notification struct {
 		event   *model.Event

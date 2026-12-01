@@ -65,7 +65,8 @@ func (h *LiveSessionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-ctx.Done():
 			return
-		case sess := <-ch:
+		case sess, ok := <-ch:
+			if !ok { return }
 			if !send(sess) {
 				return
 			}

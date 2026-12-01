@@ -150,7 +150,7 @@ func main() {
 	mux.Handle("/admin-sessions", &handler.AdminSessionsHandler{DB: db, AdminKey: cfg.AdminKey})
 	mux.Handle("/tenants", adminAuth(&handler.TenantsHandler{Svc: adminSvc}))
 	mux.Handle("/tenants/", adminAuth(&handler.TenantsHandler{Svc: adminSvc}))
-	mux.Handle("/tenants/data/", adminAuth(&handler.TenantDataHandler{DB: db}))
+	mux.Handle("/tenants/data/", adminAuth(&handler.TenantDataHandler{DB: db, Sessions: liveSessions}))
 	mux.Handle("/tenant-usage/", adminAuth(&handler.UsageHandler{DB: db, Svc: &service.UsageService{DB: db}}))
 	mux.Handle("/schemas", adminAuth(&handler.SchemasHandler{Svc: adminSvc}))
 	mux.Handle("/schemas/", adminAuth(&handler.SchemasHandler{Svc: adminSvc}))
@@ -173,7 +173,7 @@ func main() {
 	})
 	intelligenceHandler := &handler.IntelligenceHandler{Svc: intelligenceSvc, Registry: modelRegistry, Updates: modelUpdates}
 	mux.Handle("/intelligence/users", adminAuth(intelligenceHandler))
-	complianceSvc := &service.ComplianceService{DB: db}
+	complianceSvc := &service.ComplianceService{DB: db, Sessions: liveSessions}
 	mux.Handle("/compliance/erase", adminAuth(&handler.ComplianceHandler{Svc: complianceSvc}))
 	eventsHandler := adminAuth(&handler.EventsHandler{DB: db, Intelligence: intelligenceSvc})
 	mux.Handle("/events", eventsHandler)
