@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -41,7 +42,7 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 135*time.Second)
 	defer cancel()
 	runtime, _ := restartTestWorker(t, ctx)
 	db := runtime.WithContext(ctx)
@@ -491,4 +492,191 @@ backend query_nodes
 		t.Fatal("unexpected persisted count after load balancer recovery")
 	}
 	t.Log("INGEST_REPLICA_FAILOVER killed=1 surviving=1 replacement=1 persisted=4 receipts=4 aggregate_count=2 bucket_count=4 pending=0 grpc_query_stream=true grpc_resume=true load_balancer=true all_backends_down_503=true rejoined=true")
+
+	// Keep the low-volume checks above intact. Restore both configured
+	// backends and exercise a separate bounded concurrent workload.
+	if _, err := docker(ctx, "start", a.name); err != nil {
+		t.Fatal(err)
+	}
+	seen = map[string]bool{}
+	wait("both load-test backends ready", func() bool {
+		status, backend := probe()
+		if status == http.StatusOK { seen[backend] = true }
+		return seen["a"] && seen["b"]
+	})
+	const producers, rounds, batchSize = 4, 20, 10
+	const loadEvents = producers * rounds * batchSize
+	const finalEvents = 4 + loadEvents
+	request(lb, "PUT", "/tenants/"+tenant.ID+"/quota", "x-admin-key", admin,
+		map[string]int{"event_limit": finalEvents+10, "storage_limit": 4*(finalEvents+10)}, nil)
+	loadCtx, stopLoad := context.WithCancel(ctx)
+	var workers sync.WaitGroup
+	defer func() { stopLoad(); workers.Wait() }()
+	firstDone := make(chan struct{}, producers)
+	crashRound := make(chan struct{}, producers)
+	beginCrash := make(chan struct{})
+	crashComplete := make(chan struct{})
+	results := make(chan error, producers)
+	var retryMu sync.Mutex
+	retryCount := 0
+	// All requests for a given batch reuse the exact same encoded body,
+	// regardless of transport loss, HTTP errors or partial admission.
+	// Rejected counts alone cannot distinguish duplicates from missing
+	// events after an ambiguous acknowledgement. Verify receipt identity
+	// before considering a partially accepted batch complete.
+	postBatch := func(worker, round int) error {
+		events := make([]map[string]any, 0, batchSize)
+		ids := make([]string, 0, batchSize)
+		for j := 0; j < batchSize; j++ {
+			i := 4 + (worker*rounds+round)*batchSize+j
+			e := event(i)
+			events = append(events, e)
+			ids = append(ids, e["event_id"].(string))
+		}
+		body, err := json.Marshal(map[string]any{"events": events})
+		if err != nil { return err }
+		deadline, cancel := context.WithTimeout(loadCtx, 15*time.Second)
+		defer cancel()
+		for attempt := 0; ; attempt++ {
+			if attempt > 0 {
+				retryMu.Lock()
+				retryCount++
+				retryMu.Unlock()
+			}
+			req, err := http.NewRequestWithContext(deadline, http.MethodPost, lb.http+"/ingest/stream", bytes.NewReader(body))
+			if err != nil { return err }
+			req.Header.Set("x-api-key", key)
+			req.Header.Set("Content-Type", "application/json")
+			res, err := client.Do(req)
+			if err == nil {
+				raw, readErr := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+				_ = res.Body.Close()
+				if readErr == nil {
+					switch {
+					case res.StatusCode == http.StatusOK:
+						var counts struct{ Accepted, Rejected int }
+						if err := json.Unmarshal(raw, &counts); err != nil { return err }
+						if counts.Accepted < 0 || counts.Rejected < 0 || counts.Accepted+counts.Rejected != batchSize {
+							return fmt.Errorf("invalid admission counts: %+v", counts)
+						}
+						if counts.Accepted == batchSize { return nil }
+					case res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500:
+						// Retry only transient responses; never silently accept them.
+					default:
+						return fmt.Errorf("unexpected admission status %d: %s", res.StatusCode, raw)
+					}
+				}
+			}
+			var received int64
+			if err := runtime.WithContext(deadline).Model(&model.IngestReceipt{}).
+				Where("tenant_id = ? AND event_id IN ?", tenant.ID, ids).Count(&received).Error; err == nil && received == batchSize {
+				return nil
+			}
+			select {
+			case <-deadline.Done():
+				return fmt.Errorf("worker %d round %d receipts=%d: %w", worker, round, received, deadline.Err())
+			case <-time.After(100*time.Millisecond):
+			}
+		}
+	}
+	startedAt := time.Now()
+	for worker := 0; worker < producers; worker++ {
+		workers.Add(1)
+		go func(worker int) {
+			defer workers.Done()
+			run := func() error {
+				for round := 0; round < rounds; round++ {
+					if round == 1 {
+						select {
+						case <-beginCrash:
+						case <-loadCtx.Done(): return loadCtx.Err()
+						}
+						crashRound <- struct{}{}
+					}
+					if round == rounds/2 {
+						select {
+						case <-crashComplete:
+						case <-loadCtx.Done(): return loadCtx.Err()
+						}
+					}
+					begin := time.Now()
+					if err := postBatch(worker, round); err != nil { return err }
+					if round == 0 { firstDone <- struct{}{} }
+					// 4 x 10 events per 250 ms = 160 offered events/s
+					// before retries and slower requests.
+					select {
+					case <-loadCtx.Done(): return loadCtx.Err()
+					case <-time.After(250*time.Millisecond-time.Since(begin)):
+					}
+				}
+				return nil
+			}
+			results <- run()
+		}(worker)
+	}
+	awaitBarrier := func(ch <-chan struct{}, label string) {
+		t.Helper()
+		for i := 0; i < producers; i++ {
+			select {
+			case <-ch:
+			case err := <-results: t.Fatalf("%s: producer exited: %v", label, err)
+			case <-loadCtx.Done(): t.Fatal(loadCtx.Err())
+			}
+		}
+	}
+	awaitBarrier(firstDone, "initial concurrent batches")
+	close(beginCrash)
+	awaitBarrier(crashRound, "concurrent producers entered crash round")
+	if _, err := docker(ctx, "kill", "--signal", "KILL", a.name); err != nil { t.Fatal(err) }
+	close(crashComplete)
+	for i := 0; i < producers; i++ {
+		select {
+		case err := <-results:
+			if err != nil { t.Fatal(err) }
+		case <-loadCtx.Done(): t.Fatal(loadCtx.Err())
+		}
+	}
+	workers.Wait()
+	admitElapsed := time.Since(startedAt)
+	wait("all load events drained", func() bool { return count(&model.Event{}) == finalEvents })
+	if count(&model.IngestReceipt{}) != finalEvents {
+		t.Fatal("unexpected final receipt count")
+	}
+	if err := db.Model(&model.PendingStreamEvent{}).Where("event_id LIKE ?", suffix+"-%").Count(&queued).Error; err != nil || queued != 0 {
+		t.Fatalf("load pending: %d %v", queued, err)
+	}
+	if err := db.First(&persisted, "id = ?", session.ID).Error; err != nil || int64(persisted.EventCount) != finalEvents {
+		t.Fatalf("load session count: %d %v", persisted.EventCount, err)
+	}
+	// Count alone is insufficient: compare the full expected identity set.
+	for _, table := range []any{&model.Event{}, &model.IngestReceipt{}} {
+		var got []string
+		if err := db.Model(table).Where("tenant_id = ?", tenant.ID).Pluck("event_id", &got).Error; err != nil { t.Fatal(err) }
+		expected := make(map[string]bool, finalEvents)
+		for i := 0; i < finalEvents; i++ { expected[fmt.Sprintf("%s-%d", suffix, i)] = true }
+		for _, id := range got {
+			if !expected[id] { t.Fatalf("%T unexpected/duplicate ID %s", table, id) }
+			delete(expected, id)
+		}
+		if len(expected) != 0 { t.Fatalf("%T missing %d IDs", table, len(expected)) }
+	}
+	for _, table := range []any{&model.AggregateCount{}, &model.EventBucket{}} {
+		q := db.Model(table).Where("tenant_id = ?", tenant.ID)
+		want := int64(2 + loadEvents)
+		if _, ok := table.(*model.EventBucket); ok {
+			q = q.Where("bucket = ?", "minute")
+			want = finalEvents
+		}
+		var n int64
+		if err := q.Select("COALESCE(SUM(count),0)").Scan(&n).Error; err != nil || n != want {
+			t.Fatalf("load %T total: got %d want %d: %v", table, n, want, err)
+		}
+	}
+	var summary struct { EventCount, StorageBytes int64 }
+	if err := db.Raw("SELECT COALESCE(SUM(event_count),0) AS event_count, COALESCE(SUM(storage_bytes),0) AS storage_bytes FROM public.eye_monthly_event_usage WHERE tenant_id = ?", tenant.ID).
+		Scan(&summary).Error; err != nil || summary.EventCount != finalEvents || summary.StorageBytes != 4*finalEvents {
+		t.Fatalf("load quota summary: %+v %v", summary, err)
+	}
+	t.Logf("INGEST_LOAD_FAILOVER producers=%d rounds=%d batch=%d offered_events_per_second=160 events=%d persisted=%d receipts=%d pending=0 retries=%d admission_ms=%d total_ms=%d",
+		producers, rounds, batchSize, loadEvents, finalEvents, finalEvents, retryCount, admitElapsed.Milliseconds(), time.Since(startedAt).Milliseconds())
 }
