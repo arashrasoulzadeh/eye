@@ -60,13 +60,14 @@ jobs:
           DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
           RLS_DATABASE_URL: postgres://eye_app:eye-app-test@localhost:5432/eye?sslmode=disable
       - name: Durable receipt retention against PostgreSQL
-        run: go test ./internal/storage -run '^TestPostgresReceiptRetention$' -v -count=1
+        run: go test ./internal/storage -run '^TestPostgresReceipt(Retention|CleanupSkipsLockedRows)$' -v -count=1
         env:
           DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
       - name: Sustained PostgreSQL ingestion and cleanup measurements
         run: |
           set -o pipefail
           go test ./tests/server -run '^TestPostgresIngestSustainedLoad$' -v -count=1 -timeout=3m | tee postgres-ingest-load.txt
+          INGEST_DRAIN_MIN_EVENTS=250 go test ./tests/server -run '^TestPostgresIngestSustainedLoad$' -v -count=1 -timeout=3m | tee -a postgres-ingest-load.txt
           go test ./internal/storage -run '^TestPostgresReceiptCleanupCapacity$' -v -count=1 -timeout=2m | tee -a postgres-ingest-load.txt
           grep -E 'INGEST_LOAD|RECEIPT_CLEANUP' postgres-ingest-load.txt >> "$GITHUB_STEP_SUMMARY"
         env:

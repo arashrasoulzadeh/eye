@@ -42,6 +42,7 @@ spec:
             - { name: DB_DRIVER, value: postgres }
             - { name: DATABASE_URL, valueFrom: { secretKeyRef: { name: eye-server-secrets, key: DATABASE_URL } } }
             - { name: BROKER_URL, value: redis://eye-redis:6379 }
+            - { name: INGEST_DRAIN_MIN_EVENTS, value: "0" }
             - { name: INGEST_RECEIPT_RETENTION_HOURS, value: "720" }
             - { name: SNAPSHOT_DIR, value: /data/snapshots }
             - { name: ADMIN_KEY, valueFrom: { secretKeyRef: { name: eye-server-secrets, key: ADMIN_KEY } } }

@@ -27,6 +27,9 @@ type IngestQueue struct {
 	DB               *gorm.DB
 	SetTenantContext func(*gorm.DB, string) error
 	Sessions         *LiveSessionHub
+	// MinPerDrain optionally raises the legacy ten-percent target, without
+	// exceeding the observed depth or the fixed per-cycle cap.
+	MinPerDrain int
 	depth            atomic.Int64
 	lastDrainSuccess atomic.Int64
 	drainFailed      atomic.Bool
@@ -238,6 +241,13 @@ func ingestQueueDrainLimit(depth int64) int64 {
 	return min(limit, ingestQueueMaxPerDrain)
 }
 
+func (q *IngestQueue) drainLimit(depth int64) int64 {
+	if depth <= 0 {
+		return 0
+	}
+	return min(depth, ingestQueueMaxPerDrain, max(ingestQueueDrainLimit(depth), int64(q.MinPerDrain)))
+}
+
 func (q *IngestQueue) Drain(ctx context.Context) (err error) {
 	defer func() {
 		if err != nil || ctx.Err() != nil {
@@ -253,7 +263,7 @@ func (q *IngestQueue) Drain(ctx context.Context) (err error) {
 	}
 	q.depth.Store(depth)
 	started := time.Now()
-	for remaining := ingestQueueDrainLimit(depth); remaining > 0; {
+	for remaining := q.drainLimit(depth); remaining > 0; {
 		if err := ctx.Err(); err != nil {
 			return err
 		}

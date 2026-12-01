@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"sort"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -61,7 +62,12 @@ func TestPostgresIngestSustainedLoad(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
 	defer cancel()
-	worker := &service.IngestQueue{DB: app, SetTenantContext: storage.SetTenantContext}
+	floor := 0
+	if raw := os.Getenv("INGEST_DRAIN_MIN_EVENTS"); raw != "" {
+		floor, err = strconv.Atoi(raw)
+		if err != nil || floor < 0 || floor > 500 { t.Fatalf("invalid drain floor %q", raw) }
+	}
+	worker := &service.IngestQueue{DB: app, SetTenantContext: storage.SetTenantContext, MinPerDrain: floor}
 	done := make(chan struct{})
 	go func() { defer close(done); worker.Run(ctx, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
 	defer func() { cancel(); <-done }()
@@ -118,7 +124,7 @@ func TestPostgresIngestSustainedLoad(t *testing.T) {
 	// Worker has stopped before verifying final counts or cleaning fixtures.
 	sort.Slice(latencies, func(i,j int) bool { return latencies[i] < latencies[j] })
 	p95 := latencies[(95*len(latencies)+99)/100-1]
-	t.Logf("INGEST_LOAD events=%d admission_seconds=%.3f admission_events_per_second=%.2f enqueue_p95_ms=%.3f sampled_peak_pending=%d tail_seconds=%.3f total_seconds=%.3f", expected, admissionElapsed.Seconds(), float64(expected)/admissionElapsed.Seconds(), float64(p95)/float64(time.Millisecond), maxDepth, time.Since(tailStart).Seconds(), time.Since(start).Seconds())
+	t.Logf("INGEST_LOAD drain_floor=%d events=%d admission_seconds=%.3f admission_events_per_second=%.2f enqueue_p95_ms=%.3f sampled_peak_pending=%d tail_seconds=%.3f total_seconds=%.3f", floor, expected, admissionElapsed.Seconds(), float64(expected)/admissionElapsed.Seconds(), float64(p95)/float64(time.Millisecond), maxDepth, time.Since(tailStart).Seconds(), time.Since(start).Seconds())
 	for i, tenant := range tenants {
 		if err := app.Transaction(func(tx *gorm.DB) error {
 			if err := storage.SetTenantContext(tx, tenant); err != nil { return err }
