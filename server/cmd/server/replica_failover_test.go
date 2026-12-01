@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -508,6 +509,13 @@ backend query_nodes
 	// The replacement from the low-volume test must not drain invisibly.
 	if _, err := docker(ctx, "stop", "--time", "1", c.name); err != nil { t.Fatal(err) }
 	const producers, rounds, batchSize = 4, 20, 10
+	interval := 250 * time.Millisecond
+	switch os.Getenv("EYE_TEST_FAILOVER_INTERVAL_MS") {
+	case "", "250":
+	case "125": interval = 125 * time.Millisecond
+	default: t.Fatal("expected failover interval 125 or 250 ms")
+	}
+	offered := float64(producers*batchSize) / interval.Seconds()
 	// The default free tier permits only five events/s per replica. Use the
 	// existing enterprise tier (500/s) for the disposable load tenant so
 	// admission throttling does not dominate the recovery experiment.
@@ -531,6 +539,9 @@ backend query_nodes
 	results := make(chan error, producers)
 	var retryMu sync.Mutex
 	retryCount := 0
+	var batchLatencies []time.Duration
+	var transientResponses int
+	var transportFailures int
 	// All requests for a given batch reuse the exact same encoded body,
 	// regardless of transport loss, HTTP errors or partial admission.
 	// Rejected counts alone cannot distinguish duplicates from missing
@@ -560,6 +571,9 @@ backend query_nodes
 			req.Header.Set("x-api-key", key)
 			req.Header.Set("Content-Type", "application/json")
 			res, err := client.Do(req)
+			if err != nil {
+				retryMu.Lock(); transportFailures++; retryMu.Unlock()
+			}
 			if err == nil {
 				raw, readErr := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 				_ = res.Body.Close()
@@ -573,6 +587,7 @@ backend query_nodes
 						}
 						if counts.Accepted == batchSize { return nil }
 					case res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500:
+						retryMu.Lock(); transientResponses++; retryMu.Unlock()
 						// Retry only transient responses; never silently accept them.
 					default:
 						return fmt.Errorf("unexpected admission status %d: %s", res.StatusCode, raw)
@@ -591,6 +606,33 @@ backend query_nodes
 			}
 		}
 	}
+	// Sample committed pending depth, not the number of submitted requests.
+	type backlogSample struct { depth, ageMS int64; err error }
+	sample := func(c context.Context) backlogSample {
+		var row struct { Depth, AgeMS int64 }
+		err := runtime.WithContext(c).Raw("SELECT COUNT(*) AS depth, COALESCE(MAX(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - created_at))*1000),0)::bigint AS age_ms FROM pending_stream_events WHERE event_id LIKE ?", suffix+"-%").Scan(&row).Error
+		return backlogSample{row.Depth, row.AgeMS, err}
+	}
+	samplerCtx, stopSampler := context.WithCancel(loadCtx)
+	sampleResult := make(chan struct { peak, oldest, samples int64; err error }, 1)
+	go func() {
+		var stats struct { peak, oldest, samples int64; err error }
+		defer func(){ sampleResult <- stats }()
+		ticker := time.NewTicker(100*time.Millisecond)
+		defer ticker.Stop()
+		for {
+			x := sample(samplerCtx)
+			if x.err != nil {
+				if samplerCtx.Err() == nil { stats.err = x.err }
+				return
+			}
+			stats.samples++
+			if x.depth > stats.peak { stats.peak = x.depth }
+			if x.ageMS > stats.oldest { stats.oldest = x.ageMS }
+			select { case <-samplerCtx.Done(): return; case <-ticker.C: }
+		}
+	}()
+	defer stopSampler()
 	startedAt := time.Now()
 	for worker := 0; worker < producers; worker++ {
 		workers.Add(1)
@@ -613,12 +655,12 @@ backend query_nodes
 					}
 					begin := time.Now()
 					if err := postBatch(worker, round); err != nil { return err }
+					retryMu.Lock(); batchLatencies = append(batchLatencies, time.Since(begin)); retryMu.Unlock()
 					if round == 0 { firstDone <- struct{}{} }
-					// 4 x 10 events per 250 ms = 160 offered events/s
-					// before retries and slower requests.
+					// Offered rate excludes retry and slower-request delays.
 					select {
 					case <-loadCtx.Done(): return loadCtx.Err()
-					case <-time.After(250*time.Millisecond-time.Since(begin)):
+					case <-time.After(interval-time.Since(begin)):
 					}
 				}
 				return nil
@@ -639,8 +681,17 @@ backend query_nodes
 	awaitBarrier(firstDone, "initial concurrent batches")
 	close(beginCrash)
 	awaitBarrier(crashRound, "concurrent producers entered crash round")
+	crashAt := time.Now()
 	if _, err := docker(ctx, "kill", "--signal", "KILL", a.name); err != nil { t.Fatal(err) }
 	close(crashComplete)
+	// Require a stable observed recovery, not a single lucky round-robin hit.
+	consecutive = 0
+	wait("load balancer stably recovers during workload", func() bool {
+		status, backend := probe()
+		if status == http.StatusOK && backend == "b" { consecutive++ } else { consecutive = 0 }
+		return consecutive >= 5
+	})
+	routeRecovery := time.Since(crashAt)
 	for i := 0; i < producers; i++ {
 		select {
 		case err := <-results:
@@ -650,7 +701,16 @@ backend query_nodes
 	}
 	workers.Wait()
 	admitElapsed := time.Since(startedAt)
+	atAdmission := sample(ctx)
+	if atAdmission.err != nil { t.Fatal(atAdmission.err) }
 	wait("all load events drained", func() bool { return count(&model.Event{}) == finalEvents })
+	drainElapsed := time.Since(startedAt)
+	stopSampler()
+	stats := <-sampleResult
+	if stats.err != nil || stats.samples == 0 { t.Fatalf("backlog sampler: %+v", stats) }
+	if len(batchLatencies) != producers*rounds { t.Fatal("missing batch latency samples") }
+	sort.Slice(batchLatencies, func(i,j int) bool { return batchLatencies[i] < batchLatencies[j] })
+	p95 := batchLatencies[(95*len(batchLatencies)+99)/100-1]
 	if count(&model.IngestReceipt{}) != finalEvents {
 		t.Fatal("unexpected final receipt count")
 	}
@@ -689,6 +749,6 @@ backend query_nodes
 		Scan(&summary).Error; err != nil || summary.EventCount != finalEvents || summary.StorageBytes != 4*finalEvents {
 		t.Fatalf("load quota summary: %+v %v", summary, err)
 	}
-	t.Logf("INGEST_LOAD_FAILOVER producers=%d rounds=%d batch=%d offered_events_per_second=160 events=%d persisted=%d receipts=%d pending=0 retries=%d admission_ms=%d total_ms=%d",
-		producers, rounds, batchSize, loadEvents, finalEvents, finalEvents, retryCount, admitElapsed.Milliseconds(), time.Since(startedAt).Milliseconds())
+	t.Logf("INGEST_LOAD_FAILOVER producers=%d rounds=%d batch=%d offered_events_per_second=%.0f events=%d persisted=%d receipts=%d pending=0 retries=%d transport_failures=%d transient_http=%d admission_ms=%d confirmed_batch_p95_ms=%d actual_confirmed_events_per_second=%.1f sampled_peak_pending=%d sampled_oldest_pending_ms=%d pending_at_admission_end=%d backlog_samples=%d route_recovery_ms=%d drain_tail_ms=%d total_ms=%d",
+		producers, rounds, batchSize, offered, loadEvents, finalEvents, finalEvents, retryCount, transportFailures, transientResponses, admitElapsed.Milliseconds(), p95.Milliseconds(), float64(loadEvents)/admitElapsed.Seconds(), stats.peak, stats.oldest, atAdmission.depth, stats.samples, routeRecovery.Milliseconds(), (drainElapsed-admitElapsed).Milliseconds(), drainElapsed.Milliseconds())
 }
