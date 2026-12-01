@@ -6,6 +6,9 @@ on:
   pull_request:
     paths:
       - "internal/storage/**"
+      - "internal/config/**"
+      - "server/cmd/server/**"
+      - "deploy/postgres/**"
       - "internal/repository/**"
       - "internal/model/**"
       - "internal/service/**"
@@ -68,6 +71,16 @@ jobs:
         run: go test ./internal/storage -run '^TestPostgresReceipt(Retention|CleanupSkipsLockedRows)$' -v -count=1
         env:
           DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
+      - name: Provision shared non-owner runtime role
+        run: |
+          PGPASSWORD=test psql -h localhost -U eye -d eye -v ON_ERROR_STOP=1 -f deploy/postgres/runtime-role.sql
+          PGPASSWORD=test psql -h localhost -U eye -d eye -v ON_ERROR_STOP=1 -c "ALTER ROLE eye_runtime PASSWORD 'eye-runtime-test';"
+      - name: Verify externally migrated runtime privileges
+        run: go test ./server/cmd/server -run '^TestPostgresExternalMigrationRuntime$' -v -count=1
+        env:
+          DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
+          RLS_DATABASE_URL: postgres://eye_app:eye-app-test@localhost:5432/eye?sslmode=disable
+          RUNTIME_DATABASE_URL: postgres://eye_runtime:eye-runtime-test@localhost:5432/eye?sslmode=disable
       - name: Sustained PostgreSQL ingestion and cleanup measurements
         run: |
           set -o pipefail
