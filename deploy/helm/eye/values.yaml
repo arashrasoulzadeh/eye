@@ -8,6 +8,8 @@ server:
   databaseURL: ""
   databaseMigrationMode: startup
   materializedQuotaUsage: false
+  ingestDrainMinEvents: 0
+  ingestDrainAdaptiveMaxEvents: 0
   enablePostgresRLS: false
   deadLetterNotifyURL: ""
 dependencies:
