@@ -59,7 +59,7 @@ func TestPostgresIngestWorkerConnectionLoss(t *testing.T) {
 		}
 		if err := runtime.Where("id = ?", id).Delete(&model.Tenant{}).Error; err != nil { t.Errorf("cleanup tenant: %v", err) }
 	}()
-	if err := runtime.Create(&model.Tenant{ID: id, Name: id, MonthlyEventLimit: total, MonthlyStorageLimit: total*4}).Error; err != nil { t.Fatal(err) }
+	if err := runtime.Create(&model.Tenant{ID: id, Name: id, MonthlyEventLimit: total+1, MonthlyStorageLimit: (total+1)*4}).Error; err != nil { t.Fatal(err) }
 	if err := runtime.Create(&model.Session{ID: id, TenantID: id}).Error; err != nil { t.Fatal(err) }
 	events := make([]*model.Event, total)
 	for i := range events {
@@ -140,7 +140,8 @@ func TestPostgresIngestWorkerConnectionLoss(t *testing.T) {
 	if err := first.CheckReady(ctx); err == nil { t.Fatal("failed worker still ready") }
 	verify(0, total)
 
-	// A repeated HTTP admission cannot claim already committed receipts.
+	// Leave one unused quota slot so duplicates are rejected by receipts,
+	// not merely by an exhausted quota. Repeat before and after recovery.
 	if got, err := second.EnqueueForSessions(events, true); err != nil || len(got) != 0 { t.Fatalf("retry before recovery: %d %v", len(got), err) }
 	if err := second.Drain(ctx); err != nil { t.Fatalf("survivor recovery: %v", err) }
 	if err := second.CheckReady(ctx); err != nil { t.Fatal(err) }
