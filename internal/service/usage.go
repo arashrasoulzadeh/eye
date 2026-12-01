@@ -32,7 +32,7 @@ type TenantQuotaLimiter struct{ DB *gorm.DB }
 
 func (l *TenantQuotaLimiter) Allow(tenantID string, additionalStorage int64) bool {
 	var tenant model.Tenant
-	if l.DB.First(&tenant, "id = ?", tenantID).Error != nil {
+	if l.DB.Select("id", "tier", "monthly_event_limit", "monthly_storage_limit").First(&tenant, "id = ?", tenantID).Error != nil {
 		return false
 	}
 	usage, err := (&UsageService{DB: l.DB}).Current(tenantID, time.Now())

@@ -39,6 +39,8 @@ type TenantLimiter interface {
 
 type IngestService struct {
 	Queue *IngestQueue
+	// ScopedPreflight is used only for tenant-authenticated durable admission.
+	ScopedPreflight *gorm.DB
 	Repo  *repository.Repo
 	// SetTenantContext is provided by the PostgreSQL runtime. It sets the
 	// transaction-local RLS tenant; nil keeps SQLite/dev behavior unchanged.
@@ -73,6 +75,44 @@ func (s *IngestService) IngestForTenant(tenantID string, events []map[string]any
 }
 
 func (s *IngestService) ingestForTenant(tenantID string, events []map[string]any) (int, int) {
+	var queued []*model.Event
+	var accepted, rejected int
+	if tenantID != "" && s.ScopedPreflight != nil {
+		if s.Queue == nil || s.SetTenantContext == nil { return 0,len(events) }
+		err := runScopedIngestPreflight(s.ScopedPreflight, s.SetTenantContext, tenantID, func(tx *gorm.DB) {
+			scoped := *s
+			scoped.Repo = repository.New(tx)
+			if s.QuotaLimiter != nil { scoped.QuotaLimiter = &TenantQuotaLimiter{DB:tx} }
+			if s.ExpSvc != nil { scoped.ExpSvc = &ExperimentService{DB:tx} }
+			queued, accepted, rejected = scoped.prepareIngest(tenantID, events)
+		})
+		if err != nil { return 0,len(events) }
+		// Historical events predating durable receipts still require a
+		// global identity check. Only IDs are read via the runtime pool.
+		var conflicts int
+		queued, conflicts, err = filterHistoricalEventIDs(s.Repo.DB, queued)
+		if err != nil { return 0,len(events) }
+		rejected += conflicts
+	} else {
+		queued, accepted, rejected = s.prepareIngest(tenantID, events)
+	}
+	if len(queued) > 0 {
+		stored, err := s.Queue.EnqueueForSessions(queued, false)
+		if err != nil {
+			return accepted, rejected + len(queued)
+		}
+		for _, ev := range stored {
+			if s.Counters != nil {
+				s.Counters.Increment(ev.TenantID)
+			}
+		}
+		accepted += len(stored)
+		rejected += len(queued) - len(stored)
+	}
+	return accepted, rejected
+}
+
+func (s *IngestService) prepareIngest(tenantID string, events []map[string]any) ([]*model.Event, int, int) {
 	if s.Queue == nil {
 		unlock := s.Sessions.lockPublication()
 		defer unlock()
@@ -117,12 +157,6 @@ func (s *IngestService) ingestForTenant(tenantID string, events []map[string]any
 			UserID: userID,
 			Source: source, IsAggregated: false,
 		}
-		if s.ExpSvc != nil {
-			if expID, variant, ok := s.ExpSvc.ActiveAssignmentForSession(sid); ok {
-				ev.ExperimentID = expID
-				ev.Variant = variant
-			}
-		}
 		// resolve tenant from session
 		sess, err := s.Repo.GetSession(sid)
 		if err != nil || (tenantID != "" && sess.TenantID != tenantID) {
@@ -130,6 +164,12 @@ func (s *IngestService) ingestForTenant(tenantID string, events []map[string]any
 			continue
 		}
 		ev.TenantID = sess.TenantID
+		if s.ExpSvc != nil {
+			if expID, variant, ok := s.ExpSvc.ActiveAssignmentForSession(sid); ok {
+				ev.ExperimentID = expID
+				ev.Variant = variant
+			}
+		}
 		if s.SchemaMode == "reject" {
 			var schema model.Schema
 			if err := s.Repo.DB.Where("tenant_id = ? AND name = ?", ev.TenantID, eventName).Order("version desc").First(&schema).Error; err == nil {
@@ -160,7 +200,7 @@ func (s *IngestService) ingestForTenant(tenantID string, events []map[string]any
 		}
 		if s.TierLimiter != nil {
 			tier := ""
-			if tenant, terr := s.Repo.GetTenant(sess.TenantID); terr == nil {
+			if tenant, terr := loadIngestTenant(s.Repo.DB, sess.TenantID); terr == nil {
 				tier = tenant.Tier
 			}
 			if !s.TierLimiter.Allow(sess.TenantID, tier) {
@@ -185,20 +225,7 @@ func (s *IngestService) ingestForTenant(tenantID string, events []map[string]any
 			s.Sessions.AddEvent(sid, ev)
 		}
 	}
-	if len(queued) > 0 {
-		stored, err := s.Queue.EnqueueForSessions(queued, false)
-		if err != nil {
-			return accepted, rejected + len(queued)
-		}
-		for _, ev := range stored {
-			if s.Counters != nil {
-				s.Counters.Increment(ev.TenantID)
-			}
-		}
-		accepted += len(stored)
-		rejected += len(queued) - len(stored)
-	}
-	return accepted, rejected
+	return queued, accepted, rejected
 }
 
 func (s *IngestService) insertAndUpdateSession(ev *model.Event, sess *model.Session) error {

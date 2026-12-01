@@ -45,6 +45,9 @@ func openIngestDatabase(ctx context.Context, runtime *gorm.DB, cfg *config.Confi
 		{"ingest_receipts","SELECT,INSERT"},
 		{"events","SELECT,INSERT"},
 		{"sessions","SELECT"},
+		{"schemas","SELECT"},
+		{"experiments","SELECT"},
+		{"experiment_assignments","SELECT"},
 		{"aggregate_counts","SELECT,INSERT,UPDATE"},
 		{"event_buckets","SELECT,INSERT,UPDATE"},
 	} {
@@ -60,6 +63,11 @@ func openIngestDatabase(ctx context.Context, runtime *gorm.DB, cfg *config.Confi
 		var allowed bool
 		if err := db.WithContext(ctx).Raw("SELECT has_column_privilege(current_user, 'sessions', ?, 'UPDATE')",column).Scan(&allowed).Error;err!=nil { closePool();return nil,nil,err }
 		if !allowed { closePool();return nil,nil,fmt.Errorf("ingestion role cannot update sessions.%s",column) }
+	}
+	for _, column := range []string{"id","tier","monthly_event_limit","monthly_storage_limit"} {
+		var allowed bool
+		if err:=db.WithContext(ctx).Raw("SELECT has_column_privilege(current_user, 'tenants', ?, 'SELECT')",column).Scan(&allowed).Error;err!=nil { closePool();return nil,nil,err }
+		if !allowed { closePool();return nil,nil,fmt.Errorf("ingestion role cannot read tenants.%s",column) }
 	}
 	return db,closePool,nil
 }

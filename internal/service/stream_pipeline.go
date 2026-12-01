@@ -19,6 +19,8 @@ import (
 // storage, which is Phase 7's goal.
 type StreamIngestPipeline struct {
 	Queue   *IngestQueue
+	// ScopedPreflight is used only for tenant-authenticated durable admission.
+	ScopedPreflight *gorm.DB
 	Repo    *repository.Repo
 	DB      *gorm.DB
 	QueueDB *gorm.DB
@@ -52,6 +54,38 @@ func (p *StreamIngestPipeline) IngestForTenant(tenantID string, events []map[str
 }
 
 func (p *StreamIngestPipeline) ingestForTenant(tenantID string, events []map[string]any) (int, int) {
+	var queued []*model.Event
+	var accepted, rejected int
+	if tenantID != "" && p.ScopedPreflight != nil {
+		if p.Queue == nil || p.SetTenantContext == nil { return 0,len(events) }
+		err := runScopedIngestPreflight(p.ScopedPreflight, p.SetTenantContext, tenantID, func(tx *gorm.DB) {
+			scoped := *p
+			scoped.Repo = repository.New(tx)
+			if p.QuotaLimiter != nil { scoped.QuotaLimiter = &TenantQuotaLimiter{DB:tx} }
+			queued, accepted, rejected = scoped.prepareIngest(tenantID, events)
+		})
+		if err != nil { return 0,len(events) }
+		// Historical events predating durable receipts still require a
+		// global identity check. Only IDs are read via the runtime pool.
+		var conflicts int
+		queued, conflicts, err = filterHistoricalEventIDs(p.Repo.DB, queued)
+		if err != nil { return 0,len(events) }
+		rejected += conflicts
+	} else {
+		queued, accepted, rejected = p.prepareIngest(tenantID, events)
+	}
+	if len(queued) > 0 {
+		stored, err := p.Queue.EnqueueForSessions(queued, true)
+		if err != nil {
+			return accepted, rejected + len(queued)
+		}
+		accepted += len(stored)
+		rejected += len(queued) - len(stored)
+	}
+	return accepted, rejected
+}
+
+func (p *StreamIngestPipeline) prepareIngest(tenantID string, events []map[string]any) ([]*model.Event, int, int) {
 	accepted, rejected := 0, 0
 	var queued []*model.Event
 	for _, e := range events {
@@ -78,7 +112,7 @@ func (p *StreamIngestPipeline) ingestForTenant(tenantID string, events []map[str
 		}
 		if p.TierLimiter != nil {
 			tier := ""
-			if tenant, terr := p.Repo.GetTenant(sess.TenantID); terr == nil {
+			if tenant, terr := loadIngestTenant(p.Repo.DB, sess.TenantID); terr == nil {
 				tier = tenant.Tier
 			}
 			if !p.TierLimiter.Allow(sess.TenantID, tier) {
@@ -148,15 +182,7 @@ func (p *StreamIngestPipeline) ingestForTenant(tenantID string, events []map[str
 		}
 		accepted++
 	}
-	if len(queued) > 0 {
-		stored, err := p.Queue.EnqueueForSessions(queued, true)
-		if err != nil {
-			return accepted, rejected + len(queued)
-		}
-		accepted += len(stored)
-		rejected += len(queued) - len(stored)
-	}
-	return accepted, rejected
+	return queued, accepted, rejected
 }
 
 // Consume is the per-message handler a StreamConsumer worker runs: insert

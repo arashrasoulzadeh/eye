@@ -19,3 +19,6 @@ GRANT SELECT ON sessions TO eye_ingest;
 GRANT UPDATE (event_count, last_seen) ON sessions TO eye_ingest;
 GRANT SELECT, INSERT, UPDATE ON aggregate_counts, event_buckets TO eye_ingest;
 -- No broad default grants. Repeat after any schema changes that require new permissions.
+-- Tenant-scoped preflight reads; credential hashes are not needed.
+GRANT SELECT (id, tier, monthly_event_limit, monthly_storage_limit) ON tenants TO eye_ingest;
+GRANT SELECT ON schemas, experiments, experiment_assignments TO eye_ingest;
