@@ -131,12 +131,22 @@ jobs:
       - name: Verify actual API server replica failover
         run: |
           CGO_ENABLED=0 go build -o "$RUNNER_TEMP/eye-replica-server" ./server/cmd/server
-          EYE_TEST_SERVER_BINARY="$RUNNER_TEMP/eye-replica-server" go test ./server/cmd/server -run '^TestPostgresServerReplicaFailover$' -v -count=1 -timeout=3m
+          set -o pipefail
+          for interval in 250 125; do
+            EYE_TEST_FAILOVER_INTERVAL_MS="$interval" EYE_TEST_SERVER_BINARY="$RUNNER_TEMP/eye-replica-server" go test ./server/cmd/server -run '^TestPostgresServerReplicaFailover$' -v -count=1 -timeout=3m | tee -a postgres-failover-capacity.txt
+          done
+          grep 'INGEST_LOAD_FAILOVER producers=' postgres-failover-capacity.txt >> "$GITHUB_STEP_SUMMARY"
         env:
           EYE_TEST_MATERIALIZED_QUOTA: "1"
           EYE_TEST_POSTGRES_RESTART_CONTAINER: ${{ job.services.postgres.id }}
           RUNTIME_DATABASE_URL: postgres://eye_runtime:eye-runtime-test@localhost:5432/eye?sslmode=disable
           INGEST_DATABASE_URL: postgres://eye_ingest:eye-ingest-test@localhost:5432/eye?sslmode=disable
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: postgres-failover-capacity
+          path: postgres-failover-capacity.txt
+          if-no-files-found: ignore
       - name: Measure quota ingestion with tracking triggers
         run: |
           set -o pipefail
