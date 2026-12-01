@@ -1,0 +1,86 @@
+package test
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/arashrasoulzadeh/eye/internal/config"
+	"github.com/arashrasoulzadeh/eye/internal/model"
+	"github.com/arashrasoulzadeh/eye/internal/service"
+	"github.com/arashrasoulzadeh/eye/internal/storage"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+func TestPostgresIngestQueueCounters(t *testing.T) {
+	ownerURL, appURL := os.Getenv("DATABASE_URL"), os.Getenv("RLS_DATABASE_URL")
+	if ownerURL == "" || appURL == "" {
+		t.Skip("DATABASE_URL and RLS_DATABASE_URL are required")
+	}
+	owner, err := storage.OpenDatabase(&config.Config{DBDriver: "postgres", DatabaseURL: ownerURL})
+	if err != nil { t.Fatal(err) }
+	ownerPool, err := owner.DB()
+	if err != nil { t.Fatal(err) }
+	defer ownerPool.Close()
+	app, err := storage.OpenDatabase(&config.Config{DBDriver: "postgres", DatabaseURL: appURL})
+	if err != nil { t.Fatal(err) }
+	appPool, err := app.DB()
+	if err != nil { t.Fatal(err) }
+	defer appPool.Close()
+	appPool.SetMaxOpenConns(1)
+	prefix := uuid.NewString()
+	tenants := []string{prefix+"-a", prefix+"-b"}
+	sessions := []string{prefix+"-sa", prefix+"-sb"}
+	now := time.Now()
+	ids := make([]string, 0, 100)
+	for i := 0; i < 100; i++ { ids = append(ids, fmt.Sprintf("%s-%03d", prefix, i)) }
+	defer func() {
+		if err := owner.Where("event_id IN ?", ids).Delete(&model.PendingStreamEvent{}).Error; err != nil { t.Errorf("queue cleanup: %v", err) }
+		for _, table := range []any{&model.Event{}, &model.EventBucket{}, &model.AggregateCount{}, &model.Session{}} {
+			if err := owner.Where("tenant_id IN ?", tenants).Delete(table).Error; err != nil { t.Errorf("cleanup: %v", err) }
+		}
+	}()
+	for i, tenant := range tenants {
+		if err := owner.Create(&model.Session{ID: sessions[i], TenantID: tenant, StartedAt: now, LastSeen: now}).Error; err != nil { t.Fatal(err) }
+	}
+	q := &service.IngestQueue{DB: app, SetTenantContext: storage.SetTenantContext}
+	for group, tenant := range tenants {
+		events := make([]*model.Event, 0, 50)
+		for i := 0; i < 50; i++ {
+			events = append(events, &model.Event{EventID: ids[group*50+i], TenantID: tenant, SessionID: sessions[group], EventName: "click", Dims: "{}", Payload: "{}", ClientTS: 1000, IngestTS: now})
+		}
+		if accepted, err := q.Enqueue(events, group == 0); err != nil || len(accepted) != 50 { t.Fatalf("enqueue: %d %v", len(accepted), err) }
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	start := time.Now()
+	for i := 0; i < 100; i++ {
+		if err := q.Drain(ctx); err != nil { t.Fatal(err) }
+		if q.Depth() == 0 { break }
+	}
+	if q.Depth() != 0 { t.Fatalf("queue did not drain: %d", q.Depth()) }
+	t.Logf("Drained 100 events with PostgreSQL and RLS in %s (includes repeated drain calls, excludes enqueue)", time.Since(start))
+	for i, tenant := range tenants {
+		if err := app.Transaction(func(tx *gorm.DB) error {
+			if err := storage.SetTenantContext(tx, tenant); err != nil { return err }
+			var session model.Session
+			if err := tx.First(&session, "id = ?", sessions[i]).Error; err != nil { return err }
+			if session.EventCount != 50 { t.Errorf("session count: %d", session.EventCount) }
+			var count int64
+			if err := tx.Model(&model.Event{}).Where("event_id IN ?", ids).Count(&count).Error; err != nil { return err }
+			if count != 50 { t.Errorf("tenant-visible count: %d", count) }
+			want := int64(0)
+			if i == 0 { want = 50 }
+			got, err := service.GetAggregateCount(tx, tenant, "click", "{}")
+			if err != nil { return err }
+			if got != want { t.Errorf("aggregate count: %d want %d", got, want) }
+			var bucket model.EventBucket
+			if err := tx.Where("tenant_id = ? AND event_name = ? AND bucket = ? AND bucket_start = ?", tenant, "click", "minute", 0).First(&bucket).Error; err != nil { return err }
+			if bucket.Count != 50 { t.Errorf("bucket count: %d", bucket.Count) }
+			return nil
+		}); err != nil { t.Fatal(err) }
+	}
+}
