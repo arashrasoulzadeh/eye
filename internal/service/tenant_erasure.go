@@ -97,7 +97,7 @@ func EraseTenantAnalyticsWithHub(ctx context.Context, db *gorm.DB, tenantID stri
 			if deleted.Error != nil { return deleted.Error }
 			result[item.name] = deleted.RowsAffected
 		}
-		return nil
+		return bumpLiveCacheRevision(tx)
 	})
 	if err != nil { return nil, err }
 	hub.forgetTenant(tenantID)

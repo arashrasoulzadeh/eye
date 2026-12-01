@@ -18,7 +18,7 @@ func newComplianceTestDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Tenant{}, &model.Session{}, &model.Event{}, &model.IngestReceipt{}, &model.PendingStreamEvent{}, &model.CohortMembership{}, &model.ExperimentAssignment{}, &model.EventBucket{}, &model.AggregateCount{}); err != nil {
+	if err := db.AutoMigrate(&model.Tenant{}, &model.Session{}, &model.Event{}, &model.IngestReceipt{}, &model.LiveCacheRevision{}, &model.PendingStreamEvent{}, &model.CohortMembership{}, &model.ExperimentAssignment{}, &model.EventBucket{}, &model.AggregateCount{}); err != nil {
 		t.Fatal(err)
 	}
 	return db

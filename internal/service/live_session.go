@@ -13,6 +13,9 @@ type LiveSessionHub struct {
 	// lifecycle spans database commit and in-process publication. Erasure
 	// takes the write lock until committed data has been evicted.
 	lifecycle sync.RWMutex
+	// Revision state is protected by lifecycle's exclusive lock.
+	revisionKnown bool
+	observedRevision string
 	mu         sync.Mutex
 	sessions   map[string]*model.Session
 	events     map[string][]*model.Event

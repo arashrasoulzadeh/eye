@@ -246,6 +246,7 @@ func main() {
 	streamCtx, cancelStream := context.WithCancel(context.Background())
 	defer cancelStream()
 	go ingestQueue.Run(streamCtx, logger)
+	go liveSessions.RunRevisionWatcher(streamCtx, db, logger)
 	mux.Handle("/readyz", handler.ReadinessHandler{Ping: func(ctx context.Context) error {
 		pool, err := db.DB()
 		if err != nil {
