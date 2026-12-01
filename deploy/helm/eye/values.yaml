@@ -7,6 +7,7 @@ server:
   apiKeySalt: ""
   databaseURL: ""
   databaseMigrationMode: startup
+  materializedQuotaUsage: false
   enablePostgresRLS: false
   deadLetterNotifyURL: ""
 dependencies:
