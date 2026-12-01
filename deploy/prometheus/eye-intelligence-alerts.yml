@@ -61,3 +61,30 @@ groups:
         annotations:
           summary: "Eye intelligence pipeline is running unusually long"
           description: "An intelligence pipeline has remained active for more than thirty minutes."
+
+      - alert: EyeIngestWorkerUnavailable
+        expr: eye_ingest_worker_ready == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Eye ingestion worker unavailable
+          description: The durable queue worker has been unhealthy for two minutes.
+
+      - alert: EyeIngestBacklogOld
+        expr: eye_ingest_oldest_pending_timestamp_seconds > 0 and (time() - eye_ingest_oldest_pending_timestamp_seconds) > 300
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Eye ingestion backlog is aging
+          description: The oldest active queued event has waited over five minutes.
+
+      - alert: EyeIngestQuarantinedRows
+        expr: eye_ingest_quarantined_rows > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Eye ingestion has quarantined rows
+          description: Invalid queued events require operator inspection.
