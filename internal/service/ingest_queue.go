@@ -67,11 +67,22 @@ func (q *IngestQueue) refreshOldestPending(ctx context.Context) error {
 // Enqueue inserts bounded batches and returns only the events whose rows
 // were actually inserted. The entire request remains one transaction.
 func (q *IngestQueue) Enqueue(events []*model.Event, aggregate bool) ([]*model.Event, error) {
+	return q.enqueue(events, aggregate, false)
+}
+
+// EnqueueForSessions rechecks session existence and ownership in the
+// admission transaction, coordinated with tenant erasure.
+func (q *IngestQueue) EnqueueForSessions(events []*model.Event, aggregate bool) ([]*model.Event, error) {
+	return q.enqueue(events, aggregate, true)
+}
+
+func (q *IngestQueue) enqueue(events []*model.Event, aggregate, checkSessions bool) ([]*model.Event, error) {
 	accepted := make([]*model.Event, 0, len(events))
 	if len(events) == 0 {
 		return accepted, nil
 	}
 	err := q.DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockIngestErasure(tx, false); err != nil { return err }
 		for start := 0; start < len(events); {
 			end := start
 			seen := make(map[string]bool, ingestQueueEnqueueBatchSize)
@@ -89,7 +100,14 @@ func (q *IngestQueue) Enqueue(events []*model.Event, aggregate bool) ([]*model.E
 				seen[event.EventID] = true
 				end++
 			}
-			claimed, err := claimIngestReceipts(tx, events[start:end])
+			batch := events[start:end]
+			if checkSessions {
+				var err error
+				batch, err = q.filterExistingSessions(tx, batch)
+				if err != nil { return err }
+			}
+			if len(batch) == 0 { start = end; continue }
+			claimed, err := claimIngestReceipts(tx, batch)
 			if err != nil {
 				return err
 			}
@@ -115,12 +133,32 @@ func (q *IngestQueue) Enqueue(events []*model.Event, aggregate bool) ([]*model.E
 	return accepted, nil
 }
 
+// filterExistingSessions uses bounded per-tenant reads, preserving request order.
+func (q *IngestQueue) filterExistingSessions(tx *gorm.DB, events []*model.Event) ([]*model.Event, error) {
+	idsByTenant := make(map[string][]string)
+	for _, event := range events { idsByTenant[event.TenantID] = append(idsByTenant[event.TenantID], event.SessionID) }
+	valid := make(map[string]map[string]bool)
+	for tenant, ids := range idsByTenant {
+		if tenant == "" { continue }
+		if q.SetTenantContext != nil {
+			if err := q.SetTenantContext(tx, tenant); err != nil { return nil, err }
+		}
+		var found []string
+		if err := tx.Model(&model.Session{}).Where("tenant_id = ? AND id IN ?", tenant, ids).Pluck("id", &found).Error; err != nil { return nil, err }
+		valid[tenant] = make(map[string]bool, len(found))
+		for _, id := range found { valid[tenant][id] = true }
+	}
+	accepted := make([]*model.Event, 0, len(events))
+	for _, event := range events { if valid[event.TenantID][event.SessionID] { accepted = append(accepted, event) } }
+	return accepted, nil
+}
+
 // claimIngestReceipts reserves identity for the lifetime of the receipt.
 // The unique constraints serialize retries even across a drain commit.
 func claimIngestReceipts(tx *gorm.DB, events []*model.Event) ([]*model.Event, error) {
 	var query strings.Builder
-	query.WriteString("INSERT INTO ingest_receipts (event_id, content_hash, accepted_at) VALUES ")
-	args := make([]any, 0, len(events)*3)
+	query.WriteString("INSERT INTO ingest_receipts (event_id, content_hash, accepted_at, tenant_id) VALUES ")
+	args := make([]any, 0, len(events)*4)
 	now := time.Now()
 	for i, event := range events {
 		var hash any
@@ -130,8 +168,8 @@ func claimIngestReceipts(tx *gorm.DB, events []*model.Event) ([]*model.Event, er
 		if i > 0 {
 			query.WriteByte(',')
 		}
-		query.WriteString("(?, ?, ?)")
-		args = append(args, event.EventID, hash, now)
+		query.WriteString("(?, ?, ?, ?)")
+		args = append(args, event.EventID, hash, now, event.TenantID)
 	}
 	query.WriteString(" ON CONFLICT DO NOTHING RETURNING event_id")
 	var ids []string
@@ -293,6 +331,7 @@ func (q *IngestQueue) drainBatch(ctx context.Context, limit int) (int, error) {
 	}
 	var notifications []notification
 	err := q.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockIngestErasure(tx, false); err != nil { return err }
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
 			Where("decode_error IS NULL").Order("created_at, event_id").Limit(limit).Find(&rows).Error; err != nil {
 			return err
