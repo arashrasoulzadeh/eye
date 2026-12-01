@@ -26,13 +26,13 @@ func (h *ComplianceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "session_id required", http.StatusBadRequest)
 		return
 	}
-	deleted, err := h.Svc.EraseSession(b.SessionID)
+	deleted, err := h.Svc.EraseSessionContext(r.Context(), b.SessionID)
 	if err != nil {
 		if errors.Is(err, service.ErrSessionNotFound) {
 			http.Error(w, "session not found", http.StatusNotFound)
 			return
 		}
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, "session erasure failed", http.StatusInternalServerError)
 		return
 	}
 	json.NewEncoder(w).Encode(map[string]any{
