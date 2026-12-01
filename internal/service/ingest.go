@@ -189,7 +189,7 @@ func (s *IngestService) prepareIngest(tenantID string, events []map[string]any) 
 				}
 			}
 		}
-		if s.QuotaLimiter != nil && !s.QuotaLimiter.Allow(ev.TenantID, int64(len(payload)+len(dims))) {
+		if s.QuotaLimiter != nil && (s.Queue == nil || !s.Queue.EnforceQuotas) && !s.QuotaLimiter.Allow(ev.TenantID, int64(len(payload)+len(dims))) {
 			rejected++
 			continue
 		}
