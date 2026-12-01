@@ -86,7 +86,7 @@ jobs:
           PGPASSWORD=test psql -h localhost -U eye -d eye -v ON_ERROR_STOP=1 -f deploy/postgres/ingest-role.sql
           PGPASSWORD=test psql -h localhost -U eye -d eye -v ON_ERROR_STOP=1 -c "ALTER ROLE eye_ingest PASSWORD 'eye-ingest-test';"
       - name: Verify scoped ingestion pool
-        run: go test ./server/cmd/server -run '^TestPostgresScopedIngest(Pool|Preflight)$' -v -count=1
+        run: go test ./server/cmd/server -run '^TestPostgresScopedIngest(Pool|Preflight|Bootstrap)$' -v -count=1
         env:
           RUNTIME_DATABASE_URL: postgres://eye_runtime:eye-runtime-test@localhost:5432/eye?sslmode=disable
           INGEST_DATABASE_URL: postgres://eye_ingest:eye-ingest-test@localhost:5432/eye?sslmode=disable
