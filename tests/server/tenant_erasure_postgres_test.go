@@ -1,0 +1,64 @@
+package test
+
+import (
+	"context"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/arashrasoulzadeh/eye/internal/config"
+	"github.com/arashrasoulzadeh/eye/internal/model"
+	"github.com/arashrasoulzadeh/eye/internal/service"
+	"github.com/arashrasoulzadeh/eye/internal/storage"
+	"github.com/google/uuid"
+)
+
+func TestPostgresTenantErasureCoordinatesQueue(t *testing.T) {
+	ownerURL, appURL := os.Getenv("DATABASE_URL"), os.Getenv("RLS_DATABASE_URL")
+	if ownerURL == "" || appURL == "" { t.Skip("integration database required") }
+	owner, err := storage.OpenDatabase(&config.Config{DBDriver:"postgres",DatabaseURL:ownerURL})
+	if err != nil { t.Fatal(err) }
+	ownerPool, err := owner.DB()
+	if err != nil { t.Fatal(err) }
+	defer ownerPool.Close()
+	app, err := storage.OpenDatabase(&config.Config{DBDriver:"postgres",DatabaseURL:appURL})
+	if err != nil { t.Fatal(err) }
+	appPool, err := app.DB()
+	if err != nil { t.Fatal(err) }
+	defer appPool.Close()
+	prefix := uuid.NewString()
+	tenant := prefix+"-tenant"
+	defer func(){
+		for _, table := range []any{&model.PendingStreamEvent{},&model.IngestReceipt{}} {
+			if err := owner.Where("event_id LIKE ?",prefix+"%").Delete(table).Error; err != nil { t.Errorf("cleanup: %v",err) }
+		}
+		for _, table := range []any{&model.Event{},&model.EventBucket{},&model.AggregateCount{},&model.Session{}} {
+			if err := owner.Where("tenant_id = ?",tenant).Delete(table).Error; err != nil { t.Errorf("cleanup: %v",err) }
+		}
+		if err := owner.Where("id = ?",tenant).Delete(&model.Tenant{}).Error; err != nil { t.Errorf("tenant cleanup: %v",err) }
+	}()
+	if err := owner.Create(&model.Tenant{ID:tenant,Name:tenant}).Error; err != nil { t.Fatal(err) }
+	if err := owner.Create(&model.Session{ID:prefix+"-session",TenantID:tenant}).Error; err != nil { t.Fatal(err) }
+	event := &model.Event{EventID:prefix+"-event",TenantID:tenant,SessionID:prefix+"-session",EventName:"click",IngestTS:time.Now(),Payload:"{}",Dims:"{}"}
+	q := &service.IngestQueue{DB:app,SetTenantContext:storage.SetTenantContext}
+	if got,err:=q.EnqueueForSessions([]*model.Event{event},true);err!=nil || len(got)!=1 { t.Fatalf("enqueue: %d %v",len(got),err) }
+	// Hold the same shared transaction lock as a queue writer. Erasure
+	// must not proceed while a writer is active, even on another connection.
+	tx := app.Begin()
+	if tx.Error != nil { t.Fatal(tx.Error) }
+	defer tx.Rollback()
+	if err := tx.Exec("SELECT pg_advisory_xact_lock_shared(?)",int64(0x4559454552415345)).Error; err != nil { t.Fatal(err) }
+	ctx,cancel := context.WithTimeout(context.Background(),500*time.Millisecond)
+	_,err = service.EraseTenantAnalytics(ctx,owner,tenant)
+	cancel()
+	if err == nil { t.Fatal("erasure ignored active queue transaction") }
+	if err := tx.Commit().Error; err != nil { t.Fatal(err) }
+	ctx,cancel = context.WithTimeout(context.Background(),10*time.Second)
+	defer cancel()
+	result,err:=service.EraseTenantAnalytics(ctx,owner,tenant)
+	if err!=nil || result["pending_stream_events"]!=1 || result["ingest_receipts"]!=1 { t.Fatalf("erasure: %v %v",result,err) }
+	if got,err:=q.EnqueueForSessions([]*model.Event{event},true);err!=nil || len(got)!=0 { t.Fatalf("stale admission: %d %v",len(got),err) }
+	if err := q.Drain(ctx); err != nil { t.Fatal(err) }
+	var count int64
+	if err := owner.Model(&model.Event{}).Where("tenant_id = ?",tenant).Count(&count).Error; err != nil || count!=0 { t.Fatalf("resurrected events: %d %v",count,err) }
+}
