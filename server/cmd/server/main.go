@@ -245,7 +245,7 @@ func main() {
 	mux.Handle("/settings", adminAuth(&handler.SettingsHandler{Svc: settingsSvc}))
 	liveLimiter := &service.LiveRateLimiter{Provider: settingsSvc}
 
-	ingestQueue := &service.IngestQueue{DB: ingestDB, SetTenantContext: svc.SetTenantContext, Sessions: liveSessions, MinPerDrain: cfg.IngestDrainMinEvents, EnforceQuotas: true, MaterializedQuotaUsage: cfg.MaterializedQuotaUsage}
+	ingestQueue := &service.IngestQueue{DB: ingestDB, SetTenantContext: svc.SetTenantContext, Sessions: liveSessions, MinPerDrain: cfg.IngestDrainMinEvents, AdaptiveMaxPerDrain: cfg.IngestDrainAdaptiveMaxEvents, EnforceQuotas: true, MaterializedQuotaUsage: cfg.MaterializedQuotaUsage}
 	queuedIngest := *svc
 	queuedIngest.Queue = ingestQueue
 	if ingestDB != db { queuedIngest.ScopedPreflight = ingestDB }
