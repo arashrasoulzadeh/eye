@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	eyev1 "github.com/arashrasoulzadeh/eye/gen/go/eyev1"
 	"github.com/arashrasoulzadeh/eye/internal/model"
 	"github.com/google/uuid"
 	"google.golang.org/grpc"
@@ -238,7 +239,62 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 			t.Fatalf("event %d on %s: %+v want accepted=%d", i, route, counts, accepted)
 		}
 	}
+	queryStream := func(r replica, want []int) {
+		t.Helper()
+		conn, err := grpc.NewClient(r.grpc, grpc.WithTransportCredentials(insecure.NewCredentials()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		c, stop := context.WithTimeout(ctx, 5*time.Second)
+		defer stop()
+		stream, err := eyev1.NewCollectorClient(conn).QueryStream(c, &eyev1.QueryStreamRequest{
+			TenantId: tenant.ID, SessionId: session.ID, EventName: "replica_failover", PageSize: 1,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		expected := make(map[string]bool, len(want))
+		for _, i := range want {
+			expected[fmt.Sprintf("%s-%d", suffix, i)] = true
+		}
+		pages := 0
+		for {
+			page, err := stream.Recv()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				t.Fatalf("query stream %s: %v", r.name, err)
+			}
+			pages++
+			if len(page.GetEvents()) != 1 {
+				t.Fatalf("expected one event per page, got %d", len(page.GetEvents()))
+			}
+			for _, e := range page.GetEvents() {
+				if !expected[e.GetEventId()] || e.GetSessionId() != session.ID || e.GetEventName() != "replica_failover" {
+					t.Fatalf("unexpected or duplicate streamed event: %s", e.GetEventId())
+				}
+				delete(expected, e.GetEventId())
+			}
+		}
+		if len(expected) != 0 || pages != len(want) {
+			t.Fatalf("stream %s: missing=%v pages=%d want=%d", r.name, expected, pages, len(want))
+		}
+	}
+
 	send(a, "/ingest", 0, 1)
+	wait("first event visible before failover", func() bool {
+		var n int64
+		if err := db.Model(&model.Event{}).Where("tenant_id = ?", tenant.ID).Count(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		return n == 1
+	})
+	queryStream(a, []int{0})
+	// Admit another event immediately before the crash; the surviving
+	// replica must recover it whether or not its drain has committed.
+	send(a, "/ingest", 3, 1)
 	// Abruptly kill the actual API server after a successful admission.
 	if _, err := docker(ctx, "kill", "--signal", "KILL", a.name); err != nil {
 		t.Fatal(err)
@@ -246,6 +302,7 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 	wait("failed replica unavailable", func() bool { return !ready(a) && !grpcReady(a) })
 	wait("surviving replica available", func() bool { return ready(b) && grpcReady(b) })
 	send(b, "/ingest/stream", 0, 0)
+	send(b, "/ingest/stream", 3, 0)
 	send(b, "/ingest/stream", 1, 1)
 	count := func(table any) int64 {
 		var n int64
@@ -254,14 +311,15 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 		}
 		return n
 	}
-	wait("two persisted events", func() bool { return count(&model.Event{}) == 2 })
+	wait("three persisted events", func() bool { return count(&model.Event{}) == 3 })
+	queryStream(b, []int{0, 1, 3})
 	c := start("replacement")
 	wait("replacement ready", func() bool { return ready(c) && grpcReady(c) })
 	send(c, "/ingest", 1, 0)
 	send(c, "/ingest", 2, 1)
-	wait("three persisted events", func() bool { return count(&model.Event{}) == 3 })
+	wait("four persisted events", func() bool { return count(&model.Event{}) == 4 })
 	send(b, "/ingest/stream", 2, 0)
-	if count(&model.IngestReceipt{}) != 3 {
+	if count(&model.IngestReceipt{}) != 4 {
 		t.Fatal("unexpected receipt count")
 	}
 	var queued int64
@@ -269,7 +327,7 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 		t.Fatalf("pending: %d %v", queued, err)
 	}
 	var persisted model.Session
-	if err := db.First(&persisted, "id = ?", session.ID).Error; err != nil || persisted.EventCount != 3 {
+	if err := db.First(&persisted, "id = ?", session.ID).Error; err != nil || persisted.EventCount != 4 {
 		t.Fatalf("session count: %d %v", persisted.EventCount, err)
 	}
 	for _, table := range []any{&model.AggregateCount{}, &model.EventBucket{}} {
@@ -278,20 +336,21 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 			q = q.Where("bucket = ?", "minute")
 		}
 		var n int64
-		if err := q.Select("COALESCE(SUM(count),0)").Scan(&n).Error; err != nil || n != 3 {
+		if err := q.Select("COALESCE(SUM(count),0)").Scan(&n).Error; err != nil || n != 4 {
 			t.Fatalf("%T total: %d %v", table, n, err)
 		}
 	}
 	var usage int64
-	if err := db.Raw("SELECT COALESCE(SUM(event_count),0) FROM public.eye_monthly_event_usage WHERE tenant_id = ?", tenant.ID).Scan(&usage).Error; err != nil || usage != 3 {
+	if err := db.Raw("SELECT COALESCE(SUM(event_count),0) FROM public.eye_monthly_event_usage WHERE tenant_id = ?", tenant.ID).Scan(&usage).Error; err != nil || usage != 4 {
 		t.Fatalf("materialized usage: %d %v", usage, err)
 	}
 	for _, r := range []replica{b, c} {
 		var result []json.RawMessage
 		request(r, "GET", "/query?tenant_id="+url.QueryEscape(tenant.ID), "x-admin-key", admin, nil, &result)
-		if len(result) != 3 {
+		queryStream(r, []int{0, 1, 2, 3})
+		if len(result) != 4 {
 			t.Fatalf("%s query returned %d events", r.name, len(result))
 		}
 	}
-	t.Log("INGEST_REPLICA_FAILOVER killed=1 surviving=1 replacement=1 persisted=3 receipts=3 pending=0")
+	t.Log("INGEST_REPLICA_FAILOVER killed=1 surviving=1 replacement=1 persisted=4 receipts=4 pending=0 grpc_query_stream=true")
 }
