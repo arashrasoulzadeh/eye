@@ -16,19 +16,19 @@ spec:
             summary: Eye API is down
             description: The Eye API target has been unavailable for more than five minutes.
         - alert: EyeIngestErrors
-          expr: rate(eye_ingest_errors_total[5m]) > 1
+          expr: sum by (job, instance) (rate(ingest_errors_total[5m])) > 1
           for: 10m
           labels: { severity: warning }
           annotations:
             summary: Eye ingestion errors are elevated
             description: The API is returning more than one ingestion error per second.
         - alert: EyeStreamBackpressure
-          expr: eye_stream_queue_depth > 200
+          expr: stream_queue_depth > 200
           for: 10m
           labels: { severity: warning }
           annotations:
             summary: Eye async stream is backed up
-            description: The in-process stream queue has remained above 200 events.
+            description: The durable ingestion queue has remained above 200 events.
         - alert: EyeIntelligencePipelineFailed
           expr: eye_intelligence_pipeline_failed > 0
           for: 5m
@@ -43,3 +43,30 @@ spec:
           annotations:
             summary: Eye intelligence pipeline is running unusually long
             description: An intelligence pipeline has remained active for more than thirty minutes.
+
+        - alert: EyeIngestWorkerUnavailable
+          expr: eye_ingest_worker_ready == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: Eye ingestion worker unavailable
+            description: The durable queue worker has been unhealthy for two minutes.
+
+        - alert: EyeIngestBacklogOld
+          expr: eye_ingest_oldest_pending_timestamp_seconds > 0 and (time() - eye_ingest_oldest_pending_timestamp_seconds) > 300
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Eye ingestion backlog is aging
+            description: The oldest active queued event has waited over five minutes.
+
+        - alert: EyeIngestQuarantinedRows
+          expr: eye_ingest_quarantined_rows > 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Eye ingestion has quarantined rows
+            description: Invalid queued events require operator inspection.

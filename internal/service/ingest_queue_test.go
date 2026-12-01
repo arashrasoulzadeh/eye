@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -218,4 +219,30 @@ func BenchmarkIngestQueueDrain(b *testing.B) {
 			b.ReportMetric(float64(size-q.Depth()), "events/last-drain")
 		})
 	}
+}
+
+func TestIngestQueueOldestPendingIgnoresQuarantine(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil { t.Fatal(err) }
+	pool, err := db.DB()
+	if err != nil { t.Fatal(err) }
+	defer pool.Close()
+	if err := db.AutoMigrate(&model.PendingStreamEvent{}, &model.Event{}, &model.Session{}, &model.EventBucket{}, &model.AggregateCount{}); err != nil { t.Fatal(err) }
+	now := time.Now().Truncate(time.Second)
+	bad := "invalid payload"
+	if err := db.Create(&model.PendingStreamEvent{EventID: "bad-old", CreatedAt: now.Add(-time.Hour), DecodeError: &bad}).Error; err != nil { t.Fatal(err) }
+	q := &IngestQueue{DB: db}
+	for _, tc := range []struct{id string; at time.Time}{{"first", now.Add(-time.Minute)}, {"second", now}} {
+		payload, err := json.Marshal(model.Event{EventID: tc.id, TenantID: "tenant", EventName: "click", Dims: "{}", IngestTS: now})
+		if err != nil { t.Fatal(err) }
+		if err := db.Create(&model.PendingStreamEvent{EventID: tc.id, CreatedAt: tc.at, Payload: string(payload)}).Error; err != nil { t.Fatal(err) }
+	}
+	if err := q.Drain(context.Background()); err != nil { t.Fatal(err) }
+	if q.Depth() != 1 || q.OldestPendingUnix() != float64(now.Unix()) || q.LastSuccessfulDrainUnix() <= 0 {
+		t.Fatalf("unexpected snapshot: depth=%d oldest=%v last=%v", q.Depth(), q.OldestPendingUnix(), q.LastSuccessfulDrainUnix())
+	}
+	if err := q.Drain(context.Background()); err != nil { t.Fatal(err) }
+	if q.Depth() != 0 || q.OldestPendingUnix() != 0 { t.Fatal("empty active queue must reset oldest timestamp") }
+	var quarantined int64
+	if err := db.Model(&model.PendingStreamEvent{}).Where("decode_error IS NOT NULL").Count(&quarantined).Error; err != nil || quarantined != 1 { t.Fatalf("quarantine count: %d %v", quarantined, err) }
 }

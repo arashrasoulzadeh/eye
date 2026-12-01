@@ -9,6 +9,10 @@ import (
 func TestInit(t *testing.T) {
 	// Reset prometheus registry for testing
 	prometheus.Unregister(StreamQueueDepth)
+	prometheus.Unregister(IngestOldestPending)
+	prometheus.Unregister(IngestLastDrain)
+	prometheus.Unregister(IngestWorkerReady)
+	prometheus.Unregister(IngestQuarantinedRows)
 	prometheus.Unregister(IngestSampleRate)
 	prometheus.Unregister(HTTPRequestDuration)
 	prometheus.Unregister(IngestTotal)
@@ -47,5 +51,9 @@ func TestInit(t *testing.T) {
 
 	// Test that metrics can be set
 	StreamQueueDepth.Set(42)
+	IngestOldestPending.Set(123)
+	IngestLastDrain.Set(456)
+	IngestWorkerReady.Set(1)
+	IngestQuarantinedRows.Set(2)
 	IngestSampleRate.Set(0.5)
 }
