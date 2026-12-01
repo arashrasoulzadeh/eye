@@ -182,7 +182,7 @@ func (s *IngestService) ingestForTenant(tenantID string, events []map[string]any
 		}
 	}
 	if len(queued) > 0 {
-		stored, err := s.Queue.Enqueue(queued, false)
+		stored, err := s.Queue.EnqueueForSessions(queued, false)
 		if err != nil {
 			return accepted, rejected + len(queued)
 		}
