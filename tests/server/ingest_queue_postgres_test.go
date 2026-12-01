@@ -40,6 +40,7 @@ func TestPostgresIngestQueueCounters(t *testing.T) {
 	for i := 0; i < 100; i++ { ids = append(ids, fmt.Sprintf("%s-%03d", prefix, i)) }
 	defer func() {
 		if err := owner.Where("event_id IN ?", ids).Delete(&model.PendingStreamEvent{}).Error; err != nil { t.Errorf("queue cleanup: %v", err) }
+		if err := owner.Where("event_id IN ?", ids).Delete(&model.IngestReceipt{}).Error; err != nil { t.Errorf("receipt cleanup: %v", err) }
 		for _, table := range []any{&model.Event{}, &model.EventBucket{}, &model.AggregateCount{}, &model.Session{}} {
 			if err := owner.Where("tenant_id IN ?", tenants).Delete(table).Error; err != nil { t.Errorf("cleanup: %v", err) }
 		}
@@ -101,6 +102,13 @@ func TestPostgresIngestQueueCounters(t *testing.T) {
 	}
 	if workerErr != nil { t.Fatal(workerErr) }
 	t.Logf("Drained 100 events with PostgreSQL and RLS using two workers in %s (excludes enqueue)", time.Since(start))
+	for i, id := range ids {
+		group := i / 50
+		retry := &model.Event{EventID: id, TenantID: tenants[group], SessionID: sessions[group], EventName: "click", IngestTS: time.Now()}
+		if got, err := q.Enqueue([]*model.Event{retry}, true); err != nil || len(got) != 0 { t.Fatalf("post-drain retry: %d %v", len(got), err) }
+	}
+	var receipts int64
+	if err := owner.Model(&model.IngestReceipt{}).Where("event_id IN ?", ids).Count(&receipts).Error; err != nil || receipts != 100 { t.Fatalf("receipt count: %d %v", receipts, err) }
 	for i, tenant := range tenants {
 		if err := app.Transaction(func(tx *gorm.DB) error {
 			if err := storage.SetTenantContext(tx, tenant); err != nil { return err }
