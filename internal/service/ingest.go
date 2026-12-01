@@ -64,6 +64,15 @@ type IngestService struct {
 }
 
 func (s *IngestService) Ingest(events []map[string]any) (int, int) {
+	return s.ingestForTenant("", events)
+}
+
+func (s *IngestService) IngestForTenant(tenantID string, events []map[string]any) (int, int) {
+	if tenantID == "" { return 0, len(events) }
+	return s.ingestForTenant(tenantID, events)
+}
+
+func (s *IngestService) ingestForTenant(tenantID string, events []map[string]any) (int, int) {
 	accepted, rejected := 0, 0
 	var queued []*model.Event
 	for _, e := range events {
@@ -112,7 +121,7 @@ func (s *IngestService) Ingest(events []map[string]any) (int, int) {
 		}
 		// resolve tenant from session
 		sess, err := s.Repo.GetSession(sid)
-		if err != nil {
+		if err != nil || (tenantID != "" && sess.TenantID != tenantID) {
 			rejected++
 			continue
 		}
