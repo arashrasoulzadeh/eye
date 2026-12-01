@@ -65,6 +65,12 @@ func (p *StreamIngestPipeline) ingestForTenant(tenantID string, events []map[str
 			queued, accepted, rejected = scoped.prepareIngest(tenantID, events)
 		})
 		if err != nil { return 0,len(events) }
+		// Historical events predating durable receipts still require a
+		// global identity check. Only IDs are read via the runtime pool.
+		var conflicts int
+		queued, conflicts, err = filterHistoricalEventIDs(p.Repo.DB, queued)
+		if err != nil { return 0,len(events) }
+		rejected += conflicts
 	} else {
 		queued, accepted, rejected = p.prepareIngest(tenantID, events)
 	}
@@ -106,7 +112,7 @@ func (p *StreamIngestPipeline) prepareIngest(tenantID string, events []map[strin
 		}
 		if p.TierLimiter != nil {
 			tier := ""
-			if tenant, terr := p.Repo.GetTenant(sess.TenantID); terr == nil {
+			if tenant, terr := loadIngestTenant(p.Repo.DB, sess.TenantID); terr == nil {
 				tier = tenant.Tier
 			}
 			if !p.TierLimiter.Allow(sess.TenantID, tier) {
