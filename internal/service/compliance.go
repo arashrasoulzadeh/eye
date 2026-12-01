@@ -76,7 +76,8 @@ func (c *ComplianceService) EraseSessionContext(ctx context.Context, sessionID s
 		res := tx.Where("tenant_id = ? AND session_id = ?", tenantID, sessionID).Delete(&model.Event{})
 		if res.Error != nil { return res.Error }
 		deleted = res.RowsAffected
-		return tx.Where("id = ? AND tenant_id = ?", sessionID, tenantID).Delete(&model.Session{}).Error
+		if err := tx.Where("id = ? AND tenant_id = ?", sessionID, tenantID).Delete(&model.Session{}).Error; err != nil { return err }
+		return bumpLiveCacheRevision(tx)
 	})
 	if err != nil { return 0, err }
 	c.Sessions.forgetSession(sessionID)
