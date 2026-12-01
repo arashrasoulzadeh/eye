@@ -5,10 +5,11 @@ import "gorm.io/gorm"
 // ApplyPostgresRLS restores the managed tenant policy and enables RLS on
 // every invocation, even if a policy with the expected name already exists.
 // Table owners and BYPASSRLS roles still bypass these policies.
+var postgresRLSTables = []string{"sessions", "events", "schemas", "aggregations", "cohorts", "experiments", "alert_rules", "feature_flags", "questions"}
+
 func ApplyPostgresRLS(db *gorm.DB) error {
-	tables := []string{"sessions", "events", "schemas", "aggregations", "cohorts", "experiments", "alert_rules", "feature_flags", "questions"}
 	return db.Transaction(func(tx *gorm.DB) error {
-		for _, table := range tables {
+		for _, table := range postgresRLSTables {
 			policy := "eye_tenant_isolation_" + table
 			// A restrictive policy prevents another permissive policy
 			// from accidentally widening the managed tenant boundary.
