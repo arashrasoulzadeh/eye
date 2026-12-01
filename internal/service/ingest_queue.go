@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 )
 
 const ingestQueueBatchSize = 50
+const ingestQueueEnqueueBatchSize = 50
 const ingestQueueMaxPerDrain = 500
 const ingestQueueDrainSoftBudget = 2 * time.Second
 const ingestQueueDrainTimeout = 10 * time.Second
@@ -59,30 +61,83 @@ func (q *IngestQueue) refreshOldestPending(ctx context.Context) error {
 	return nil
 }
 
+// Enqueue inserts bounded batches and returns only the events whose rows
+// were actually inserted. The entire request remains one transaction.
 func (q *IngestQueue) Enqueue(events []*model.Event, aggregate bool) ([]*model.Event, error) {
 	accepted := make([]*model.Event, 0, len(events))
+	if len(events) == 0 {
+		return accepted, nil
+	}
 	err := q.DB.Transaction(func(tx *gorm.DB) error {
-		for _, event := range events {
-			payload, err := json.Marshal(event)
+		for start := 0; start < len(events); {
+			end := start
+			seen := make(map[string]bool, ingestQueueEnqueueBatchSize)
+			// A repeated ID must start a new statement: an earlier row
+			// with that ID might lose a content-hash conflict. This keeps
+			// the original first-successful-insert semantics.
+			for end < len(events) && end-start < ingestQueueEnqueueBatchSize {
+				event := events[end]
+				if event == nil {
+					return fmt.Errorf("nil pending event")
+				}
+				if seen[event.EventID] {
+					break
+				}
+				seen[event.EventID] = true
+				end++
+			}
+			inserted, err := insertPendingEvents(tx, events[start:end], aggregate)
 			if err != nil {
 				return err
 			}
-			row := model.PendingStreamEvent{EventID: event.EventID, Payload: string(payload), SkipAggregate: !aggregate}
-			if event.Source != "replay" && event.ContentHash != "" {
-				row.ContentHash = &event.ContentHash
-			}
-			result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
-			if result.Error != nil {
-				return result.Error
-			}
-			if result.RowsAffected == 1 {
-				accepted = append(accepted, event)
-			}
+			accepted = append(accepted, inserted...)
+			start = end
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	return accepted, nil
+}
+
+// RETURNING reports only successful inserts on both PostgreSQL and SQLite.
+// IDs are unique within each statement, so accepted events can be restored
+// to their original request order without relying on SQL result ordering.
+func insertPendingEvents(tx *gorm.DB, events []*model.Event, aggregate bool) ([]*model.Event, error) {
+	var query strings.Builder
+	query.WriteString("INSERT INTO pending_stream_events (event_id, payload, created_at, content_hash, skip_aggregate) VALUES ")
+	args := make([]any, 0, len(events)*5)
+	now := time.Now()
+	for i, event := range events {
+		payload, err := json.Marshal(event)
+		if err != nil {
+			return nil, err
+		}
+		var hash any
+		if event.Source != "replay" && event.ContentHash != "" {
+			hash = event.ContentHash
+		}
+		if i > 0 {
+			query.WriteByte(',')
+		}
+		query.WriteString("(?, ?, ?, ?, ?)")
+		args = append(args, event.EventID, string(payload), now, hash, !aggregate)
+	}
+	query.WriteString(" ON CONFLICT DO NOTHING RETURNING event_id")
+	var ids []string
+	if err := tx.Raw(query.String(), args...).Scan(&ids).Error; err != nil {
+		return nil, err
+	}
+	inserted := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		inserted[id] = true
+	}
+	accepted := make([]*model.Event, 0, len(ids))
+	for _, event := range events {
+		if inserted[event.EventID] {
+			accepted = append(accepted, event)
+		}
 	}
 	return accepted, nil
 }

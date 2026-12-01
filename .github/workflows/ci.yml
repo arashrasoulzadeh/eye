@@ -77,8 +77,9 @@ jobs:
       - name: Ingestion queue benchmarks
         run: |
           set -o pipefail
-          go test ./internal/service -run '^$' -bench '^BenchmarkIngestQueueDrain$' -benchmem -count=3 -benchtime=1s | tee ingest-benchmarks.txt
+          go test ./internal/service -run '^$' -bench '^BenchmarkIngestQueue(Drain|Enqueue)$' -benchmem -count=3 -benchtime=1s | tee ingest-benchmarks.txt
           grep -q '^BenchmarkIngestQueueDrain' ingest-benchmarks.txt
+          grep -q '^BenchmarkIngestQueueEnqueue' ingest-benchmarks.txt
           cat ingest-benchmarks.txt >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
