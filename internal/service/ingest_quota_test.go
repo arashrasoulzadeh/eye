@@ -73,9 +73,49 @@ func TestIngestQueueAtomicQuotaStorageAndRollback(t *testing.T) {
 	// attributed from their valid payload and included in quota usage.
 	for _,id:=range []string{"one","two"} {
 		if err:=db.Model(&model.IngestReceipt{}).Where("event_id = ?",id).Update("tenant_id","").Error;err!=nil { t.Fatal(err) }
+		if err:=db.Model(&model.PendingStreamEvent{}).Where("event_id = ?",id).Updates(map[string]any{"quota_tenant_id":nil,"quota_month":nil,"quota_bytes":nil}).Error;err!=nil { t.Fatal(err) }
 	}
 	if got,err:=q.EnqueueForSessions([]*model.Event{event("legacy-overflow","")},false);err!=nil||len(got)!=0 { t.Fatalf("legacy quota: %d %v",len(got),err) }
 	for _,id:=range []string{"too-big","overflow","legacy-overflow"} {
 		if err:=db.Model(&model.IngestReceipt{}).Where("event_id = ?",id).Count(&count).Error;err!=nil||count!=0 { t.Fatal(fmt.Sprintf("unexpected receipt %s",id)) }
 	}
+}
+
+
+func TestIndexedQuotaUsageMatchesLegacyAndCountOnly(t *testing.T) {
+	db,err:=gorm.Open(sqlite.Open(":memory:"),&gorm.Config{})
+	if err!=nil { t.Fatal(err) }
+	pool,err:=db.DB()
+	if err!=nil { t.Fatal(err) }
+	defer pool.Close()
+	pool.SetMaxOpenConns(1)
+	if err:=db.AutoMigrate(&model.Event{},&model.IngestReceipt{},&model.PendingStreamEvent{});err!=nil { t.Fatal(err) }
+	now:=time.Date(2026,12,10,12,0,0,0,time.UTC)
+	event:=func(id,tenant string,when time.Time)*model.Event {
+		return &model.Event{EventID:id,TenantID:tenant,IngestTS:when,Payload:"é",Dims:"{}"}
+	}
+	for i:=0;i<5;i++ {
+		if err:=db.Create(event(fmt.Sprintf("raw-%d",i),"a",now)).Error;err!=nil { t.Fatal(err) }
+	}
+	q:=&IngestQueue{DB:db}
+	pending:=[]*model.Event{event("new","a",now),event("legacy","a",now),event("old","a",now.AddDate(0,-1,0)),event("other","b",now)}
+	if got,err:=q.Enqueue(pending,false);err!=nil||len(got)!=4 { t.Fatalf("seed: %d %v",len(got),err) }
+	var row model.PendingStreamEvent
+	if err:=db.First(&row,"event_id = ?","new").Error;err!=nil { t.Fatal(err) }
+	if row.QuotaTenantID==nil||*row.QuotaTenantID!="a"||row.QuotaMonth==nil||*row.QuotaMonth!=quotaKey(pending[0]).month.Unix()||row.QuotaBytes==nil||*row.QuotaBytes!=4 { t.Fatalf("wrong metadata: %+v",row) }
+	if err:=db.Model(&model.PendingStreamEvent{}).Where("event_id = ?","legacy").Updates(map[string]any{"quota_tenant_id":nil,"quota_month":nil,"quota_bytes":nil}).Error;err!=nil { t.Fatal(err) }
+	key:=quotaKey(pending[0])
+	check:=func(limit int64,includeBytes bool,wantCount,wantBytes int64) {
+		t.Helper()
+		count,bytes,err:=currentQueueUsage(db,key,limit,includeBytes)
+		if err!=nil||count!=wantCount||bytes!=wantBytes { t.Fatalf("usage: %d %d %v; want %d %d",count,bytes,err,wantCount,wantBytes) }
+	}
+	check(20,true,7,28)
+	check(2,false,4,0)
+	// Modern damaged payloads retain the known admission-time charge.
+	if err:=db.Model(&model.PendingStreamEvent{}).Where("event_id = ?","new").Update("payload","not-json").Error;err!=nil { t.Fatal(err) }
+	check(20,true,7,28)
+	// A damaged legacy row has no reliable byte charge: fail closed.
+	if err:=db.Model(&model.PendingStreamEvent{}).Where("event_id = ?","legacy").Update("payload","not-json").Error;err!=nil { t.Fatal(err) }
+	if _,_,err:=currentQueueUsage(db,key,20,true);err==nil { t.Fatal("unaccountable attributed legacy row accepted") }
 }

@@ -215,8 +215,8 @@ func claimIngestReceipts(tx *gorm.DB, events []*model.Event) ([]*model.Event, er
 // to their original request order without relying on SQL result ordering.
 func insertPendingEvents(tx *gorm.DB, events []*model.Event, aggregate bool) ([]*model.Event, error) {
 	var query strings.Builder
-	query.WriteString("INSERT INTO pending_stream_events (event_id, payload, created_at, content_hash, skip_aggregate) VALUES ")
-	args := make([]any, 0, len(events)*5)
+	query.WriteString("INSERT INTO pending_stream_events (event_id, payload, created_at, content_hash, skip_aggregate, quota_tenant_id, quota_month, quota_bytes) VALUES ")
+	args := make([]any, 0, len(events)*8)
 	now := time.Now()
 	for i, event := range events {
 		payload, err := json.Marshal(event)
@@ -230,8 +230,14 @@ func insertPendingEvents(tx *gorm.DB, events []*model.Event, aggregate bool) ([]
 		if i > 0 {
 			query.WriteByte(',')
 		}
-		query.WriteString("(?, ?, ?, ?, ?)")
-		args = append(args, event.EventID, string(payload), now, hash, !aggregate)
+		query.WriteString("(?, ?, ?, ?, ?, ?, ?, ?)")
+		var tenant, month, size any
+		if event.TenantID != "" && !event.IngestTS.IsZero() {
+			tenant = event.TenantID
+			month = quotaKey(event).month.Unix()
+			size = int64(len(event.Payload)) + int64(len(event.Dims))
+		}
+		args = append(args, event.EventID, string(payload), now, hash, !aggregate, tenant, month, size)
 	}
 	query.WriteString(" ON CONFLICT DO NOTHING RETURNING event_id")
 	var ids []string

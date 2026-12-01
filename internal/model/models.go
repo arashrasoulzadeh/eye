@@ -223,6 +223,11 @@ type LiveCacheRevision struct {
 }
 
 type PendingStreamEvent struct {
+	// Nullable for queues written before indexed quota accounting.
+	// These are admission-time facts, not values supplied by the client.
+	QuotaTenantID *string `gorm:"index:idx_pending_quota_tenant_month,priority:1"`
+	QuotaMonth *int64 `gorm:"index:idx_pending_quota_tenant_month,priority:2"`
+	QuotaBytes *int64
 	EventID       string `gorm:"primaryKey"`
 	Payload       string
 	CreatedAt     time.Time `gorm:"index"`

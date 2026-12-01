@@ -90,6 +90,21 @@ jobs:
         env:
           RUNTIME_DATABASE_URL: postgres://eye_runtime:eye-runtime-test@localhost:5432/eye?sslmode=disable
           INGEST_DATABASE_URL: postgres://eye_ingest:eye-ingest-test@localhost:5432/eye?sslmode=disable
+      - name: Measure indexed quota accounting
+        run: |
+          set -o pipefail
+          go test ./server/cmd/server -run '^TestPostgresScopedIngestQuotaReadCost$' -v -count=1 -timeout=3m | tee postgres-quota-cost.txt
+          grep 'QUOTA_READ_COST mode=' postgres-quota-cost.txt >> "$GITHUB_STEP_SUMMARY"
+        env:
+          EYE_RUN_INGEST_LOAD: "1"
+          RUNTIME_DATABASE_URL: postgres://eye_runtime:eye-runtime-test@localhost:5432/eye?sslmode=disable
+          INGEST_DATABASE_URL: postgres://eye_ingest:eye-ingest-test@localhost:5432/eye?sslmode=disable
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: postgres-quota-cost
+          path: postgres-quota-cost.txt
+          if-no-files-found: ignore
       - name: Sustained PostgreSQL ingestion and cleanup measurements
         run: |
           set -o pipefail
