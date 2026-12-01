@@ -684,9 +684,12 @@ backend query_nodes
 	crashAt := time.Now()
 	if _, err := docker(ctx, "kill", "--signal", "KILL", a.name); err != nil { t.Fatal(err) }
 	close(crashComplete)
-	wait("load balancer recovers during workload", func() bool {
+	// Require a stable observed recovery, not a single lucky round-robin hit.
+	consecutive = 0
+	wait("load balancer stably recovers during workload", func() bool {
 		status, backend := probe()
-		return status == http.StatusOK && backend == "b"
+		if status == http.StatusOK && backend == "b" { consecutive++ } else { consecutive = 0 }
+		return consecutive >= 5
 	})
 	routeRecovery := time.Since(crashAt)
 	for i := 0; i < producers; i++ {
