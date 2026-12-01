@@ -75,3 +75,40 @@ func testReceiptRetention(t *testing.T, db *gorm.DB) {
 	cancel()
 	if _, err := DeleteExpiredIngestReceipts(canceled, db, cutoff); err == nil { t.Fatal("canceled cleanup did not fail") }
 }
+
+func TestPostgresReceiptCleanupCapacity(t *testing.T) {
+	if os.Getenv("EYE_RUN_INGEST_LOAD") != "1" { t.Skip("opt in on a disposable integration database") }
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" { t.Fatal("DATABASE_URL required") }
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	if err != nil { t.Fatal(err) }
+	pool, err := db.DB()
+	if err != nil { t.Fatal(err) }
+	defer pool.Close()
+	var count int64
+	if err := db.Model(&model.IngestReceipt{}).Count(&count).Error; err != nil || count != 0 { t.Fatalf("cleanup load test requires empty receipt table: %d %v", count, err) }
+	prefix := uuid.NewString()
+	defer func() {
+		if err := db.Where("event_id LIKE ?", prefix+"%").Delete(&model.IngestReceipt{}).Error; err != nil { t.Errorf("cleanup: %v", err) }
+	}()
+	cutoff := time.Now().UTC().Add(-time.Hour)
+	const size = 10000
+	receipts := make([]model.IngestReceipt, size)
+	for i := range receipts {
+		receipts[i] = model.IngestReceipt{EventID: fmt.Sprintf("%s-%05d", prefix, i), AcceptedAt: cutoff.Add(-time.Hour)}
+	}
+	if err := db.CreateInBatches(&receipts, 500).Error; err != nil { t.Fatal(err) }
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	start := time.Now()
+	var removed int64
+	for i := 0; i < receiptCleanupMaxBatches; i++ {
+		n, err := DeleteExpiredIngestReceipts(ctx, db, cutoff)
+		if err != nil { t.Fatal(err) }
+		if n != receiptCleanupBatch { t.Fatalf("cleanup batch %d: %d", i, n) }
+		removed += n
+	}
+	elapsed := time.Since(start)
+	t.Logf("RECEIPT_CLEANUP rows=%d seconds=%.3f delete_rows_per_second=%.2f", removed, elapsed.Seconds(), float64(removed)/elapsed.Seconds())
+	if err := db.Model(&model.IngestReceipt{}).Count(&count).Error; err != nil || count != 0 { t.Fatalf("remaining receipts: %d %v", count, err) }
+}

@@ -88,3 +88,19 @@ groups:
         annotations:
           summary: Eye ingestion has quarantined rows
           description: Invalid queued events require operator inspection.
+
+      - alert: EyeReceiptCleanupErrors
+        expr: increase(eye_ingest_receipt_cleanup_errors_total[5m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Eye receipt cleanup is failing repeatedly
+
+      - alert: EyeReceiptCleanupSaturated
+        expr: increase(eye_ingest_receipt_cleanup_saturated_total[5m]) >= 20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Eye receipt cleanup repeatedly reaches its row budget

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/arashrasoulzadeh/eye/internal/metrics"
 	"gorm.io/gorm"
 )
 
@@ -49,6 +50,9 @@ func RunIngestReceiptRetentionJob(ctx context.Context, db *gorm.DB, retention ti
 		for i := 0; i < receiptCleanupMaxBatches; i++ {
 			n, err := DeleteExpiredIngestReceipts(work, db, cutoff)
 			if err != nil {
+				if ctx.Err() == nil {
+					metrics.IngestReceiptCleanupErrors.Inc()
+				}
 				if logger != nil && ctx.Err() == nil {
 					logger.Error("ingest receipt cleanup failed", "err", err)
 				}
@@ -60,6 +64,10 @@ func RunIngestReceiptRetentionJob(ctx context.Context, db *gorm.DB, retention ti
 			}
 		}
 		cancel()
+		metrics.IngestReceiptCleanupDeleted.Add(float64(total))
+		if total == receiptCleanupBatch*receiptCleanupMaxBatches {
+			metrics.IngestReceiptCleanupSaturated.Inc()
+		}
 		if logger != nil && total > 0 {
 			logger.Info("expired ingest receipts deleted", "count", total)
 		}

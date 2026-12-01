@@ -1,0 +1,140 @@
+package test
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"sort"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/arashrasoulzadeh/eye/internal/config"
+	"github.com/arashrasoulzadeh/eye/internal/model"
+	"github.com/arashrasoulzadeh/eye/internal/service"
+	"github.com/arashrasoulzadeh/eye/internal/storage"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// This test runs the real one-second worker loop, rather than a tight Drain
+// loop. Use only a disposable database initialized by the integration workflow.
+func TestPostgresIngestSustainedLoad(t *testing.T) {
+	if os.Getenv("EYE_RUN_INGEST_LOAD") != "1" { t.Skip("opt in on a disposable integration database") }
+	ownerURL, appURL := os.Getenv("DATABASE_URL"), os.Getenv("RLS_DATABASE_URL")
+	if ownerURL == "" || appURL == "" { t.Fatal("both database URLs required") }
+	owner, err := storage.OpenDatabase(&config.Config{DBDriver: "postgres", DatabaseURL: ownerURL})
+	if err != nil { t.Fatal(err) }
+	ownerPool, err := owner.DB()
+	if err != nil { t.Fatal(err) }
+	defer ownerPool.Close()
+	app, err := storage.OpenDatabase(&config.Config{DBDriver: "postgres", DatabaseURL: appURL})
+	if err != nil { t.Fatal(err) }
+	appPool, err := app.DB()
+	if err != nil { t.Fatal(err) }
+	defer appPool.Close()
+	appPool.SetMaxOpenConns(8)
+	var pending int64
+	if err := owner.Model(&model.PendingStreamEvent{}).Count(&pending).Error; err != nil || pending != 0 { t.Fatalf("load test requires an empty queue: %d %v", pending, err) }
+
+	const producers, batch, rounds = 4, 50, 20
+	const expected = producers * batch * rounds
+	prefix := uuid.NewString()
+	tenants := make([]string, producers)
+	sessions := make([]string, producers)
+	for i := range tenants {
+		tenants[i] = fmt.Sprintf("%s-tenant-%d", prefix, i)
+		sessions[i] = fmt.Sprintf("%s-session-%d", prefix, i)
+	}
+	defer func() {
+		for _, table := range []any{&model.PendingStreamEvent{}, &model.IngestReceipt{}} {
+			if err := owner.Where("event_id LIKE ?", prefix+"%").Delete(table).Error; err != nil { t.Errorf("cleanup: %v", err) }
+		}
+		for _, table := range []any{&model.Event{}, &model.EventBucket{}, &model.AggregateCount{}, &model.Session{}} {
+			if err := owner.Where("tenant_id IN ?", tenants).Delete(table).Error; err != nil { t.Errorf("cleanup: %v", err) }
+		}
+	}()
+	for i := range tenants {
+		if err := owner.Create(&model.Session{ID: sessions[i], TenantID: tenants[i], StartedAt: time.Now(), LastSeen: time.Now()}).Error; err != nil { t.Fatal(err) }
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
+	defer cancel()
+	worker := &service.IngestQueue{DB: app, SetTenantContext: storage.SetTenantContext}
+	done := make(chan struct{})
+	go func() { defer close(done); worker.Run(ctx, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
+	defer func() { cancel(); <-done }()
+	q := &service.IngestQueue{DB: app.WithContext(ctx), SetTenantContext: storage.SetTenantContext}
+	latencies := make([]time.Duration, 0, rounds*producers)
+	var maxDepth int64
+	start := time.Now()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for round := 0; round < rounds; round++ {
+		type result struct { elapsed time.Duration; accepted int; err error }
+		results := make(chan result, producers)
+		var wg sync.WaitGroup
+		for i := 0; i < producers; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				events := make([]*model.Event, batch)
+				for j := range events {
+					id := fmt.Sprintf("%s-%d-%d-%d", prefix, round, i, j)
+					events[j] = &model.Event{EventID: id, ContentHash: id, TenantID: tenants[i], SessionID: sessions[i], EventName: "click", Dims: "{}", Payload: "{}", ClientTS: time.Now().UnixMilli(), IngestTS: time.Now()}
+				}
+				begin := time.Now()
+				accepted, err := q.Enqueue(events, true)
+				results <- result{time.Since(begin), len(accepted), err}
+			}()
+		}
+		wg.Wait()
+		close(results)
+		for result := range results {
+			if result.err != nil || result.accepted != batch { t.Fatalf("producer: %d %v", result.accepted, result.err) }
+			latencies = append(latencies, result.elapsed)
+		}
+		if err := owner.WithContext(ctx).Model(&model.PendingStreamEvent{}).Count(&pending).Error; err != nil { t.Fatal(err) }
+		if pending > maxDepth { maxDepth = pending }
+		select {
+		case <-ctx.Done(): t.Fatal(ctx.Err())
+		case <-ticker.C:
+		}
+	}
+	admissionElapsed := time.Since(start)
+	tailStart := time.Now()
+	for {
+		if err := owner.WithContext(ctx).Model(&model.PendingStreamEvent{}).Count(&pending).Error; err != nil { t.Fatal(err) }
+		if pending == 0 { break }
+		select {
+		case <-ctx.Done(): t.Fatalf("queue did not empty: %d: %v", pending, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+	if err := worker.CheckReady(ctx); err != nil { t.Fatal(err) }
+	cancel()
+	<-done
+	// Worker has stopped before verifying final counts or cleaning fixtures.
+	sort.Slice(latencies, func(i,j int) bool { return latencies[i] < latencies[j] })
+	p95 := latencies[(95*len(latencies)+99)/100-1]
+	t.Logf("INGEST_LOAD events=%d admission_seconds=%.3f admission_events_per_second=%.2f enqueue_p95_ms=%.3f sampled_peak_pending=%d tail_seconds=%.3f total_seconds=%.3f", expected, admissionElapsed.Seconds(), float64(expected)/admissionElapsed.Seconds(), float64(p95)/float64(time.Millisecond), maxDepth, time.Since(tailStart).Seconds(), time.Since(start).Seconds())
+	for i, tenant := range tenants {
+		if err := app.Transaction(func(tx *gorm.DB) error {
+			if err := storage.SetTenantContext(tx, tenant); err != nil { return err }
+			var count int64
+			if err := tx.Model(&model.Event{}).Where("tenant_id = ?", tenant).Count(&count).Error; err != nil { return err }
+			if count != rounds*batch { return fmt.Errorf("event count %d", count) }
+			var session model.Session
+			if err := tx.First(&session, "id = ?", sessions[i]).Error; err != nil { return err }
+			if session.EventCount != rounds*batch { return fmt.Errorf("session count %d", session.EventCount) }
+			aggregate, err := service.GetAggregateCount(tx, tenant, "click", "{}")
+			if err != nil { return err }
+			if aggregate != rounds*batch { return fmt.Errorf("aggregate count %d", aggregate) }
+			if err := tx.Model(&model.EventBucket{}).Where("tenant_id = ? AND bucket = ?", tenant, "minute").Select("COALESCE(SUM(count),0)").Scan(&count).Error; err != nil { return err }
+			if count != rounds*batch { return fmt.Errorf("bucket count %d", count) }
+			return nil
+		}); err != nil { t.Fatal(err) }
+	}
+	if err := owner.Model(&model.IngestReceipt{}).Where("event_id LIKE ?", prefix+"%").Count(&pending).Error; err != nil || pending != expected { t.Fatalf("receipt count %d: %v", pending, err) }
+}
