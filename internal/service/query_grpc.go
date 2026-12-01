@@ -1,6 +1,12 @@
 package service
 
 import (
+	"strconv"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+
 	eyev1 "github.com/arashrasoulzadeh/eye/gen/go/eyev1"
 )
 
@@ -25,6 +31,16 @@ type QueryStreamServer struct {
 func (s *QueryStreamServer) LiveCounters(req *eyev1.LiveCountersRequest, stream eyev1.Collector_LiveCountersServer) error {
 	return liveCounters(s.Hub, req, stream)
 }
+
+// Query resume metadata uses an exclusive (client_ts, event_id) checkpoint.
+// The binary metadata key preserves arbitrary event IDs on the wire. The
+// acknowledgement lets clients reject an old replica that ignores metadata.
+const (
+	QueryResumeTimestampKey = "eye-query-after-client-ts"
+	QueryResumeEventIDKey = "eye-query-after-event-id-bin"
+	QueryResumeAckKey = "eye-query-resume"
+	QueryResumeVersion = "v1"
+)
 
 func (s *QueryStreamServer) QueryStream(req *eyev1.QueryStreamRequest, stream eyev1.Collector_QueryStreamServer) error {
 	pageSize := int(req.GetPageSize())
@@ -51,6 +67,21 @@ func (s *QueryStreamServer) QueryStream(req *eyev1.QueryStreamRequest, stream ey
 	}
 
 	ctx := stream.Context()
+	md, _ := metadata.FromIncomingContext(ctx)
+	timestamps, ids := md.Get(QueryResumeTimestampKey), md.Get(QueryResumeEventIDKey)
+	if len(timestamps) != 0 || len(ids) != 0 {
+		if len(timestamps) != 1 || len(ids) != 1 || ids[0] == "" || len(ids[0]) > 4096 || filter.TenantID == "" {
+			return status.Error(codes.InvalidArgument, "resume requires one timestamp, one event ID and a tenant filter")
+		}
+		ts, err := strconv.ParseInt(timestamps[0], 10, 64)
+		if err != nil {
+			return status.Error(codes.InvalidArgument, "invalid resume timestamp")
+		}
+		filter.AfterClientTS, filter.AfterEventID = &ts, ids[0]
+		if err := stream.SendHeader(metadata.Pairs(QueryResumeAckKey, QueryResumeVersion)); err != nil {
+			return err
+		}
+	}
 	// Never reuse cached pages across streaming requests. Advance by the
 	// last returned timestamp and event ID, not an offset that shifts when
 	// earlier events are inserted or erased. This is not a snapshot: events

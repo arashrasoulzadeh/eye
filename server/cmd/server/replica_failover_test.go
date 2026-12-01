@@ -12,15 +12,18 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	eyev1 "github.com/arashrasoulzadeh/eye/gen/go/eyev1"
 	"github.com/arashrasoulzadeh/eye/internal/model"
+	"github.com/arashrasoulzadeh/eye/internal/service"
 	"github.com/google/uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 )
 
@@ -239,7 +242,7 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 			t.Fatalf("event %d on %s: %+v want accepted=%d", i, route, counts, accepted)
 		}
 	}
-	queryStream := func(r replica, want []int) {
+	queryStream := func(r replica, want []int, after *eyev1.Event) *eyev1.Event {
 		t.Helper()
 		conn, err := grpc.NewClient(r.grpc, grpc.WithTransportCredentials(insecure.NewCredentials()))
 		if err != nil {
@@ -248,12 +251,23 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 		defer conn.Close()
 		c, stop := context.WithTimeout(ctx, 5*time.Second)
 		defer stop()
+		if after != nil {
+			c = metadata.AppendToOutgoingContext(c, service.QueryResumeTimestampKey, strconv.FormatInt(after.GetClientTs(), 10), service.QueryResumeEventIDKey, after.GetEventId())
+		}
 		stream, err := eyev1.NewCollectorClient(conn).QueryStream(c, &eyev1.QueryStreamRequest{
 			TenantId: tenant.ID, SessionId: session.ID, EventName: "replica_failover", PageSize: 1,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
+		if after != nil {
+			header, err := stream.Header()
+			ack := header.Get(service.QueryResumeAckKey)
+			if err != nil || len(ack) != 1 || ack[0] != service.QueryResumeVersion {
+				t.Fatalf("resume acknowledgement: %v %v", header, err)
+			}
+		}
+		var last *eyev1.Event
 		expected := make(map[string]bool, len(want))
 		for _, i := range want {
 			expected[fmt.Sprintf("%s-%d", suffix, i)] = true
@@ -276,11 +290,13 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 					t.Fatalf("unexpected or duplicate streamed event: %s", e.GetEventId())
 				}
 				delete(expected, e.GetEventId())
+				last = e
 			}
 		}
 		if len(expected) != 0 || pages != len(want) {
 			t.Fatalf("stream %s: missing=%v pages=%d want=%d", r.name, expected, pages, len(want))
 		}
+		return last
 	}
 
 	send(a, "/ingest", 0, 1)
@@ -291,7 +307,7 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 		}
 		return n == 1
 	})
-	queryStream(a, []int{0})
+	checkpoint := queryStream(a, []int{0}, nil)
 	// Admit another event immediately before the crash; the surviving
 	// replica must recover it whether or not its drain has committed.
 	// Admit through the aggregate-producing route before the crash.
@@ -314,7 +330,8 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 		return n
 	}
 	wait("three persisted events", func() bool { return count(&model.Event{}) == 3 })
-	queryStream(b, []int{0, 1, 3})
+	queryStream(b, []int{0, 1, 3}, nil)
+	queryStream(b, []int{1, 3}, checkpoint)
 	c := start("replacement")
 	wait("replacement ready", func() bool { return ready(c) && grpcReady(c) })
 	send(c, "/ingest", 1, 0)
@@ -353,10 +370,11 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 	for _, r := range []replica{b, c} {
 		var result []json.RawMessage
 		request(r, "GET", "/query?tenant_id="+url.QueryEscape(tenant.ID), "x-admin-key", admin, nil, &result)
-		queryStream(r, []int{0, 1, 2, 3})
+		queryStream(r, []int{0, 1, 2, 3}, nil)
+		queryStream(r, []int{1, 2, 3}, checkpoint)
 		if len(result) != 4 {
 			t.Fatalf("%s query returned %d events", r.name, len(result))
 		}
 	}
-	t.Log("INGEST_REPLICA_FAILOVER killed=1 surviving=1 replacement=1 persisted=4 receipts=4 aggregate_count=2 bucket_count=4 pending=0 grpc_query_stream=true")
+	t.Log("INGEST_REPLICA_FAILOVER killed=1 surviving=1 replacement=1 persisted=4 receipts=4 aggregate_count=2 bucket_count=4 pending=0 grpc_query_stream=true grpc_resume=true")
 }

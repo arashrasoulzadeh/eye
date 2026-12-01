@@ -9,6 +9,9 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 	"gorm.io/driver/sqlite"
@@ -245,4 +248,80 @@ func TestQueryStreamKeysetSurvivesEarlierRowMutation(t *testing.T) {
 	server := &service.QueryStreamServer{Svc: &service.QueryService{DB: db}, PageSize: 1}
 	if err := server.QueryStream(&eyev1.QueryStreamRequest{TenantId: "tenant-a", EventName: "click"}, stream); err != nil { t.Fatal(err) }
 	if want := []string{"a", "b", "c"}; !reflect.DeepEqual(ids, want) { t.Fatalf("got %v want %v", ids, want) }
+}
+
+func TestQueryStreamResumeAcrossIndependentServers(t *testing.T) {
+	db := newQueryStreamTestDB(t)
+	for _, id := range []string{"a", "b", "c"} {
+		if err := db.Create(&model.Event{EventID: id, TenantID: "tenant-a", SessionID: "s1", EventName: "click", ClientTS: 0, Payload: "{}", Dims: "{}"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A different tenant must not be included by a cursor request.
+	if err := db.Create(&model.Event{EventID: "other", TenantID: "tenant-b", SessionID: "s1", EventName: "click", ClientTS: 1, Payload: "{}", Dims: "{}"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	first, closeFirst := startQueryStreamServer(t, &service.QueryService{DB: db}, 1)
+	defer closeFirst()
+	second, closeSecond := startQueryStreamServer(t, &service.QueryService{DB: db}, 1)
+	defer closeSecond()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req := &eyev1.QueryStreamRequest{TenantId: "tenant-a", SessionId: "s1", EventName: "click", PageSize: 1}
+	initial, stop := context.WithCancel(ctx)
+	stream, err := first.QueryStream(initial, req)
+	if err != nil { stop(); t.Fatal(err) }
+	page, err := stream.Recv()
+	stop() // Simulate abandoning a partially consumed stream.
+	if err != nil || len(page.GetEvents()) != 1 || page.GetEvents()[0].GetEventId() != "a" {
+		t.Fatalf("initial page: %v %v", page, err)
+	}
+	read := func(id string, want []string) {
+		t.Helper()
+		resume := metadata.AppendToOutgoingContext(ctx, service.QueryResumeTimestampKey, "0", service.QueryResumeEventIDKey, id)
+		stream, err := second.QueryStream(resume, req)
+		if err != nil { t.Fatal(err) }
+		header, err := stream.Header()
+		if err != nil || !reflect.DeepEqual(header.Get(service.QueryResumeAckKey), []string{service.QueryResumeVersion}) {
+			t.Fatalf("resume acknowledgement: %v %v", header, err)
+		}
+		var got []string
+		for {
+			page, err := stream.Recv()
+			if err == io.EOF { break }
+			if err != nil { t.Fatal(err) }
+			for _, e := range page.GetEvents() { got = append(got, e.GetEventId()) }
+		}
+		if !reflect.DeepEqual(got, want) { t.Fatalf("resume after %q: got %v want %v", id, got, want) }
+	}
+	read("a", []string{"b", "c"})
+	// Checkpoint need not still exist (e.g. retention removed it).
+	if err := db.Delete(&model.Event{}, "event_id = ?", "a").Error; err != nil { t.Fatal(err) }
+	read("a", []string{"b", "c"})
+	read("c", nil)
+}
+
+func TestQueryStreamRejectsMalformedResumeMetadata(t *testing.T) {
+	db := newQueryStreamTestDB(t)
+	client, cleanup := startQueryStreamServer(t, &service.QueryService{DB: db}, 1)
+	defer cleanup()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for _, tc := range []struct {
+		name, tenant string
+		pairs []string
+	}{
+		{"timestamp only", "a", []string{service.QueryResumeTimestampKey, "0"}},
+		{"id only", "a", []string{service.QueryResumeEventIDKey, "a"}},
+		{"bad timestamp", "a", []string{service.QueryResumeTimestampKey, "bad", service.QueryResumeEventIDKey, "a"}},
+		{"duplicate timestamp", "a", []string{service.QueryResumeTimestampKey, "0", service.QueryResumeTimestampKey, "1", service.QueryResumeEventIDKey, "a"}},
+		{"empty ID", "a", []string{service.QueryResumeTimestampKey, "0", service.QueryResumeEventIDKey, ""}},
+		{"missing tenant", "", []string{service.QueryResumeTimestampKey, "0", service.QueryResumeEventIDKey, "a"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stream, err := client.QueryStream(metadata.AppendToOutgoingContext(ctx, tc.pairs...), &eyev1.QueryStreamRequest{TenantId: tc.tenant})
+			if err == nil { _, err = stream.Recv() }
+			if status.Code(err) != codes.InvalidArgument { t.Fatalf("want InvalidArgument, got %v", err) }
+		})
+	}
 }
