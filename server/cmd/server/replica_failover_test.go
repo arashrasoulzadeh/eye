@@ -504,7 +504,19 @@ backend query_nodes
 		if status == http.StatusOK { seen[backend] = true }
 		return seen["a"] && seen["b"]
 	})
+	// Keep only the two configured workers during the load measurement.
+	// The replacement from the low-volume test must not drain invisibly.
+	if _, err := docker(ctx, "stop", "--time", "1", c.name); err != nil { t.Fatal(err) }
 	const producers, rounds, batchSize = 4, 20, 10
+	// The default free tier permits only five events/s per replica. Use the
+	// existing enterprise tier (500/s) for the disposable load tenant so
+	// admission throttling does not dominate the recovery experiment.
+	request(lb, "PUT", "/tenants/"+tenant.ID+"/tier", "x-admin-key", admin,
+		map[string]string{"tier": "enterprise"}, nil)
+	var loadTenant model.Tenant
+	if err := db.First(&loadTenant, "id = ?", tenant.ID).Error; err != nil || loadTenant.Tier != "enterprise" {
+		t.Fatalf("load tenant tier: %s %v", loadTenant.Tier, err)
+	}
 	const loadEvents = producers * rounds * batchSize
 	const finalEvents = 4 + loadEvents
 	request(lb, "PUT", "/tenants/"+tenant.ID+"/quota", "x-admin-key", admin,
