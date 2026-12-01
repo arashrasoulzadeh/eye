@@ -202,8 +202,93 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 	a, b := start("a"), start("b")
 	wait("both HTTP replicas ready", func() bool { return ready(a) && ready(b) })
 	wait("both gRPC health services serving", func() bool { return grpcReady(a) && grpcReady(b) })
+	// Exercise a real load balancer, not a client that manually chooses a
+	// surviving replica. Both listeners use HTTP readiness health checks;
+	// gRPC is passed through over TCP. Disable proxy retries so an ambiguous
+	// POST is never silently replayed by the balancer.
+	proxyName := "eye-lb-" + suffix
+	proxyConfig := filepath.Join(t.TempDir(), "haproxy.cfg")
+	config := fmt.Sprintf(`global
+    maxconn 64
+defaults
+    timeout connect 1s
+    timeout client 10s
+    timeout server 10s
+    timeout check 1s
+    retries 0
+resolvers docker_dns
+    nameserver docker 127.0.0.11:53
+    hold valid 1s
+    hold nx 1s
+    hold other 1s
+    hold refused 1s
+    hold timeout 1s
+frontend api
+    mode http
+    bind :8080
+    default_backend api_nodes
+backend api_nodes
+    mode http
+    balance roundrobin
+    option httpchk GET /readyz
+    http-check expect status 200
+    http-response set-header X-Eye-Test-Replica %%[srv_name]
+    server a %s:8080 check inter 200ms fall 1 rise 1 resolvers docker_dns init-addr last,libc,none
+    server b %s:8080 check inter 200ms fall 1 rise 1 resolvers docker_dns init-addr last,libc,none
+frontend query
+    mode tcp
+    bind :50052
+    default_backend query_nodes
+backend query_nodes
+    mode tcp
+    balance roundrobin
+    option httpchk GET /readyz
+    http-check expect status 200
+    server a %s:50052 check port 8080 inter 200ms fall 1 rise 1 resolvers docker_dns init-addr last,libc,none
+    server b %s:50052 check port 8080 inter 200ms fall 1 rise 1 resolvers docker_dns init-addr last,libc,none
+`, a.name, b.name, a.name, b.name)
+	if err := os.WriteFile(proxyConfig, []byte(config), 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		c, stop := context.WithTimeout(context.Background(), 15*time.Second)
+		defer stop()
+		if t.Failed() {
+			logs, _ := docker(c, "logs", "--tail", "80", proxyName)
+			t.Logf("load balancer logs: %s", logs)
+		}
+		_, _ = docker(c, "rm", "-f", proxyName)
+	})
+	if _, err := docker(ctx, "run", "-d", "--name", proxyName, "--network", network,
+		"-p", "127.0.0.1::8080", "-p", "127.0.0.1::50052",
+		"--mount", "type=bind,source="+proxyConfig+",target=/usr/local/etc/haproxy/haproxy.cfg,readonly",
+		"--entrypoint", "haproxy", "haproxy:3.0-alpine", "-db", "-f", "/usr/local/etc/haproxy/haproxy.cfg"); err != nil {
+		t.Fatal(err)
+	}
+	proxyHTTP, err := docker(ctx, "port", proxyName, "8080/tcp")
+	if err != nil { t.Fatal(err) }
+	proxyGRPC, err := docker(ctx, "port", proxyName, "50052/tcp")
+	if err != nil { t.Fatal(err) }
+	lb := replica{proxyName, "http://" + proxyHTTP, proxyGRPC}
+	probe := func() (int, string) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, lb.http+"/readyz", nil)
+		if err != nil { t.Fatal(err) }
+		req.Close = true
+		res, err := client.Do(req)
+		if err != nil { return 0, "" }
+		defer res.Body.Close()
+		_, _ = io.Copy(io.Discard, res.Body)
+		return res.StatusCode, res.Header.Get("X-Eye-Test-Replica")
+	}
+	seen := map[string]bool{}
+	wait("load balancer routes to both ready replicas", func() bool {
+		status, backend := probe()
+		if status == http.StatusOK { seen[backend] = true }
+		return seen["a"] && seen["b"]
+	})
+	wait("gRPC available through load balancer", func() bool { return grpcReady(lb) })
 	var tenant, session struct{ ID string }
-	request(a, "POST", "/tenants", "x-admin-key", admin, map[string]string{"Name": suffix, "APIKey": key}, &tenant)
+	request(lb, "POST", "/tenants", "x-admin-key", admin, map[string]string{"Name": suffix, "APIKey": key}, &tenant)
 	if tenant.ID == "" {
 		t.Fatal("tenant creation failed")
 	}
@@ -225,8 +310,8 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	request(a, "PUT", "/tenants/"+tenant.ID+"/quota", "x-admin-key", admin, map[string]int{"event_limit": 10, "storage_limit": 10000}, nil)
-	request(a, "POST", "/sessions", "x-api-key", key, map[string]string{"tenant_id": tenant.ID}, &session)
+	request(lb, "PUT", "/tenants/"+tenant.ID+"/quota", "x-admin-key", admin, map[string]int{"event_limit": 10, "storage_limit": 10000}, nil)
+	request(lb, "POST", "/sessions", "x-api-key", key, map[string]string{"tenant_id": tenant.ID}, &session)
 	if session.ID == "" {
 		t.Fatal("session creation failed")
 	}
@@ -307,7 +392,7 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 		}
 		return n == 1
 	})
-	checkpoint := queryStream(a, []int{0}, nil)
+	checkpoint := queryStream(lb, []int{0}, nil)
 	// Admit another event immediately before the crash; the surviving
 	// replica must recover it whether or not its drain has committed.
 	// Admit through the aggregate-producing route before the crash.
@@ -318,10 +403,19 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 	}
 	wait("failed replica unavailable", func() bool { return !ready(a) && !grpcReady(a) })
 	wait("surviving replica available", func() bool { return ready(b) && grpcReady(b) })
-	send(b, "/ingest/stream", 0, 0)
+	// Keep the original load-balancer endpoint after the crash. Wait for
+	// the active health check to remove a; prove repeated routing to b.
+	consecutive := 0
+	wait("load balancer excludes failed replica", func() bool {
+		status, backend := probe()
+		if status == http.StatusOK && backend == "b" { consecutive++ } else { consecutive = 0 }
+		return consecutive >= 5
+	})
+	wait("gRPC survives through unchanged endpoint", func() bool { return grpcReady(lb) })
+	send(lb, "/ingest/stream", 0, 0)
 	// Changing routes on retry must not change the original aggregate decision.
-	send(b, "/ingest", 3, 0)
-	send(b, "/ingest/stream", 1, 1)
+	send(lb, "/ingest", 3, 0)
+	send(lb, "/ingest/stream", 1, 1)
 	count := func(table any) int64 {
 		var n int64
 		if err := db.Model(table).Where("tenant_id = ?", tenant.ID).Count(&n).Error; err != nil {
@@ -331,7 +425,7 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 	}
 	wait("three persisted events", func() bool { return count(&model.Event{}) == 3 })
 	queryStream(b, []int{0, 1, 3}, nil)
-	queryStream(b, []int{1, 3}, checkpoint)
+	queryStream(lb, []int{1, 3}, checkpoint)
 	c := start("replacement")
 	wait("replacement ready", func() bool { return ready(c) && grpcReady(c) })
 	send(c, "/ingest", 1, 0)
@@ -367,7 +461,7 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 	if err := db.Raw("SELECT COALESCE(SUM(event_count),0) FROM public.eye_monthly_event_usage WHERE tenant_id = ?", tenant.ID).Scan(&usage).Error; err != nil || usage != 4 {
 		t.Fatalf("materialized usage: %d %v", usage, err)
 	}
-	for _, r := range []replica{b, c} {
+	for _, r := range []replica{b, c, lb} {
 		var result []json.RawMessage
 		request(r, "GET", "/query?tenant_id="+url.QueryEscape(tenant.ID), "x-admin-key", admin, nil, &result)
 		queryStream(r, []int{0, 1, 2, 3}, nil)
@@ -376,5 +470,25 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 			t.Fatalf("%s query returned %d events", r.name, len(result))
 		}
 	}
-	t.Log("INGEST_REPLICA_FAILOVER killed=1 surviving=1 replacement=1 persisted=4 receipts=4 aggregate_count=2 bucket_count=4 pending=0 grpc_query_stream=true grpc_resume=true")
+	// With a already dead, stop the remaining configured backend and
+	// require a fail-closed 503 rather than routing to an unhealthy server.
+	// c is deliberately not registered: replacement discovery is outside
+	// this static two-backend fixture.
+	if _, err := docker(ctx, "stop", "--time", "1", b.name); err != nil { t.Fatal(err) }
+	wait("no ready backend returns 503", func() bool {
+		status, backend := probe()
+		return status == http.StatusServiceUnavailable && backend == ""
+	})
+	if _, err := docker(ctx, "start", b.name); err != nil { t.Fatal(err) }
+	wait("original backend rejoins load balancer", func() bool {
+		status, backend := probe()
+		return status == http.StatusOK && backend == "b"
+	})
+	wait("gRPC available after backend rejoins", func() bool { return grpcReady(lb) })
+	send(lb, "/ingest/stream", 2, 0)
+	queryStream(lb, []int{1, 2, 3}, checkpoint)
+	if count(&model.Event{}) != 4 || count(&model.IngestReceipt{}) != 4 {
+		t.Fatal("unexpected persisted count after load balancer recovery")
+	}
+	t.Log("INGEST_REPLICA_FAILOVER killed=1 surviving=1 replacement=1 persisted=4 receipts=4 aggregate_count=2 bucket_count=4 pending=0 grpc_query_stream=true grpc_resume=true load_balancer=true all_backends_down_503=true rejoined=true")
 }
