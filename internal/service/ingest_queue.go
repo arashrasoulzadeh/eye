@@ -33,6 +33,8 @@ type IngestQueue struct {
 	MinPerDrain int
 	// EnforceQuotas counts committed and pending events at admission.
 	EnforceQuotas bool
+	// MaterializedQuotaUsage requires the opt-in PostgreSQL trigger schema.
+	MaterializedQuotaUsage bool
 	depth            atomic.Int64
 	lastDrainSuccess atomic.Int64
 	drainFailed      atomic.Bool
