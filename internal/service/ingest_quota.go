@@ -18,10 +18,21 @@ import (
 // erasure lock. Lock all request tenants in deterministic key order before
 // reading usage. Hash collisions cause extra serialization, not over-admission.
 func lockQuotaTenants(tx *gorm.DB, events []*model.Event) error {
+	return lockIngestTenants(tx, events, int32(0x45594551), true)
+}
+
+// A separate two-integer advisory namespace leaves quota admissions free to
+// read consistent snapshots while drains serialize overlapping tenants.
+func lockDrainTenants(tx *gorm.DB, events []*model.Event) error {
+	return lockIngestTenants(tx, events, int32(0x45594544), false)
+}
+
+func lockIngestTenants(tx *gorm.DB, events []*model.Event, namespace int32, requireTimestamp bool) error {
+	if tx.Dialector.Name() != "postgres" && !requireTimestamp { return nil }
 	keys := make(map[int32]bool)
 	for _, event := range events {
 		if event == nil { return fmt.Errorf("nil pending event") }
-		if event.TenantID == "" || event.IngestTS.IsZero() { return fmt.Errorf("missing quota identity or ingest time") }
+		if event.TenantID == "" || (requireTimestamp && event.IngestTS.IsZero()) { return fmt.Errorf("missing quota identity or ingest time") }
 		hash := sha256.Sum256([]byte(event.TenantID))
 		keys[int32(binary.BigEndian.Uint32(hash[:4]))] = true
 	}
@@ -30,7 +41,7 @@ func lockQuotaTenants(tx *gorm.DB, events []*model.Event) error {
 	for key := range keys { ordered = append(ordered,key) }
 	sort.Slice(ordered,func(i,j int)bool{return ordered[i]<ordered[j]})
 	for _,key := range ordered {
-		if err:=tx.Exec("SELECT pg_advisory_xact_lock(CAST(? AS integer), CAST(? AS integer))",int32(0x45594551),key).Error;err!=nil { return err }
+		if err:=tx.Exec("SELECT pg_advisory_xact_lock(CAST(? AS integer), CAST(? AS integer))",namespace,key).Error;err!=nil { return err }
 	}
 	return nil
 }
