@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sort"
+	"strings"
 	"os"
 	"testing"
 	"time"
@@ -275,4 +277,72 @@ func TestPostgresScopedIngestAtomicQuota(t *testing.T) {
 	var receipts int64
 	if err:=runtime.Model(&model.IngestReceipt{}).Where("tenant_id = ?",id).Count(&receipts).Error;err!=nil||receipts!=24 { t.Fatalf("accepted receipts: %d %v",receipts,err) }
 	t.Logf("ATOMIC_QUOTA attempted=80 concurrent_accepted=%d final_events=%d final_bytes=%d",total,usage.EventCount,usage.StorageBytes)
+}
+
+
+func TestPostgresScopedIngestQuotaReadCost(t *testing.T) {
+	runtimeURL, ingestURL := os.Getenv("RUNTIME_DATABASE_URL"), os.Getenv("INGEST_DATABASE_URL")
+	if runtimeURL=="" || ingestURL=="" || os.Getenv("EYE_RUN_INGEST_LOAD")!="1" { t.Skip("disposable PostgreSQL benchmark fixture required") }
+	ctx,cancel:=context.WithTimeout(context.Background(),90*time.Second)
+	defer cancel()
+	cfg:=&config.Config{DBDriver:"postgres",DBMigrationMode:"external",EnablePostgresRLS:true,DatabaseURL:runtimeURL,IngestDatabaseURL:ingestURL}
+	runtime,err:=storage.OpenDatabase(cfg)
+	if err!=nil { t.Fatal(err) }
+	pool,err:=runtime.DB()
+	if err!=nil { t.Fatal(err) }
+	defer pool.Close()
+	scoped,closeScoped,err:=openIngestDatabase(ctx,runtime,cfg)
+	if err!=nil { t.Fatal(err) }
+	defer closeScoped()
+	id:=uuid.NewString()
+	defer func(){
+		for _,table:=range []any{&model.PendingStreamEvent{},&model.IngestReceipt{}} {
+			if err:=runtime.Where("event_id LIKE ?",id+"%").Delete(table).Error;err!=nil { t.Errorf("cleanup: %v",err) }
+		}
+		for _,table:=range []any{&model.Event{},&model.Session{}} {
+			if err:=runtime.Where("tenant_id = ?",id).Delete(table).Error;err!=nil { t.Errorf("cleanup: %v",err) }
+		}
+		if err:=runtime.Where("id = ?",id).Delete(&model.Tenant{}).Error;err!=nil { t.Errorf("cleanup tenant: %v",err) }
+	}()
+	const rawCount=20000
+	const pendingCount=5000
+	const payloadBytes=514
+	if err:=runtime.Create(&model.Tenant{ID:id,MonthlyEventLimit:rawCount+pendingCount,MonthlyStorageLimit:(rawCount+pendingCount)*payloadBytes}).Error;err!=nil { t.Fatal(err) }
+	if err:=runtime.Create(&model.Session{ID:id,TenantID:id}).Error;err!=nil { t.Fatal(err) }
+	now:=time.Now().UTC()
+	event:=func(suffix string)*model.Event {
+		return &model.Event{EventID:id+"-"+suffix,TenantID:id,SessionID:id,EventName:"click",Payload:strings.Repeat("x",512),Dims:"{}",IngestTS:now}
+	}
+	raw:=make([]*model.Event,rawCount)
+	for i:=range raw { raw[i]=event(fmt.Sprintf("raw-%d",i)) }
+	if err:=runtime.WithContext(ctx).CreateInBatches(raw,250).Error;err!=nil { t.Fatal(err) }
+	pending:=make([]*model.Event,pendingCount)
+	for i:=range pending { pending[i]=event(fmt.Sprintf("pending-%d",i)) }
+	seed:=&service.IngestQueue{DB:scoped,SetTenantContext:storage.SetTenantContext}
+	if got,err:=seed.EnqueueForSessions(pending,true);err!=nil||len(got)!=pendingCount { t.Fatalf("seed: %d %v",len(got),err) }
+	q:=&service.IngestQueue{DB:scoped,SetTenantContext:storage.SetTenantContext,EnforceQuotas:true}
+	measure:=func(label string){
+		t.Helper()
+		durations:=make([]float64,0,9)
+		for i:=0;i<10;i++ {
+			start:=time.Now()
+			got,err:=q.EnqueueForSessions([]*model.Event{event("rejected")},true)
+			elapsed:=float64(time.Since(start))/float64(time.Millisecond)
+			if err!=nil||len(got)!=0 { t.Fatalf("%s quota: %d %v",label,len(got),err) }
+			if i>0 { durations=append(durations,elapsed) }
+		}
+		sort.Float64s(durations)
+		t.Logf("QUOTA_READ_COST mode=%s raw=%d pending=%d median_ms=%.3f samples=%d",label,rawCount,pendingCount,durations[len(durations)/2],len(durations))
+	}
+	measure("indexed_bytes")
+	// The same physical rows, but without precomputed metadata, exercise
+	// the compatibility path. No drain or concurrent writer in this test.
+	if err:=runtime.Model(&model.PendingStreamEvent{}).Where("quota_tenant_id = ?",id).Updates(map[string]any{"quota_tenant_id":nil,"quota_month":nil,"quota_bytes":nil}).Error;err!=nil { t.Fatal(err) }
+	measure("legacy_bytes")
+	month:=time.Date(now.Year(),now.Month(),1,0,0,0,0,time.UTC).Unix()
+	if err:=runtime.Model(&model.PendingStreamEvent{}).Where("event_id LIKE ?",id+"-pending-%").Updates(map[string]any{"quota_tenant_id":id,"quota_month":month,"quota_bytes":payloadBytes}).Error;err!=nil { t.Fatal(err) }
+	if err:=runtime.Model(&model.Tenant{}).Where("id = ?",id).Updates(map[string]any{"monthly_event_limit":100,"monthly_storage_limit":0}).Error;err!=nil { t.Fatal(err) }
+	measure("indexed_count_only_limit100")
+	var receipts int64
+	if err:=runtime.Model(&model.IngestReceipt{}).Where("tenant_id = ?",id).Count(&receipts).Error;err!=nil||receipts!=pendingCount { t.Fatalf("unexpected receipt count: %d %v",receipts,err) }
 }
