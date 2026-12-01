@@ -47,6 +47,11 @@ func TestPostgresIngestWorkerConnectionLoss(t *testing.T) {
 	if err := verifySharedDatabase(ctx, owner, firstDB); err != nil { t.Fatal(err) }
 	if err := storage.ValidateMaterializedQuotaUsage(secondDB); err != nil { t.Fatal(err) }
 
+	var existingPending int64
+	if err := runtime.WithContext(ctx).Model(&model.PendingStreamEvent{}).Count(&existingPending).Error; err != nil || existingPending != 0 {
+		t.Fatalf("connection-loss test requires an empty disposable queue: %d %v", existingPending, err)
+	}
+
 	const total = 50
 	id := uuid.NewString()
 	now := time.Now().UTC()
