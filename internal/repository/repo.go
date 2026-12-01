@@ -28,6 +28,7 @@ func (r *Repo) Migrate() error {
 	for _, statement := range []string{
 		"CREATE INDEX IF NOT EXISTS idx_events_tenant_name_client_id ON events (tenant_id, event_name, client_ts, event_id)",
 		"CREATE INDEX IF NOT EXISTS idx_events_tenant_client_id ON events (tenant_id, client_ts, event_id)",
+		"CREATE INDEX IF NOT EXISTS idx_ingest_receipts_expiry ON ingest_receipts (accepted_at, event_id)",
 		"CREATE INDEX IF NOT EXISTS idx_pending_stream_ready_fifo ON pending_stream_events (created_at, event_id) WHERE decode_error IS NULL",
 		"INSERT INTO ingest_receipts (event_id, content_hash, accepted_at) SELECT event_id, content_hash, created_at FROM pending_stream_events WHERE 1=1 ON CONFLICT DO NOTHING",
 	} {

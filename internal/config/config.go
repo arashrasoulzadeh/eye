@@ -24,6 +24,7 @@ type Config struct {
 	AdminKey            string `mapstructure:"admin_key"`
 	APIKeySalt          string `mapstructure:"api_key_salt"`
 	RetentionHours      int    `mapstructure:"retention_hours"`
+	IngestReceiptRetentionHours int `mapstructure:"ingest_receipt_retention_hours"`
 	SnapshotDir         string `mapstructure:"snapshot_dir"`
 	PIIFields           string `mapstructure:"pii_fields"`
 	PIIDetection        bool   `mapstructure:"pii_detection"`
@@ -73,6 +74,7 @@ func Load() (*Config, error) {
 		"admin_key",
 		"api_key_salt",
 		"retention_hours",
+		"ingest_receipt_retention_hours",
 		"snapshot_dir",
 		"pii_fields",
 		"pii_detection",
@@ -97,6 +99,7 @@ func Load() (*Config, error) {
 	viper.SetDefault("api_key_salt", "dev-insecure-salt")
 	viper.SetDefault("admin_key", "dev-insecure-admin-key")
 	viper.SetDefault("retention_hours", 24*30)
+	viper.SetDefault("ingest_receipt_retention_hours", 24*30)
 	viper.SetDefault("snapshot_dir", "./snapshots")
 	viper.SetDefault("geoip_database_path", "")
 	viper.SetDefault("model_registry_dir", "./models")
@@ -106,6 +109,9 @@ func Load() (*Config, error) {
 	c := &Config{}
 	if err := viper.Unmarshal(c); err != nil {
 		return nil, err
+	}
+	if c.IngestReceiptRetentionHours < 0 || c.IngestReceiptRetentionHours > 87600 {
+		return nil, fmt.Errorf("ingest_receipt_retention_hours must be between 0 and 87600")
 	}
 	// An explicitly configured secret file must not silently fall back to an
 	// environment value or development default when the mount is broken.
