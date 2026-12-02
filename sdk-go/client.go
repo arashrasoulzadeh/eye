@@ -264,6 +264,17 @@ func (c *Client) Track(name string, payload, dims map[string]any) error {
 		Payload:   payload,
 		Dims:      c.withIdentity(dims),
 	}
+	if c.opts.ReceiptAwareFlush {
+		// JSON marshaling may invoke user code. Avoid holding the client lock
+		// during normalization; the event's identity is already captured.
+		c.mu.Unlock()
+		var err error
+		ev.Payload, err = snapshotReceiptMap(ev.Payload)
+		if err != nil { return fmt.Errorf("eyesdk: invalid receipt event payload: %w", err) }
+		ev.Dims, err = snapshotReceiptMap(ev.Dims)
+		if err != nil { return fmt.Errorf("eyesdk: invalid receipt event dimensions: %w", err) }
+		c.mu.Lock()
+	}
 	if len(c.buffer) >= c.opts.MaxBufferSize {
 		c.buffer = c.buffer[1:]
 	}
@@ -380,5 +391,11 @@ func (c *Client) PeekBuffer() []Event {
 	defer c.mu.Unlock()
 	out := make([]Event, len(c.buffer))
 	copy(out, c.buffer)
+	if c.opts.ReceiptAwareFlush {
+		for i := range out {
+			out[i].Payload = cloneReceiptMap(out[i].Payload)
+			out[i].Dims = cloneReceiptMap(out[i].Dims)
+		}
+	}
 	return out
 }
