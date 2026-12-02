@@ -4,3 +4,4 @@ node_modules/
 .env.local
 web-sdk/dist/
 .vite/
+sdk-node/dist/

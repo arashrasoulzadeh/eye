@@ -1,6 +1,6 @@
 # Eye Node SDK
 
-Build the SDK with `npm ci && npm run build` before using the package from a Git checkout. Enable receipt-aware replay when the Eye API server supports `POST /ingest/receipts`:
+Generated `dist/` files are no longer checked in. `npm ci` runs the prepare build, and `npm pack` builds a clean installable package containing only the runtime and declaration outputs. For a source checkout, use `npm ci && npm run build` before importing. Enable receipt-aware replay when the Eye API server supports `POST /ingest/receipts`:
 
 ```ts
 import { EyeNodeClient } from "eye-node-sdk";
@@ -24,7 +24,7 @@ Use a separate private queue file for each endpoint and tenant, with one active 
 
 ## فارسی
 
-قبل از استفاده مستقیم از مخزن، بسته را با `npm ci && npm run build` بسازید. حالت بررسی رسید با گزینه `receiptAwareFlush: true` فعال می‌شود و رفتار پیش‌فرض تغییر نمی‌کند. هر دسته حداکثر ۱۰۰ رویداد یک نشست دارد؛ در پذیرش ناقص یا مبهم فقط شناسه‌های تأییدشده حذف می‌شوند و داده‌های باقی‌مانده حتی پس از راه‌اندازی مجدد قابل ارسال‌اند. زمان‌بندی تلاش مجدد بر عهده فراخواننده است. مهلت لغو هر دسته ده ثانیه است و تضمین تحویل یا ثبت نهایی وجود ندارد.
+فایل‌های تولیدی `dist/` دیگر در مخزن نگهداری نمی‌شوند. `npm ci` مرحله ساخت prepare را اجرا می‌کند و `npm pack` بسته اجرایی و تعریف نوع را بدون فایل‌های آزمون می‌سازد. برای استفاده مستقیم از مخزن `npm ci && npm run build` را اجرا کنید. حالت بررسی رسید با گزینه `receiptAwareFlush: true` فعال می‌شود و رفتار پیش‌فرض تغییر نمی‌کند. هر دسته حداکثر ۱۰۰ رویداد یک نشست دارد؛ در پذیرش ناقص یا مبهم فقط شناسه‌های تأییدشده حذف می‌شوند و داده‌های باقی‌مانده حتی پس از راه‌اندازی مجدد قابل ارسال‌اند. زمان‌بندی تلاش مجدد بر عهده فراخواننده است. مهلت لغو هر دسته ده ثانیه است و تضمین تحویل یا ثبت نهایی وجود ندارد.
 
 برای هر تنانت و endpoint فایل خصوصی جداگانه با یک نویسنده فعال استفاده کنید. فایل جدید به تنانت و endpoint متصل است نه کلید API؛ صف قدیمی بدون مالکیت باید ابتدا با تنظیمات اصلی تخلیه یا پاک شود. جایگزینی فایل اتمیک است اما تضمین fsync نیست. محدودیت تعداد صف ممکن است قدیمی‌ترین داده را حذف کند؛ محدودیت بایت و سن و رمزنگاری اضافه نشده‌اند.
 

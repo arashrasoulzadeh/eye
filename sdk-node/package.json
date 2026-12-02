@@ -4,6 +4,17 @@
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
-  "scripts": { "test": "vitest run", "build": "tsc" },
-  "devDependencies": { "typescript": "^5.0.0", "vitest": "^2.0.0", "@types/node": "^22.0.0" }
+  "scripts": {
+    "test": "vitest run",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
+    "prepare": "npm run build"
+  },
+  "devDependencies": {
+    "typescript": "^5.0.0",
+    "vitest": "^2.0.0",
+    "@types/node": "^22.0.0"
+  },
+  "files": [
+    "dist"
+  ]
 }

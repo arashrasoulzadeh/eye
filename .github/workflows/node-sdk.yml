@@ -33,3 +33,12 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Verify installable package contents and runtime entrypoint
+        run: |
+          set -euo pipefail
+          npm pack --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/eye-node-pack.json"
+          jq -e '.[0].files | map(.path) | (index("dist/index.js") != null and index("dist/receipt.js") != null and index("dist/index.d.ts") != null and index("dist/receipt.d.ts") != null and all(.[]; contains(".test.") | not) and all(.[]; startswith("src/") | not))' "$RUNNER_TEMP/eye-node-pack.json"
+          archive="$(jq -er '.[0].filename' "$RUNNER_TEMP/eye-node-pack.json")"
+          mkdir -p "$RUNNER_TEMP/eye-node-package"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/eye-node-package"
+          node --input-type=module -e 'import { pathToFileURL } from "node:url"; const { EyeNodeClient } = await import(pathToFileURL(process.argv[1])); if (typeof EyeNodeClient.prototype.clearQueue !== "function" || typeof EyeNodeClient.prototype.flush !== "function") process.exit(1);' "$RUNNER_TEMP/eye-node-package/package/dist/index.js"
