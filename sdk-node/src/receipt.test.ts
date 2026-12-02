@@ -111,3 +111,54 @@ describe("Node receipt-aware durable replay", () => {
     expect((await new EyeNodeClient(options).diagnostics()).queuedEvents).toBe(0);
   });
 });
+
+describe("optional durable queue bounds", () => {
+  it("counts UTF-8 bytes and drops an oversized new event without evicting others", async () => {
+    const {options} = await setup(async()=>json({ID:"s"}));
+    const c = new EyeNodeClient({...options,maxQueueBytes:600});
+    await c.ensureSession(); await c.track("small");
+    await c.track("oversized",{text:"界".repeat(1000)});
+    expect(await c.diagnostics()).toMatchObject({queuedEvents:1,droppedEvents:1});
+    const persisted = JSON.parse(await readFile(options.queueFile,"utf8"));
+    expect(persisted.events.map((e:Event)=>e.event_name)).toEqual(["small"]);
+    expect(await new EyeNodeClient({...options,maxQueueBytes:600}).diagnostics()).toMatchObject({queuedEvents:1,droppedEvents:1});
+  });
+  it("evicts expired persisted events without admission", async () => {
+    const fetch = vi.fn(async()=>json({ID:"s"}));
+    const {options} = await setup(fetch);
+    const clock = vi.spyOn(Date,"now").mockReturnValue(1000);
+    try {
+      const c = new EyeNodeClient({...options,maxEventAgeMs:100});
+      await c.ensureSession(); await c.track("old");
+      clock.mockReturnValue(1100);
+      const reopened = new EyeNodeClient({...options,maxEventAgeMs:100});
+      expect(await reopened.flush()).toBe(0);
+      expect(await reopened.diagnostics()).toMatchObject({queuedEvents:0,droppedEvents:1});
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally {clock.mockRestore();}
+  });
+  it("persists admission Retry-After even when receipt lookup is malformed", async () => {
+    let admissions = 0;
+    const fetch = vi.fn(async(input:RequestInfo|URL)=>{
+      const url = String(input);
+      if(url.endsWith("/sessions"))return json({ID:"s"});
+      if(url.endsWith("/ingest/receipts"))return json({});
+      admissions++;
+      return new Response("busy",{status:429,headers:{"Retry-After":"60"}});
+    });
+    const {client,options} = await setup(fetch);
+    const clock = vi.spyOn(Date,"now").mockReturnValue(1000);
+    try {
+      await client.ensureSession(); await client.track("a");
+      await expect(client.flush()).rejects.toThrow("invalid receipt");
+      clock.mockReturnValue(2000);
+      await expect(new EyeNodeClient(options).flush()).rejects.toMatchObject({name:"ReceiptRetryDeferredError",notBefore:61000});
+      expect(admissions).toBe(1);
+    } finally {clock.mockRestore();}
+  });
+  it("rejects invalid limits", async () => {
+    const {options}=await setup(async()=>json({ID:"s"}));
+    for(const maxQueueBytes of [1,NaN,1.5])expect(()=>new EyeNodeClient({...options,maxQueueBytes})).toThrow();
+    for(const maxEventAgeMs of [0,Infinity,1.5])expect(()=>new EyeNodeClient({...options,maxEventAgeMs})).toThrow();
+  });
+});
