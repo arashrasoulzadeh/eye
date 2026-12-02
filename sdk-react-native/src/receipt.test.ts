@@ -312,3 +312,33 @@ describe("durable Retry-After coordination", () => {
     expect((await c.diagnostics()).queuedEvents).toBe(1);
   });
 });
+
+describe("credentialed redirect policy", () => {
+  it.each([301,302,303,307,308])("rejects redirect %i without losing queued events", async status => {
+    let route="/sessions";
+    const fetch = vi.fn(async (input:RequestInfo|URL, init?:RequestInit) => {
+      expect(init?.redirect).toBe("manual");
+      const path = new URL(String(input)).pathname;
+      if(path===route)return new Response("",{status,headers:{Location:"https://foreign.invalid/collect"}});
+      if(path==="/sessions")return json({ID:"s"});
+      return json({accepted:0,rejected:1});
+    });
+    const {options}=await setup(fetch);
+    for(const receiptAwareFlush of [false,true]){
+      const client=new EyeReactNativeClient({...options,receiptAwareFlush});
+      await client.clearQueue();
+      route="/sessions";
+      await expect(client.ensureSession()).rejects.toThrow();
+      route="/ingest";
+      await client.ensureSession();
+      await client.track("a");
+      await expect(client.flush()).rejects.toThrow();
+      expect((await client.diagnostics()).queuedEvents).toBe(1);
+      if(receiptAwareFlush){
+        route="/ingest/receipts";
+        await expect(client.flush()).rejects.toThrow();
+        expect((await client.diagnostics()).queuedEvents).toBe(1);
+      }
+    }
+  });
+});

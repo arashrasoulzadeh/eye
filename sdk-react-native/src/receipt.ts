@@ -81,7 +81,7 @@ export async function confirmedReceiptIDs(endpoint: string, apiKey: string, fetc
     const deadline = retryAfter(response);
     if (deadline !== undefined) await onRetryAfter(deadline);
   };
-  const post = (route: string, content: string) => fetcher(endpoint + route, {method:"POST", headers:{"content-type":"application/json", "x-api-key":apiKey}, body:content, signal:controller.signal});
+  const post = (route: string, content: string) => fetcher(endpoint + route, {method:"POST", redirect:"manual", headers:{"content-type":"application/json", "x-api-key":apiKey}, body:content, signal:controller.signal});
   try {
     let response: Response | undefined;
     try {
