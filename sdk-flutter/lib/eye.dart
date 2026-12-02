@@ -22,6 +22,7 @@ class HttpEyeTransport implements EyeTransport {
   @override
   Future<EyeResponse> post(String url, Map<String, dynamic> body, Map<String, String> headers) async {
     final request = await _client.postUrl(Uri.parse(url));
+    request.followRedirects = false;
     headers.forEach(request.headers.set);
     request.headers.contentType = ContentType.json;
     request.write(jsonEncode(body));

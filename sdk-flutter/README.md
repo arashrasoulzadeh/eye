@@ -34,3 +34,11 @@ In receipt-aware mode the default HTTP transport exposes Retry-After and the cli
 گزینه‌های `maxQueueBytes` (اندازه UTF-8 آرایه JSON رویدادها، بدون سربار فایل) و `maxEventAgeMs` سقف اختیاری حجم و عمر هستند؛ پیش‌فرض محدودیت تعداد قبلی حفظ می‌شود. رویداد جدید بیش از حد بزرگ بدون حذف رویدادهای موجود کنار گذاشته می‌شود و شمار حذف‌ها ثبت می‌شود. انقضا هنگام افزودن، بررسی و تخلیه صف، از جمله بین دسته‌ها، اعمال می‌شود و زمان‌سنج پس‌زمینه ندارد.
 
 در حالت بررسی رسید، مهلت Retry-After مشاهده‌شده ثبت می‌شود (ثانیه با سقف ۲۴ ساعت یا تاریخ HTTP). بررسی رسید پذیرش فعلی می‌تواند ادامه یابد؛ پذیرش بعدی حتی پس از بازکردن مجدد تا مهلت ثبت‌شده به تعویق می‌افتد و خطای `ReceiptRetryDeferredError` شامل `notBeforeMs` است. انتقال سفارشی باید فیلد اختیاری `EyeResponse.retryAfter` را فراهم کند. برنامه بازپخش پس از راه‌اندازی یا اتصال مجدد و تلاش دوباره را زمان‌بندی می‌کند. هر فایل صف تنها یک نویسنده فعال دارد و تضمین حجم دیسک، پاک‌سازی امن، fsync پوشه، تأخیر خودکار یا مهلت کلی درخواست وجود ندارد.
+
+### HTTP redirects
+
+The built-in HTTP transport rejects redirects for credentialed session, admission and receipt requests. Configure the final HTTPS API URL directly. A redirect is an error and does not remove unconfirmed events. Custom transports must enforce the same policy. Loopback JVM/Dart tests verify the transport policy; native-device network behavior still requires verification.
+
+### تغییر مسیر HTTP
+
+انتقال HTTP داخلی تغییر مسیر درخواست‌های نشست، پذیرش و رسید را رد می‌کند. نشانی نهایی HTTPS را مستقیم تنظیم کنید. تغییر مسیر خطا محسوب می‌شود و رویداد تأییدنشده را حذف نمی‌کند. انتقال سفارشی نیز باید همین سیاست را اجرا کند. آزمون‌های محلی JVM و Dart سیاست انتقال را بررسی می‌کنند؛ رفتار شبکه دستگاه واقعی هنوز نیازمند بررسی است.
