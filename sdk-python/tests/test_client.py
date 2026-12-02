@@ -51,7 +51,7 @@ class ClientTests(unittest.TestCase):
     import eye.client as module
     original = module._open_request
     module._open_request = lambda req: Response(b'{"ID":"s1"}')
-    self.addCleanup(setattr, module.request, "urlopen", original)
+    self.addCleanup(setattr, module, "_open_request", original)
     client = EyeClient("https://eye.test", "key", "tenant", str(tmp_path / "queue.sqlite"), max_queue_size=2)
     client.ensure_session()
     client.track("a"); client.track("b"); client.track("c")
