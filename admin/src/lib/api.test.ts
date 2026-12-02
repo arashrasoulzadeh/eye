@@ -22,6 +22,16 @@ describe("api client", () => {
     vi.restoreAllMocks();
   });
 
+  it("updates and deletes a saved view through its tenant-scoped item URL", async () => {
+    const view = { id: "view-1", tenant_id: "team & one", name: "Renamed", query: "{}" };
+    fetchMock.mockResolvedValueOnce(jsonResponse(view));
+    await expect(api.analytics.updateView("team & one", "view-1", "Renamed", "{}")).resolves.toEqual(view);
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/proxy/analytics/views/view-1?tenant_id=team%20%26%20one", expect.objectContaining({ method: "PUT", body: JSON.stringify({ name: "Renamed", query: "{}" }) }));
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 204, text: async () => "" } as Response);
+    await api.analytics.deleteView("team & one", "view-1");
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/proxy/analytics/views/view-1?tenant_id=team%20%26%20one", expect.objectContaining({ method: "DELETE" }));
+  });
+
   it("calls the proxy route with the given path", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse([{ ID: "t1", Name: "acme" }]));
     const tenants = await api.tenants.list();
