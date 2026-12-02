@@ -8,6 +8,7 @@ import java.net.URL
 internal fun postEyeJson(endpoint: String, apiKey: String, path: String, body: JSONObject, method: String, receipt: Boolean = false): EyeHttpResponse {
     val connection = (URL(endpoint.trimEnd('/') + path).openConnection() as HttpURLConnection)
     try {
+        connection.instanceFollowRedirects = false
         connection.requestMethod = method
         connection.connectTimeout = 10000
         connection.readTimeout = 10000
