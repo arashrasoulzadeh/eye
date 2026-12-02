@@ -1,5 +1,7 @@
 # Analytics System Plan — "eye"
 
+> Historical design intent, not the current implementation checklist. See [todo.md](todo.md) for all remaining work and proposed enhancements. Where this plan contains conflicting or superseded goals, resolve them explicitly before implementation.
+
 ## Goal
 Multiplatform, E2E-encrypted, live, high-throughput (>100k events/s) analytics with segmentation, low/zero memory footprint, API-only (no UI) for now.
 
