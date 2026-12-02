@@ -1,0 +1,70 @@
+name: SDK Receipt E2E
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "sdk-go/**"
+      - "web-sdk/**"
+      - "tests/web/**"
+      - "server/**"
+      - "internal/**"
+      - ".github/workflows/sdk-receipt-e2e.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  receipt-e2e:
+    name: Real API SDK Receipt E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: tests/web/package-lock.json
+      - run: go build -o "$RUNNER_TEMP/eye-sdk-server" ./server/cmd/server
+      - run: npm ci --prefix tests/web
+      - name: Run real-server contract tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/eye-sdk.XXXXXX")"
+          export EYE_ENV=production DB_DRIVER=sqlite DB_MIGRATION_MODE=startup
+          export PORT=18080 DB_PATH="$work/eye.db" SNAPSHOT_DIR="$work/snapshots" MODEL_REGISTRY_DIR="$work/models"
+          export ADMIN_KEY="ci-sdk-admin-$(openssl rand -hex 16)" API_KEY_SALT="ci-sdk-salt-$(openssl rand -hex 16)"
+          export EYE_SDK_E2E_URL=http://127.0.0.1:18080 EYE_SDK_E2E_ADMIN="$ADMIN_KEY"
+          export EYE_SDK_E2E_KEY="ci-sdk-key-$(openssl rand -hex 16)"
+          export EYE_SDK_E2E_FOREIGN_KEY="ci-sdk-foreign-$(openssl rand -hex 16)"
+          "$RUNNER_TEMP/eye-sdk-server" >"$work/server.log" 2>&1 &
+          server_pid=$!
+          cleanup() {
+            status=$?
+            kill "$server_pid" 2>/dev/null || true
+            wait "$server_pid" 2>/dev/null || true
+            if [ "$status" -ne 0 ]; then tail -n 100 "$work/server.log"; fi
+            rm -rf "$work"
+          }
+          trap cleanup EXIT
+          for i in $(seq 1 60); do
+            if curl -fsS "$EYE_SDK_E2E_URL/readyz" | jq -e '.status == "ready"' >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS "$EYE_SDK_E2E_URL/readyz" | jq -e '.status == "ready"' >/dev/null
+          tenant() {
+            jq -nc --arg name "$1" --arg key "$2" '{Name:$name,APIKey:$key}' |
+              curl -fsS -X POST "$EYE_SDK_E2E_URL/tenants" -H "x-admin-key: $ADMIN_KEY" -H 'content-type: application/json' --data-binary @- |
+              jq -er '.ID | select(type=="string" and length>0)'
+          }
+          EYE_SDK_E2E_TENANT="$(tenant sdk-primary "$EYE_SDK_E2E_KEY")"
+          EYE_SDK_E2E_FOREIGN_TENANT="$(tenant sdk-foreign "$EYE_SDK_E2E_FOREIGN_KEY")"
+          export EYE_SDK_E2E_TENANT EYE_SDK_E2E_FOREIGN_TENANT
+          (cd sdk-go && go test -run '^TestReceiptAgainstActualAPIServer$' -v -count=1 -timeout=90s)
+          (cd tests/web && npm test -- receipt-e2e.test.ts)
