@@ -11,6 +11,7 @@ on:
       - "tests/sdk-e2e/**"
       - "web-sdk/**"
       - "tests/web/**"
+      - "tests/browser/**"
       - "server/**"
       - "internal/**"
       - ".github/workflows/sdk-receipt-e2e.yml"
@@ -40,6 +41,12 @@ jobs:
       - run: npm run build --prefix sdk-node
       - run: go build -o "$RUNNER_TEMP/eye-sdk-server" ./server/cmd/server
       - run: npm ci --prefix tests/web
+      - run: npm ci --prefix web-sdk
+      - name: Bundle actual browser reload contract
+        run: |
+          web-sdk/node_modules/.bin/tsc --noEmit --strict --skipLibCheck --target ES2022 --module ESNext --moduleResolution bundler --lib ES2022,DOM tests/browser/real-api-reload.ts
+          web-sdk/node_modules/.bin/esbuild tests/browser/real-api-reload.ts --bundle --platform=browser --outfile="$RUNNER_TEMP/eye-real-browser.js"
+          google-chrome --version
       - name: Run real-server contract tests
         shell: bash
         run: |
@@ -81,4 +88,5 @@ jobs:
           node tests/sdk-e2e/node-restart.mjs second "$work"
           PYTHONPATH=sdk-python python tests/sdk-e2e/python-restart.py first "$work"
           PYTHONPATH=sdk-python python tests/sdk-e2e/python-restart.py second "$work"
-          python tests/sdk-e2e/verify-restarts.py "$work/node-original.json" "$work/python-original.json"
+          node tests/browser/run-real-api-reload.mjs "$RUNNER_TEMP/eye-real-browser.js" "$work/browser-original.json"
+          python tests/sdk-e2e/verify-restarts.py "$work/node-original.json" "$work/python-original.json" "$work/browser-original.json"
