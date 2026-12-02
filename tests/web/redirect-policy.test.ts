@@ -19,10 +19,10 @@ describe("credentialed redirect policy",()=>{
       const storage=new Map<string,string>();
       vi.stubGlobal("localStorage",{getItem:(k:string)=>storage.get(k)??null,setItem:(k:string,v:string)=>storage.set(k,v),removeItem:(k:string)=>storage.delete(k)});
       const c=new EyeClient({tenantId:"t",endpoint:"https://eye.test",apiKey:"fixture",batchSize:0,flushIntervalMs:0,receiptAwareFlush});
-      await expect(c.ensureSession()).rejects.toThrow();
+      await expect(c.ensureSession("https://eye.test","fixture")).rejects.toThrow();
       expect(storage.size).toBe(0);
       route="/ingest";
-      expect(await c.ensureSession()).toBe("s");
+      expect(await c.ensureSession("https://eye.test","fixture")).toBe("s");
       c.track("event");
       const original=JSON.stringify((c as any).buffer);
       await expect(c.flush()).rejects.toThrow();
@@ -41,7 +41,7 @@ describe("credentialed redirect policy",()=>{
     vi.stubGlobal("fetch",send);
     vi.stubGlobal("localStorage",{getItem:()=>null,setItem:()=>{},removeItem:()=>{}});
     const c=new EyeClient({tenantId:"t",endpoint:"https://eye.test",apiKey:"k",batchSize:0,flushIntervalMs:0});
-    await c.ensureSession();
+    await c.ensureSession("https://eye.test","fixture");
     c.track("a");
     const event=(c as any).buffer[0];
     if(mode==="serialization")event.payload.circular=event.payload;
