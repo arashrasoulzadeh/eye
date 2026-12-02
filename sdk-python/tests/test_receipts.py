@@ -145,3 +145,62 @@ class ReceiptTests(unittest.TestCase):
         legacy.clear_queue()
         c = self.client()
         self.assertEqual(c.diagnostics().queued_events, 0)
+
+    def test_queue_byte_limit_expiry_and_restart(self):
+        c = self.client(max_queue_bytes=600, max_event_age_ms=100)
+        with patch("eye.client.time.time", return_value=1.0), patch(
+                "eye.client.request.urlopen", return_value=Response({"ID": "s"})):
+            c.ensure_session()
+            c.track("small")
+            c.track("oversized", {"text": "界" * 1000})
+            self.assertEqual(c.diagnostics().queued_events, 1)
+            self.assertEqual(c.diagnostics().dropped_events, 1)
+            reopened = self.client(max_queue_bytes=600, max_event_age_ms=100)
+            self.assertEqual(reopened.diagnostics().queued_events, 1)
+            raw = reopened.db.execute("SELECT event FROM eye_events").fetchone()[0]
+            self.assertEqual(json.loads(raw)["event_name"], "small")
+        with patch("eye.client.time.time", return_value=1.1), patch(
+                "eye.client.request.urlopen") as send:
+            self.assertEqual(reopened.flush(), 0)
+            self.assertEqual(reopened.diagnostics().dropped_events, 2)
+            send.assert_not_called()
+
+    def test_queue_byte_limit_evicts_oldest_fitting_events(self):
+        c = self.client(max_queue_bytes=400)
+        with patch("eye.client.request.urlopen", return_value=Response({"ID": "s"})):
+            c.ensure_session()
+            for name in ("a", "b", "c"):
+                c.track(name, {"text": "x" * 100})
+        rows = [json.loads(row[0]) for row in c.db.execute("SELECT event FROM eye_events ORDER BY id")]
+        self.assertEqual([row["event_name"] for row in rows], ["c"])
+        self.assertEqual(c.diagnostics().dropped_events, 2)
+        self.assertLessEqual(len(json.dumps(rows, separators=(",", ":")).encode()), 400)
+
+    def test_retry_after_defers_future_admission_after_restart(self):
+        c = self.client()
+        with patch("eye.client.time.time", return_value=1000.0), patch(
+                "eye.client.request.urlopen", side_effect=[
+                    Response({"ID": "s"}),
+                    HTTPError("https://eye.test/ingest", 429, "busy", {"Retry-After": "60"}, None),
+                    Response({"admitted_event_ids": []}),
+                ]) as send:
+            c.ensure_session()
+            c.track("a")
+            with self.assertRaises(RuntimeError):
+                c.flush()
+            self.assertEqual(send.call_count, 3)
+        from eye import ReceiptRetryDeferredError
+        reopened = self.client()
+        with patch("eye.client.time.time", return_value=1001.0), patch(
+                "eye.client.request.urlopen") as send:
+            with self.assertRaises(ReceiptRetryDeferredError) as error:
+                reopened.flush()
+            self.assertEqual(error.exception.not_before_ms, 1060000)
+            self.assertEqual(reopened.diagnostics().queued_events, 1)
+            send.assert_not_called()
+
+    def test_invalid_optional_bounds(self):
+        for options in ({"max_queue_bytes": 1}, {"max_event_age_ms": 0},
+                        {"max_queue_bytes": True}, {"max_event_age_ms": 1.5}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                self.client(**options)
