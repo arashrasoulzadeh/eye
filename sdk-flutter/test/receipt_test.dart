@@ -91,6 +91,59 @@ Future<void> main() async {
     check(await nextFlush == 1, 'second flush count');
     check(jsonEncode(names) == '["first","second"]', 'overlap reordered events');
     check((await concurrent.diagnostics()).queuedEvents == 0, 'pending data');
+
+    // Optional logical byte and age limits must apply after reopening too.
+    var clock = 1000;
+    var quotaCalls = 0;
+    final quotaTransport = FakeTransport((url,body) async {
+      quotaCalls++;
+      return jsonResponse({'ID':'s4'});
+    });
+    EyeClient boundedClient() => EyeClient(
+      endpoint:'https://eye.test',apiKey:'key',tenantId:'t',
+      queuePath:'${directory.path}/bounded.json',receiptAwareFlush:true,
+      maxQueueBytes:600,maxEventAgeMs:100,transport:quotaTransport,nowMs:()=>clock);
+    final bounded = boundedClient();
+    await bounded.ensureSession();
+    await bounded.track('small');
+    await bounded.track('huge',payload:{'text':List.filled(1000,'界').join()});
+    final bounds = await bounded.diagnostics();
+    check(bounds.queuedEvents==1 && bounds.droppedEvents==1,'oversized event evicted fitting data');
+    final raw = jsonDecode(await File('${directory.path}/bounded.json').readAsString()) as Map;
+    check(raw['events'][0]['event_name']=='small','wrong quota survivor');
+    final boundedRestart = boundedClient();
+    check((await boundedRestart.diagnostics()).queuedEvents==1,'queue lost after restart');
+    clock=1100;
+    check(await boundedRestart.flush()==0,'expired event was sent');
+    check((await boundedRestart.diagnostics()).droppedEvents==2,'expired drop not counted');
+    check(quotaCalls==1,'expiry made network request');
+
+    var admissions = 0;
+    var retryClock = 1000;
+    final backpressure = FakeTransport((url,body) async {
+      if(url.endsWith('/sessions')) return jsonResponse({'ID':'s5'});
+      if(url.endsWith('/ingest/receipts')) return jsonResponse({});
+      admissions++;
+      return EyeResponse(429,'',retryAfter:'60');
+    });
+    EyeClient retryClient() => EyeClient(
+      endpoint:'https://eye.test',apiKey:'key',tenantId:'t',
+      queuePath:'${directory.path}/backpressure.json',receiptAwareFlush:true,
+      transport:backpressure,nowMs:()=>retryClock);
+    final retry = retryClient();
+    await retry.ensureSession();
+    await retry.track('a');
+    await rejects(retry.flush());
+    retryClock=2000;
+    final retryRestart=retryClient();
+    try {
+      await retryRestart.flush();
+      throw StateError('deferred admission succeeded');
+    } on ReceiptRetryDeferredError catch(error) {
+      check(error.notBeforeMs==61000,'wrong retry deadline');
+    }
+    check(admissions==1,'deferred admission reached server');
+    check((await retryRestart.diagnostics()).queuedEvents==1,'deferred queue lost');
   } finally {
     await directory.delete(recursive:true);
   }
