@@ -111,7 +111,7 @@ export class EyeClient {
   private readonly receiptAwareFlush: boolean;
   private readonly receiptMaxAttempts: number;
   private receiptNotBefore = 0;
-  private activeReceiptFlush?: { endpoint: string; apiKey: string; signal?: AbortSignal; promise: Promise<void> };
+  private activeFlush?: { endpoint: string; apiKey: string; signal?: AbortSignal; promise: Promise<void> };
 
   constructor(opts: EyeClientOptions) {
     this.tenantId = opts.tenantId;
@@ -232,12 +232,12 @@ export class EyeClient {
   async flush(endpointOverride?: string, apiKeyOverride?: string, signal?: AbortSignal) {
     const endpoint = endpointOverride ?? this.endpoint;
     const apiKey = apiKeyOverride ?? this.apiKey;
-    if (this.receiptAwareFlush && this.activeReceiptFlush) {
-      if (endpoint !== this.activeReceiptFlush.endpoint || (apiKey ?? "") !== this.activeReceiptFlush.apiKey) {
-        throw new Error("[eye] receipt-aware flush already active with different endpoint or key");
+    if (this.activeFlush) {
+      if (endpoint !== this.activeFlush.endpoint || (apiKey ?? "") !== this.activeFlush.apiKey) {
+        throw new Error("[eye] flush already active with different endpoint or key");
       }
-      if (signal && signal !== this.activeReceiptFlush.signal) throw new Error("[eye] receipt-aware flush already active with different cancellation signal");
-      return this.activeReceiptFlush.promise;
+      if (signal && signal !== this.activeFlush.signal) throw new Error("[eye] flush already active with different cancellation signal");
+      return this.activeFlush.promise;
     }
     if (!endpoint || !this.buffer.length) {
       if (this.debug) console.info("[eye] flush skipped", { endpoint, bufferLength: this.buffer.length });
@@ -247,16 +247,18 @@ export class EyeClient {
       throw new ReceiptRetryDeferredError(this.receiptNotBefore);
     }
     const events = this.buffer.splice(0);
-    if (this.receiptAwareFlush) {
-      const promise = this.flushWithReceipts(events, endpoint, apiKey ?? "", signal);
-      this.activeReceiptFlush = {endpoint, apiKey: apiKey ?? "", signal, promise};
-      try {
-        await promise;
-      } finally {
-        this.activeReceiptFlush = undefined;
-      }
-      return;
+    const promise = this.receiptAwareFlush
+      ? this.flushWithReceipts(events, endpoint, apiKey ?? "", signal)
+      : this.flushLegacy(events, endpoint, apiKey ?? "", signal);
+    this.activeFlush = {endpoint, apiKey: apiKey ?? "", signal, promise};
+    try {
+      await promise;
+    } finally {
+      this.activeFlush = undefined;
     }
+  }
+
+  private async flushLegacy(events: Event[], endpoint: string, apiKey: string, signal?: AbortSignal): Promise<void> {
     // The wire format the real /ingest endpoint expects is snake_case
     // (session_id, event_id, event_name, client_ts, payload, dims) — a
     // real, previously-unexercised mismatch with this class's internal
@@ -277,8 +279,9 @@ export class EyeClient {
       const response = await fetch(endpoint + "/ingest", {
         method: "POST",
         redirect: "manual",
-        headers: { "content-type": "application/json", "x-api-key": apiKey ?? "" },
+        headers: { "content-type": "application/json", "x-api-key": apiKey },
         body: JSON.stringify(body),
+        signal,
       });
       if (!response.ok) throw new Error("[eye] flush failed: HTTP " + response.status);
     } catch (error) {
