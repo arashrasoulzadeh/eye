@@ -11,7 +11,7 @@ async function rejects(work: Promise<unknown>, message: string) {
 async function run() {
   const endpoint = location.origin + "/api";
   const opts = { endpoint, apiKey:"test-key", tenantId:"tenant", queueKey:crypto.randomUUID(),
-    maxQueueBytes:1000, maxEventAgeMs:1000, maxBufferSize:10 };
+    maxQueueBytes:1000, maxEventAgeMs:60000, maxBufferSize:10 };
   let admissions: any[][] = [];
   let lookup = false;
   const originalFetch = window.fetch;
@@ -79,6 +79,7 @@ async function run() {
   } finally { window.fetch = originalFetch; }
 }
 
-run().then(()=>{document.body.dataset.result="pass";document.body.textContent="PASS";},error=>{
-  document.body.dataset.result="fail";document.body.textContent=String(error?.stack ?? error);
-});
+run().then(
+  ()=>fetch("/result",{method:"POST",body:JSON.stringify({ok:true})}),
+  error=>fetch("/result",{method:"POST",body:JSON.stringify({ok:false,error:String(error?.stack ?? error)})}),
+);
