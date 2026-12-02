@@ -308,3 +308,6 @@ export class EyeClient {
     this.buffer = combined.slice(Math.max(0, combined.length - this.maxBufferSize));
   }
 }
+
+export { DurableEyeClient } from "./durable-client";
+export type { DurableEyeClientOptions } from "./durable-client";

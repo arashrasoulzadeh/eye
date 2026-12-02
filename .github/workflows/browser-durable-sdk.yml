@@ -1,0 +1,39 @@
+name: Browser Durable SDK CI
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "web-sdk/**"
+      - "tests/browser/**"
+      - ".github/workflows/browser-durable-sdk.yml"
+  push:
+    branches: [main]
+    paths:
+      - "web-sdk/**"
+      - "tests/browser/**"
+      - ".github/workflows/browser-durable-sdk.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  browser-durable:
+    name: Browser Durable SDK Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web-sdk/package-lock.json
+      - run: npm ci
+        working-directory: web-sdk
+      - run: |
+          web-sdk/node_modules/.bin/tsc --noEmit --strict --skipLibCheck --target ES2022 --module ESNext --moduleResolution bundler --lib ES2022,DOM tests/browser/durable-queue.ts
+          web-sdk/node_modules/.bin/esbuild tests/browser/durable-queue.ts --bundle --platform=browser --outfile="$RUNNER_TEMP/eye-browser-test.js"
+          google-chrome --version
+          node tests/browser/run-durable-queue.mjs "$RUNNER_TEMP/eye-browser-test.js"
