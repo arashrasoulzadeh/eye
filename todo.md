@@ -6,7 +6,6 @@ Use TDD and the repository rules in [AGENTS.md](AGENTS.md) and [phases.md](phase
 
 ## P0 — SDK delivery reliability
 
-- [ ] Add opt-in receipt-aware flush to the TypeScript Web SDK and CDN wrapper, preserving unresolved IDs/content and legacy defaults; test partial admission, ambiguous transport errors, unavailable/malformed receipt responses, bounds and overlapping flushes.
 - [ ] Add bounded exponential backoff with jitter, cancellation, retry budgets and Retry-After handling for receipt-aware Go and Web SDKs; distinguish permanent errors and transient failures.
 - [ ] Add opt-in durable offline event storage (IndexedDB for web; appropriate bounded storage for native/server clients), with restart/reconnect replay, quota and expiry, explicit data deletion and unchanged event identities.
 - [ ] Verify and align receipt-aware behavior across existing Go, Web, Node, Python, Android, Swift, Flutter and React Native SDKs; implement only missing capabilities and use shared wire-contract tests.
@@ -24,7 +23,6 @@ Use TDD and the repository rules in [AGENTS.md](AGENTS.md) and [phases.md](phase
 - [ ] Reconcile documentation and deployed configuration for tenant scopes, migration mode, readiness, credential roles and production storage; test upgrades and rollback with mixed-version restrictions.
 - [ ] Review privacy defaults for identifiers, IP/user-agent collection, pseudonymization, erasure, retention and SDK automatic tracking; implement missing configurable controls and verify end-to-end deletion.
 - [ ] Audit repository and deployment secret handling, TLS, key rotation and authorization boundaries; verify no real secrets are tracked, and remediate any confirmed exposure without reproducing secret values.
-- [ ] Resolve obsolete open PR #26 by comparing its readiness/header protections with current main and closing or salvaging only genuinely missing changes.
 
 ## P1 — Measured scalability and operational quality
 
