@@ -74,6 +74,9 @@ fi
 pg_restore --exit-on-error --no-owner --no-acl --dbname="$target" "$BACKUP_FILE"
 if [[ -n "${DRILL_TIMESCALE_VERSION:-}" ]]; then
   psql -X --dbname="$target" -v ON_ERROR_STOP=1 -c 'SELECT public.timescaledb_post_restore()'
+  hypertable="$(psql -X --dbname="$target" -v ON_ERROR_STOP=1 -At -c "SELECT count(*) FROM timescaledb_information.hypertables WHERE hypertable_schema='public' AND hypertable_name='events'")"
+  [[ "$hypertable" == 1 ]] || { echo "restored events hypertable missing" >&2; exit 1; }
+  echo 'timescale_hypertable_verified=true'
 fi
 psql -X --dbname="$target" -v ON_ERROR_STOP=1 -At <<'SQL'
 SELECT json_build_object(
