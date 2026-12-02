@@ -870,6 +870,12 @@ func (s *UserIntelligenceService) Refresh(tenantID string, now time.Time) (int, 
 			if userID == "" {
 				userID = sessionUserIDs[session.ID]
 			}
+			// With metadata collection disabled, unrelated anonymous sessions
+			// must not collapse into one fingerprint. Explicit event/session
+			// user IDs still work.
+			if userID == "" && session.IP == "" && session.UserAgent == "" {
+				continue
+			}
 			key := session.IP + "\x00" + session.UserAgent
 			if userID != "" {
 				key = "user:" + userID

@@ -101,7 +101,9 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	geoIP, err := service.OpenGeoIP(cfg.GeoIPDatabasePath)
+	geoIPPath := cfg.GeoIPDatabasePath
+	if cfg.SessionDisableIP { geoIPPath = "" }
+	geoIP, err := service.OpenGeoIP(geoIPPath)
 	if err != nil {
 		logger.Error("geoip database open failed", "path", cfg.GeoIPDatabasePath, "err", err)
 		os.Exit(1)
@@ -180,7 +182,7 @@ func main() {
 	if cfg.DBDriver != "postgres" && cfg.DBDriver != "postgresql" && cfg.DBDriver != "timescale" {
 		setTenantContext = nil
 	}
-	sessionsHandler := &handler.SessionsHandler{DB: db, SetTenantContext: setTenantContext, GeoIP: geoIP, Intelligence: intelligenceSvc}
+	sessionsHandler := &handler.SessionsHandler{DB: db, SetTenantContext: setTenantContext, GeoIP: geoIP, Intelligence: intelligenceSvc, DisableIP: cfg.SessionDisableIP, DisableUserAgent: cfg.SessionDisableUserAgent, DisableDeviceInfo: cfg.SessionDisableDeviceInfo}
 	adminSessions := adminAuth(sessionsHandler)
 	createSession := handler.Audit(db, handler.TenantOrAdminAuth(cfg.AdminKey, verifyTenantKey, sessionsHandler))
 	mux.HandleFunc("/sessions", func(w http.ResponseWriter, r *http.Request) {

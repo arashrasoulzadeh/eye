@@ -251,3 +251,16 @@ func TestIngestDrainAdaptiveConfiguration(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionPrivacyConfiguration(t *testing.T) {
+	for _,flag:=range []string{"SESSION_DISABLE_IP","SESSION_DISABLE_USER_AGENT","SESSION_DISABLE_DEVICE_INFO"}{t.Setenv(flag,"true")}
+	cfg,err:=Load()
+	if err!=nil{t.Fatal(err)}
+	if !cfg.SessionDisableIP||!cfg.SessionDisableUserAgent||!cfg.SessionDisableDeviceInfo{t.Fatal("privacy configuration not loaded")}
+	for _,flag:=range []string{"SESSION_DISABLE_IP","SESSION_DISABLE_USER_AGENT","SESSION_DISABLE_DEVICE_INFO"}{t.Setenv(flag,"false")}
+	cfg,err=Load()
+	if err!=nil{t.Fatal(err)}
+	if cfg.SessionDisableIP||cfg.SessionDisableUserAgent||cfg.SessionDisableDeviceInfo{t.Fatal("legacy behavior not restored")}
+	t.Setenv("SESSION_DISABLE_IP","not-a-bool")
+	if _,err:=Load();err==nil{t.Fatal("invalid privacy configuration accepted")}
+}

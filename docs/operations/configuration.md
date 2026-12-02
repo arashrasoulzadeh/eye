@@ -35,3 +35,16 @@ Configuration struct keys and source defaults. All listed keys are explicitly bo
 ADMIN_KEY, API_KEY_SALT and DATABASE_URL support the _FILE suffix.
 
 An explicitly configured secret-file path that is unreadable or empty causes configuration loading to fail, rather than silently using an environment fallback or development default. Verify tenant isolation and the database role before enabling RLS.
+
+
+### Optional session metadata suppression
+
+| Environment variable | Helm `server` value | Default |
+|---|---|---|
+| `SESSION_DISABLE_IP` | `sessionDisableIP` | `false` |
+| `SESSION_DISABLE_USER_AGENT` | `sessionDisableUserAgent` | `false` |
+| `SESSION_DISABLE_DEVICE_INFO` | `sessionDisableDeviceInfo` | `false` |
+
+Set these independently to `true` to suppress the respective session columns on creation and clear them on subsequent explicit session updates (including attempts to supply replacement values). Disabling IP also suppresses IP-derived location and skips startup GeoIP lookup/backfill. These flags are deployment-wide, apply to the API server, and must be consistent across replicas; Compose forwards them to the server. Legacy collection remains enabled by default for compatibility. User intelligence does not combine sessions lacking any explicit user identity, IP or user agent into one synthetic user.
+
+These settings are not a historical purge or anonymization guarantee. Previously stored session rows not explicitly updated, intelligence snapshots, arbitrary event payload/dimensions, user IDs, free-form device metadata (unless separately disabled), upstream proxy/access logs, and backups are outside this control. Network infrastructure and request rate enforcement may still observe IP addresses. Review consent, automatic tracking, retention and deletion separately before deployment.

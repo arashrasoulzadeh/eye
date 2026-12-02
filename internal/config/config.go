@@ -41,6 +41,9 @@ type Config struct {
 	SMTPUser            string `mapstructure:"smtp_user"`
 	SMTPPassword        string `mapstructure:"smtp_password"`
 	OTLPEndpoint        string `mapstructure:"otlp_exporter_endpoint"`
+	SessionDisableIP bool `mapstructure:"session_disable_ip"`
+	SessionDisableUserAgent bool `mapstructure:"session_disable_user_agent"`
+	SessionDisableDeviceInfo bool `mapstructure:"session_disable_device_info"`
 	GeoIPDatabasePath   string `mapstructure:"geoip_database_path"`
 	ModelRegistryDir    string `mapstructure:"model_registry_dir"`
 }
@@ -96,6 +99,9 @@ func Load() (*Config, error) {
 		"smtp_user",
 		"smtp_password",
 		"otlp_exporter_endpoint",
+		"session_disable_ip",
+		"session_disable_user_agent",
+		"session_disable_device_info",
 		"geoip_database_path",
 		"model_registry_dir",
 	} {
@@ -115,6 +121,9 @@ func Load() (*Config, error) {
 	viper.SetDefault("ingest_drain_min_events", 0)
 	viper.SetDefault("ingest_drain_adaptive_max_events", 0)
 	viper.SetDefault("snapshot_dir", "./snapshots")
+	viper.SetDefault("session_disable_ip", false)
+	viper.SetDefault("session_disable_user_agent", false)
+	viper.SetDefault("session_disable_device_info", false)
 	viper.SetDefault("geoip_database_path", "")
 	viper.SetDefault("model_registry_dir", "./models")
 	viper.SetDefault("broker_stream", "eye-events")

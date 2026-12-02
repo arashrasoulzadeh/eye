@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/arashrasoulzadeh/eye/internal/handler"
+	"github.com/arashrasoulzadeh/eye/internal/model"
 )
 
 func TestSessionsHandlerCreateAndList(t *testing.T) {
@@ -103,5 +104,45 @@ func TestSessionsHandlerPrefersXForwardedForOverRemoteAddr(t *testing.T) {
 	}
 	if created.IP != "198.51.100.1" {
 		t.Errorf("expected the leftmost X-Forwarded-For entry, got %q", created.IP)
+	}
+}
+
+func TestSessionsHandlerPrivacyControlsOnCreateAndUpdate(t *testing.T) {
+	db:=newEventsTestDB(t)
+	for _,tc:=range []struct{name string;ip,ua,device bool}{
+		{"ip",true,false,false},{"ua",false,true,false},{"device",false,false,true},{"all",true,true,true},
+	}{
+		t.Run(tc.name,func(t *testing.T){
+			h:=&handler.SessionsHandler{DB:db,DisableIP:tc.ip,DisableUserAgent:tc.ua,DisableDeviceInfo:tc.device}
+			req:=httptest.NewRequest(http.MethodPost,"/sessions",strings.NewReader(`{"tenant_id":"t1","device":{"platform":"test-device"}}`))
+			req.Header.Set("X-Forwarded-For","198.51.100.1")
+			req.Header.Set("User-Agent","test-agent")
+			w:=httptest.NewRecorder()
+			h.ServeHTTP(w,req)
+			if w.Code!=200{t.Fatalf("create: %d %s",w.Code,w.Body.String())}
+			var created model.Session
+			if err:=json.NewDecoder(w.Body).Decode(&created);err!=nil{t.Fatal(err)}
+			check:=func(row model.Session,ip,ua,platform string){
+				t.Helper()
+				if tc.ip {if row.IP!=""||row.Country!=""||row.City!=""||row.Region!=""||row.Timezone!=""||row.Latitude!=0||row.Longitude!=0{t.Fatal("IP/location retained")}} else if row.IP!=ip {t.Fatalf("IP=%q want %q",row.IP,ip)}
+				if tc.ua {if row.UserAgent!=""{t.Fatal("UA retained")}} else if row.UserAgent!=ua{t.Fatalf("UA=%q want %q",row.UserAgent,ua)}
+				if tc.device {if row.DeviceInfo!="{}"{t.Fatal("device retained")}} else if !strings.Contains(row.DeviceInfo,platform){t.Fatal("device missing")}
+			}
+			check(created,"198.51.100.1","test-agent","test-device")
+			var persisted model.Session
+			if err:=db.First(&persisted,"id = ?",created.ID).Error;err!=nil{t.Fatal(err)}
+			check(persisted,"198.51.100.1","test-agent","test-device")
+			// A previously collected location/metadata must not survive an
+			// explicit update under the new suppression policy.
+			if err:=db.Model(&persisted).Updates(map[string]any{"country":"US","region":"X","city":"Y","latitude":1.0,"longitude":2.0,"timezone":"UTC","ip":"203.0.113.8","user_agent":"old","device_info":`{"old":true}`}).Error;err!=nil{t.Fatal(err)}
+			w=httptest.NewRecorder()
+			h.ServeHTTP(w,httptest.NewRequest(http.MethodPatch,"/sessions?session_id="+created.ID,strings.NewReader(`{"ip":"203.0.113.9","user_agent":"new-agent","device":{"platform":"new-device"}}`)))
+			if w.Code!=200{t.Fatalf("patch: %d %s",w.Code,w.Body.String())}
+			if err:=json.NewDecoder(w.Body).Decode(&created);err!=nil{t.Fatal(err)}
+			check(created,"203.0.113.9","new-agent","new-device")
+			persisted=model.Session{}
+			if err:=db.First(&persisted,"id = ?",created.ID).Error;err!=nil{t.Fatal(err)}
+			check(persisted,"203.0.113.9","new-agent","new-device")
+		})
 	}
 }

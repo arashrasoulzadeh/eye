@@ -36,6 +36,12 @@ spec:
               value: {{ .Values.server.materializedQuotaUsage | quote }}
             - name: ENABLE_POSTGRES_RLS
               value: {{ .Values.server.enablePostgresRLS | quote }}
+            - name: SESSION_DISABLE_IP
+              value: {{ .Values.server.sessionDisableIP | quote }}
+            - name: SESSION_DISABLE_USER_AGENT
+              value: {{ .Values.server.sessionDisableUserAgent | quote }}
+            - name: SESSION_DISABLE_DEVICE_INFO
+              value: {{ .Values.server.sessionDisableDeviceInfo | quote }}
             - name: BROKER_URL
               value: {{ if .Values.dependencies.redis.enabled }}"redis://{{ include "eye.fullname" . }}-redis:6379"{{ else }}""{{ end }}
             - name: DEAD_LETTER_NOTIFY_URL
