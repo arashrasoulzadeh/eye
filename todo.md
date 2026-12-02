@@ -6,7 +6,6 @@ Use TDD and the repository rules in [AGENTS.md](AGENTS.md) and [phases.md](phase
 
 ## P0 — SDK delivery reliability
 
-- [ ] Add bounded exponential backoff with jitter, cancellation, retry budgets and Retry-After handling for receipt-aware Go and Web SDKs; distinguish permanent errors and transient failures.
 - [ ] Add opt-in durable offline event storage (IndexedDB for web; appropriate bounded storage for native/server clients), with restart/reconnect replay, quota and expiry, explicit data deletion and unchanged event identities.
 - [ ] Verify and align receipt-aware behavior across existing Go, Web, Node, Python, Android, Swift, Flutter and React Native SDKs; implement only missing capabilities and use shared wire-contract tests.
 - [ ] Add cross-SDK end-to-end tests against the actual API server for partial admission, disconnects, process/page restarts, receipt expiry and tenant/session isolation; document best-effort delivery and buffer eviction.
@@ -51,7 +50,6 @@ Use TDD and the repository rules in [AGENTS.md](AGENTS.md) and [phases.md](phase
 
 - [ ] Add richer user journey/path exploration on top of existing sessions, users and funnels, with branching paths and drop-off analysis.
 - [ ] Extend existing cohorts, segmentation and reports with reusable calculated metrics and advanced filters; avoid duplicating current funnel/retention functionality.
-- [ ] Verify saved analytics view update/delete route reachability (documented mux subpath concern); fix and add API/UI regression tests if missing.
 - [ ] Add customizable dashboards and saved report sharing with tenant-scoped access controls where not already implemented.
 - [ ] Add scheduled reports and exports (CSV/JSON and warehouse destinations), with tenant authorization, retry handling and retention.
 - [ ] Improve full-text event search where needed, using bounded queries and tenant isolation.
