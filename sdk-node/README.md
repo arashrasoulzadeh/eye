@@ -41,3 +41,11 @@ Receipt-aware mode records observed transient Retry-After deadlines (delta secon
 گزینه‌های `maxQueueBytes` (اندازه UTF-8 آرایه JSON رویدادها، بدون سربار فایل) و `maxEventAgeMs` سقف اختیاری حجم و عمر هستند. پیش‌فرض محدودیت تعداد قبلی حفظ می‌شود. رویداد جدید بیش از حد بزرگ بدون حذف رویدادهای موجود کنار گذاشته می‌شود و شمار حذف‌ها ثبت می‌شود. انقضا هنگام افزودن، بررسی و تخلیه صف اعمال می‌شود، نه با زمان‌سنج پس‌زمینه.
 
 در حالت بررسی رسید، مهلت Retry-After مشاهده‌شده ثبت می‌شود (ثانیه با سقف ۲۴ ساعت یا تاریخ HTTP). بررسی رسید پذیرش فعلی می‌تواند ادامه یابد. پذیرش بعدی حتی پس از بازکردن مجدد تا مهلت ثبت‌شده به تعویق می‌افتد و خطای `ReceiptRetryDeferredError` شامل `notBefore` بر حسب میلی‌ثانیه است. زمان‌بندی تلاش مجدد بر عهده برنامه است. هر فایل صف همچنان تنها یک نویسنده فعال دارد و این محدودیت‌ها تضمین حجم دیسک، پاک‌سازی امن یا قطع برق نیستند.
+
+### Credentialed redirects
+
+Session, admission and receipt requests use Fetch's `redirect: "manual"` policy and treat redirect responses as failures, retaining unresolved queued events. Configure the final HTTPS API URL directly. Custom fetch implementations must honor this policy; React Native networking implementations may not support it consistently, so use a trusted transport that rejects redirects and verify it on the target platform. These tests verify the requested policy and handling, not native network enforcement.
+
+### تغییر مسیر درخواست‌های احراز هویت‌شده
+
+درخواست نشست، پذیرش و رسید از سیاست `redirect: "manual"` استفاده می‌کنند و پاسخ تغییر مسیر را خطا می‌دانند؛ داده تأییدنشده در صف باقی می‌ماند. نشانی نهایی HTTPS را مستقیم تنظیم کنید. انتقال سفارشی باید سیاست را رعایت کند؛ پیاده‌سازی شبکه React Native ممکن است آن را به‌طور کامل پشتیبانی نکند، بنابراین انتقال معتبر با رد تغییر مسیر را روی دستگاه هدف بررسی کنید. آزمون‌ها سیاست درخواست و پردازش پاسخ را می‌سنجند، نه اجرای شبکه بومی.
