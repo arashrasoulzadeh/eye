@@ -1,11 +1,31 @@
 # PostgreSQL backups
 
-`postgres-backup.sh` creates custom-format dumps, writes a SHA-256 sidecar, and removes dumps older than `BACKUP_RETENTION_DAYS` (14 by default).
+`postgres-backup.sh` creates custom-format dumps, writes a SHA-256 sidecar, and removes local dumps older than `BACKUP_RETENTION_DAYS` (14 by default).
 
-Set `BACKUP_S3_URI=s3://bucket/eye-backups` to upload both files using the AWS CLI and its standard credentials/environment configuration. S3-compatible endpoints can be configured with the normal AWS CLI endpoint options.
+Set `BACKUP_S3_URI=s3://bucket/eye-backups` to upload both files using the AWS CLI and its standard credentials/environment configuration. S3-compatible endpoints can use normal AWS CLI endpoint options. A backup PVC by itself is not independent object storage.
 
-`restore-drill.sh` verifies the checksum, restores into the separate `DRILL_DATABASE_URL`, checks that the schema is readable, and drops only that drill database on exit.
+## Isolated restore drill
 
-Required tools: `pg_dump`, `pg_restore`, `createdb`, `dropdb`, and `psql`.
+Use a **dedicated disposable PostgreSQL server**, never production. The drill credential must be allowed to create and drop databases on that server. Set `DRILL_DATABASE_URL` to its `/postgres` maintenance database using a PostgreSQL URI, not an existing application database. Only explicit TLS/certificate, application-name and connection-timeout query parameters are accepted. Use verified TLS for a remote server and trusted dumps from the controlled backup pipeline.
 
-The monthly `.github/workflows/restore-drill.yml` workflow uses the same script against `EYE_DRILL_DATABASE_URL`; configure the database and object-storage secrets before enabling it.
+```sh
+BACKUP_FILE=/tmp/eye-backup/eye.dump \
+DRILL_DATABASE_URL="$ISOLATED_MAINTENANCE_URL" \
+bash deploy/backup/restore-drill.sh
+```
+
+A matching `.sha256` sidecar is mandatory. The script hashes the downloaded dump itself, irrespective of the original path recorded in the sidecar. It creates a randomly named fresh database, checks the connected database name, restores without cleaning an existing database or applying source owners/ACLs, and drops only the freshly created database on exit. A failed database creation cannot trigger a drop. An abrupt runner termination may leave the randomly named drill database for manual cleanup on the isolated server.
+
+The result includes counts of tenants, sessions, events, pending events, receipts and aggregates, plus summed aggregate counts and pending quota bytes. `restore_elapsed_seconds` measures database creation, restore and readback, not full service RTO. Compare counts to an independently captured backup-consistent baseline; the script does not prove all rows match a production snapshot or measure RPO. This generic PostgreSQL drill does not yet support TimescaleDB extension-specific restore procedures.
+
+Required tools: Python 3, `pg_dump`, `pg_restore`, `createdb`, `dropdb` and `psql`. Choose a compatible PostgreSQL client and server version for the dump.
+
+The monthly workflow requires `EYE_DRILL_DATABASE_URL`, object-storage access credentials and `EYE_LATEST_BACKUP_URI` (or manual backup URI). It downloads both objects, requires the checksum and does not receive production database credentials. Configure independent storage, restrict credentials to the dedicated drill environment, and verify an actual scheduled run before claiming recovery readiness. The PR workflow uses only a disposable PostgreSQL fixture with synthetic rows and no production credentials.
+
+## فارسی
+
+اسکریپت پشتیبان فایل PostgreSQL و SHA-256 آن را ایجاد می‌کند و در صورت تنظیم `BACKUP_S3_URI` هر دو را در ذخیره‌سازی شیء بارگذاری می‌کند. PVC به‌تنهایی ذخیره مستقل محسوب نمی‌شود.
+
+برای تمرین بازیابی فقط از سرور PostgreSQL مجزا و موقت استفاده کنید، نه سرور تولید. مقدار `DRILL_DATABASE_URL` باید URI پایگاه نگهداری `/postgres` آن سرور باشد. فایل checksum الزامی است و محتوای فایل دانلودشده مستقل از مسیر قدیمی بررسی می‌شود. اسکریپت پایگاه جدید با نام تصادفی می‌سازد، نام مقصد را بررسی می‌کند و فقط همان پایگاه جدید را در پایان حذف می‌کند. اگر ساخت پایگاه ناموفق باشد هیچ پایگاهی حذف نمی‌شود. در توقف ناگهانی ممکن است پاک‌سازی دستی لازم باشد.
+
+نتیجه شامل تعداد تنانت، نشست، رویداد، رویداد در انتظار، رسید و تجمیع، مجموع تجمیع و حجم سهمیه صف است. زمان گزارش‌شده فقط ساخت، بازیابی و خواندن داده را پوشش می‌دهد، نه RTO کامل خدمت. برای اثبات صحت داده باید با مبنای مستقل هم‌زمان با پشتیبان مقایسه شود؛ RPO اندازه‌گیری نشده است. بازیابی ویژه افزونه TimescaleDB هنوز پشتیبانی نشده است. نسخه سازگار ابزارهای PostgreSQL و Python 3 لازم است. گردش‌کار ماهانه به اطلاعات دسترسی محدود سرور تمرین و ذخیره مستقل نیاز دارد و تا اجرای واقعی نباید آمادگی تولید ادعا شود. آزمون PR تنها داده مصنوعی در PostgreSQL موقت را بررسی می‌کند.

@@ -1,0 +1,91 @@
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).resolve().parents[2] / "deploy/backup/restore-drill.sh"
+
+class RestoreDrillSafety(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.dump = self.root / "downloaded.dump"
+        self.dump.write_bytes(b"fixture")
+        self.log = self.root / "commands.jsonl"
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        stub = """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+from urllib.parse import urlsplit
+name = Path(sys.argv[0]).name
+with open(os.environ["DRILL_TEST_LOG"],"a") as out:
+    out.write(json.dumps([name,*sys.argv[1:]])+"\\n")
+if name=="createdb" and os.getenv("FAIL_CREATE"):
+    sys.exit(1)
+if name=="pg_restore" and os.getenv("FAIL_RESTORE"):
+    sys.exit(1)
+if name=="psql":
+    if "SELECT current_database()" in sys.argv:
+        url=next(arg.split("=",1)[1] for arg in sys.argv if arg.startswith("--dbname="))
+        print(urlsplit(url).path[1:])
+    else:
+        print(json.dumps({"tenants":2,"sessions":3,"events":4,"pending_stream_events":1,"ingest_receipts":5,"aggregate_counts":2}))
+"""
+        for name in ("createdb","dropdb","pg_restore","psql"):
+            path = bin_dir / name
+            path.write_text(stub)
+            path.chmod(0o755)
+        self.env = dict(os.environ, PATH=str(bin_dir)+os.pathsep+os.environ["PATH"],
+                        DRILL_DATABASE_URL="postgresql://drill:example@isolated.test/postgres?sslmode=require",
+                        BACKUP_FILE=str(self.dump), DRILL_TEST_LOG=str(self.log))
+    def checksum(self, digest=None):
+        value = digest or hashlib.sha256(self.dump.read_bytes()).hexdigest()
+        Path(str(self.dump)+".sha256").write_text(value+"  /old/backup/location/eye.dump\n")
+    def run_drill(self, **overrides):
+        return subprocess.run(["bash",str(SCRIPT)],env={**self.env,**overrides},text=True,capture_output=True)
+    def commands(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+    def test_missing_and_invalid_checksum_fail_before_database_access(self):
+        self.assertNotEqual(self.run_drill().returncode,0)
+        self.checksum("0"*64)
+        self.assertNotEqual(self.run_drill().returncode,0)
+        self.assertEqual(self.commands(),[])
+    def test_relocated_checksum_and_fresh_database(self):
+        self.checksum()
+        result=self.run_drill()
+        self.assertEqual(result.returncode,0,result.stderr)
+        commands=self.commands()
+        self.assertEqual([x[0] for x in commands],["createdb","psql","pg_restore","psql","dropdb"])
+        name=commands[0][-1]
+        self.assertRegex(name,r"^eye_drill_[0-9a-f]{32}$")
+        self.assertEqual(commands[-1][-1],name)
+        self.assertTrue(any("/"+name+"?" in arg for arg in commands[2]))
+        self.assertNotIn("--clean",commands[2])
+        self.assertIn("restore_elapsed_seconds=",result.stdout)
+        self.assertNotIn("example@",result.stdout)
+    def test_no_drop_if_creation_failed(self):
+        self.checksum()
+        self.assertNotEqual(self.run_drill(FAIL_CREATE="1").returncode,0)
+        self.assertEqual([x[0] for x in self.commands()],["createdb"])
+    def test_cleanup_if_restore_fails(self):
+        self.checksum()
+        self.assertNotEqual(self.run_drill(FAIL_RESTORE="1").returncode,0)
+        commands=self.commands()
+        self.assertEqual(commands[-1][0],"dropdb")
+        self.assertEqual(commands[-1][-1],commands[0][-1])
+    def test_reject_unsafe_connection_overrides(self):
+        self.checksum()
+        for url in ("postgresql://drill@isolated.test/live",
+                    "postgresql://drill@isolated.test/postgres?dbname=live",
+                    "postgresql://drill@isolated.test/postgres?service=live",
+                    "postgresql://drill@isolated.test/postgres?options=-csearch_path=evil"):
+            self.assertNotEqual(self.run_drill(DRILL_DATABASE_URL=url).returncode,0)
+        self.assertEqual(self.commands(),[])
+
+if __name__=="__main__":
+    unittest.main()
