@@ -1,0 +1,51 @@
+name: Mobile SDK Receipt E2E
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "sdk-flutter/**"
+      - "sdk-react-native/**"
+      - "tests/sdk-e2e/**"
+      - "server/**"
+      - "internal/**"
+      - ".github/workflows/mobile-sdk-receipt-e2e.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  mobile-restart:
+    name: Real API Dart and React Native Restart
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web-sdk/package-lock.json
+      - uses: dart-lang/setup-dart@v1
+      - run: npm ci --prefix web-sdk
+      - run: dart pub get
+        working-directory: sdk-flutter
+      - run: dart analyze
+        working-directory: sdk-flutter
+      - name: Build server and test harness
+        run: |
+          go build -o "$RUNNER_TEMP/eye-native-server" ./server/cmd/server
+          web-sdk/node_modules/.bin/esbuild tests/sdk-e2e/react-native-restart.ts --bundle --platform=node --format=esm --outfile="$RUNNER_TEMP/eye-rn-restart.mjs"
+      - name: Real API process restart and reconciliation
+        run: |
+          bash tests/sdk-e2e/run-with-api.sh "$RUNNER_TEMP/eye-native-server" bash -ec '
+            node "$RUNNER_TEMP/eye-rn-restart.mjs" first "$EYE_SDK_E2E_WORK"
+            node "$RUNNER_TEMP/eye-rn-restart.mjs" second "$EYE_SDK_E2E_WORK"
+            (cd sdk-flutter && dart run test/real_api_restart.dart first "$EYE_SDK_E2E_WORK")
+            (cd sdk-flutter && dart run test/real_api_restart.dart second "$EYE_SDK_E2E_WORK")
+            python3 tests/sdk-e2e/verify-restarts.py "$EYE_SDK_E2E_WORK/react-native-original.json" "$EYE_SDK_E2E_WORK/flutter-original.json"
+          '
