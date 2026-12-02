@@ -15,7 +15,7 @@ function bodyOf(call:any[]) { return JSON.parse(call[1].body).events; }
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("receipt retry coordination", () => {
-  it.each([[200,{admitted_event_ids:[]}],[200,{}],[404,{}]])(
+  it.each<[number, unknown]>([[200,{admitted_event_ids:[]}],[200,{}],[404,{}]])(
     "retains advisory deadline even after lookup %s / %j", async (status, result) => {
       const fetcher = vi.fn().mockResolvedValueOnce(response(429,{}, "120"))
         .mockResolvedValueOnce(response(status,result))
