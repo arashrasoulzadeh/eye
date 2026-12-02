@@ -1,6 +1,6 @@
 # Eye — remaining work
 
-Canonical actionable backlog. Completed items are omitted; implementation history is in merged PRs and Git history. Reconciled against main through PR #74 (December 2, 2026), the historical PLAN.md, the completed phases.md checklist, documented limitations, and the proposed roadmap. Priorities are proposed, not release dates or guarantees.
+Canonical actionable backlog. Completed items are omitted; implementation history is in merged PRs and Git history. Originally reconciled against main through PR #74 (December 2, 2026), the historical PLAN.md, the completed phases.md checklist, documented limitations, and the proposed roadmap. Priorities are proposed, not release dates or guarantees.
 
 Use TDD and the repository rules in [AGENTS.md](AGENTS.md) and [phases.md](phases.md). Before implementing, verify current behavior and avoid duplicating existing functionality. For each task, add appropriate tests, run required checks, commit and push, merge only when validated, then remove the completed checkbox. Keep confirmed gaps distinct from proposed enhancements and design decisions.
 
@@ -13,7 +13,6 @@ Use TDD and the repository rules in [AGENTS.md](AGENTS.md) and [phases.md](phase
 
 ## P0 — Deployment, security and recovery
 
-- [ ] Validate actual PostgreSQL primary loss and standby promotion (not merely restart of one container); exercise reconnect, durable receipt consistency, queue recovery and exact quota/aggregate totals.
 - [ ] Enable and verify existing scheduled PostgreSQL backup/restore drills with isolated targets and independent object storage; add representative data reconciliation and measured recovery time/point objectives, including pending events, receipts and quota state.
 - [ ] Validate Kubernetes/Helm multi-replica deployment with external PostgreSQL, separate runtime/ingest credentials, gRPC service exposure, readiness, rolling updates, graceful shutdown, pod disruption and replacement discovery.
 - [ ] Validate redundant load-balancer failover and production service discovery; test loss of an active proxy without relying on transparent migration of existing TCP streams.
