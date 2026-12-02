@@ -48,16 +48,19 @@ const DEFAULTS = {
   flushIntervalMs: 5000,
 };
 
-function browserStorage(): Storage | undefined {
-  if (
-    typeof localStorage === "undefined" ||
-    typeof localStorage.getItem !== "function" ||
-    typeof localStorage.setItem !== "function" ||
-    typeof localStorage.removeItem !== "function"
-  ) {
-    return undefined;
-  }
-  return localStorage;
+// Legacy storage is best-effort: browsers can deny access or exhaust quota.
+function readSession(key: string): string | null {
+  try {
+    const value = localStorage.getItem(key);
+    return typeof value === "string" && value.trim() ? value : null;
+  } catch { return null; }
+}
+
+function persistSession(key: string, value: string | null): void {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch { /* session remains usable in memory */ }
 }
 
 /**
@@ -125,7 +128,7 @@ export class EyeClient {
     this.receiptAwareFlush = opts.receiptAwareFlush ?? false;
     const attempts = opts.receiptMaxAttempts ?? 1;
     this.receiptMaxAttempts = Number.isFinite(attempts) ? Math.min(5, Math.max(1, Math.trunc(attempts))) : 1;
-    this.sessionId = browserStorage()?.getItem(this.storageKey) ?? null;
+    this.sessionId = readSession(this.storageKey);
     if (this.debug) console.info("[eye] client created", { tenantId: this.tenantId, sessionId: this.sessionId });
 
     if (this.flushIntervalMs > 0 && typeof setInterval !== "undefined") {
@@ -155,7 +158,7 @@ export class EyeClient {
   async ensureSession(endpoint: string, apiKey: string, opts?: { forceNew?: boolean }) {
     if (opts?.forceNew) {
       this.sessionId = null;
-      browserStorage()?.removeItem(this.storageKey);
+      persistSession(this.storageKey, null);
     }
     if (this.sessionId) return this.sessionId;
     const res = await fetch(endpoint + "/sessions", {
@@ -175,7 +178,7 @@ export class EyeClient {
       throw new Error("[eye] session creation returned no id");
     }
     this.sessionId = sessionId;
-    browserStorage()?.setItem(this.storageKey, sessionId);
+    persistSession(this.storageKey, sessionId);
     if (this.debug) console.info("[eye] session established", this.sessionId);
     return this.sessionId!;
   }
