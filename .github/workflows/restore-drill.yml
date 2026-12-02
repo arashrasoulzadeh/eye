@@ -12,6 +12,7 @@ on:
     paths:
       - "deploy/backup/**"
       - "tests/deploy/test_restore_drill.py"
+      - "tests/deploy/test_backup_publication.py"
       - ".github/workflows/restore-drill.yml"
   schedule:
     - cron: "0 4 1 * *"
@@ -67,6 +68,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 tests/deploy/test_restore_drill.py
+      - run: python3 tests/deploy/test_backup_publication.py
       - name: Restore and reconcile disposable PostgreSQL fixture
         shell: bash
         run: |
