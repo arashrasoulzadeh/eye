@@ -33,6 +33,8 @@ if name=="psql":
     if "SELECT current_database()" in sys.argv:
         url=next(arg.split("=",1)[1] for arg in sys.argv if arg.startswith("--dbname="))
         print(urlsplit(url).path[1:])
+    elif any("timescaledb_information.hypertables" in arg for arg in sys.argv):
+        print("1")
     else:
         print(json.dumps({"tenants":2,"sessions":3,"events":4,"pending_stream_events":1,"ingest_receipts":5,"aggregate_counts":2}))
 """
@@ -83,7 +85,7 @@ if name=="psql":
         result=self.run_drill(DRILL_TIMESCALE_VERSION="2.19.3")
         self.assertEqual(result.returncode,0,result.stderr)
         commands=self.commands()
-        self.assertEqual([x[0] for x in commands],["createdb","psql","psql","psql","pg_restore","psql","psql","dropdb"])
+        self.assertEqual([x[0] for x in commands],["createdb","psql","psql","psql","pg_restore","psql","psql","psql","dropdb"])
         self.assertIn("CREATE EXTENSION IF NOT EXISTS timescaledb VERSION '2.19.3'",commands[2])
         self.assertIn("SELECT public.timescaledb_pre_restore()",commands[3])
         self.assertIn("SELECT public.timescaledb_post_restore()",commands[5])
