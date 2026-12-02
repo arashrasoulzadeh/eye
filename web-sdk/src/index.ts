@@ -168,8 +168,12 @@ export class EyeClient {
     // (capitalized `ID`, no json tags, since the admin UI also depends on
     // that exact shape). Accept both so this also keeps working against
     // any future/mocked `{ session_id }` response shape.
-    this.sessionId = data.session_id ?? data.ID ?? data.id;
-    browserStorage()?.setItem(this.storageKey, this.sessionId!);
+    const sessionId = data?.session_id ?? data?.ID ?? data?.id;
+    if (typeof sessionId !== "string" || !sessionId.trim()) {
+      throw new Error("[eye] session creation returned no id");
+    }
+    this.sessionId = sessionId;
+    browserStorage()?.setItem(this.storageKey, sessionId);
     if (this.debug) console.info("[eye] session established", this.sessionId);
     return this.sessionId!;
   }
