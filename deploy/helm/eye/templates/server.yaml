@@ -1,4 +1,5 @@
 {{- include "eye.validateDatabase" . }}
+{{- include "eye.validateAuth" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -17,9 +18,9 @@ spec:
           ports: [{ name: http, containerPort: 8080 }, { name: grpc, containerPort: 50052 }]
           env:
             - name: ADMIN_KEY
-              valueFrom: { secretKeyRef: { name: {{ include "eye.fullname" . }}, key: ADMIN_KEY } }
+              valueFrom: { secretKeyRef: { name: {{ include "eye.authSecret" . | quote }}, key: ADMIN_KEY } }
             - name: API_KEY_SALT
-              valueFrom: { secretKeyRef: { name: {{ include "eye.fullname" . }}, key: API_KEY_SALT } }
+              valueFrom: { secretKeyRef: { name: {{ include "eye.authSecret" . | quote }}, key: API_KEY_SALT } }
             - name: DATABASE_URL
               valueFrom: { secretKeyRef: { name: {{ include "eye.databaseSecret" . | quote }}, key: DATABASE_URL } }
             - name: INGEST_DATABASE_URL
