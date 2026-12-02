@@ -13,7 +13,7 @@ spec:
           ports: [{ name: http, containerPort: 3000 }]
           env:
             - name: ADMIN_API_KEY
-              valueFrom: { secretKeyRef: { name: {{ include "eye.fullname" . }}, key: ADMIN_KEY } }
+              valueFrom: { secretKeyRef: { name: {{ include "eye.authSecret" . | quote }}, key: ADMIN_KEY } }
             - name: BACKEND_URL
               value: http://{{ include "eye.fullname" . }}-server:8080
 ---
