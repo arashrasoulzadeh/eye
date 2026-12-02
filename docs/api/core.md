@@ -12,6 +12,8 @@ POST /sessions uses tenant credentials and accepts required tenant_id plus optio
 
 POST /ingest or /ingest/stream uses tenant credentials and an events array. Response contains accepted and rejected counts; rejected includes sampled-out events. HTTP 429 indicates rate limiting.
 
+On the API server, append `?sampling_details=1` to either ingestion route to request two additional response fields: `sampled` (number of attempts dropped by adaptive sampling) and `sampled_indices` (zero-based positions in the original `events` array, in ascending order; empty array if none). `sampled` is already included in `rejected`; do not add it again. For example, `{"accepted":1,"rejected":2,"sampled":1,"sampled_indices":[1]}` means one of three attempts was sampled out before service admission, and another was rejected by the service. This does not identify which unsampled event was rejected, distinguish duplicates from other service rejections, or establish that a sampled-out event ID was never admitted on an earlier attempt. It is not a receipt lookup or a guarantee of persistence. Older servers and the separate collector may omit these optional fields; clients must treat absence as unknown rather than zero. HTTP errors retain their existing contract.
+
 ## Query
 
 GET /query uses admin authentication. Parameters: tenant_id, session_id, event_name, dims_contains, sort, from_ts, to_ts, limit, offset and cursor. Default limit is 100. page=true returns items, total, limit and offset; otherwise an array, with X-Next-Cursor when available.

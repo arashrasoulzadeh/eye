@@ -82,14 +82,24 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	events := body.Events
+	// Opt-in diagnostics preserve the existing two-field response by default.
+	// Indices refer to the original request, not the filtered service batch.
+	details := r.URL.Query().Get("sampling_details") == "1"
+	var sampledIndices []int
+	if details {
+		sampledIndices = make([]int, 0)
+	}
 	sampled := 0
 	if h.Sampler != nil {
 		kept := make([]map[string]any, 0, len(events))
-		for _, e := range events {
+		for i, e := range events {
 			if h.Sampler.Accept() {
 				kept = append(kept, e)
 			} else {
 				sampled++
+				if details {
+					sampledIndices = append(sampledIndices, i)
+				}
 			}
 		}
 		events = kept
@@ -111,5 +121,14 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		metrics.IngestTotal.WithLabelValues("sampled").Add(float64(sampled))
 	}
 	metrics.IngestLatency.Observe(time.Since(start).Seconds())
+	if details {
+		json.NewEncoder(w).Encode(struct {
+			Accepted int `json:"accepted"`
+			Rejected int `json:"rejected"`
+			Sampled int `json:"sampled"`
+			SampledIndices []int `json:"sampled_indices"`
+		}{a, rej + sampled, sampled, sampledIndices})
+		return
+	}
 	json.NewEncoder(w).Encode(map[string]int{"accepted": a, "rejected": rej + sampled})
 }
