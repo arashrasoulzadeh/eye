@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 from http.client import HTTPException
 import json
 import sqlite3
@@ -14,6 +16,12 @@ _RECEIPT_BYTES = 64 * 1024
 _TRANSIENT_STATUS = {408, 429, 500, 502, 503, 504}
 
 
+class ReceiptRetryDeferredError(RuntimeError):
+    def __init__(self, not_before_ms: int):
+        self.not_before_ms = not_before_ms
+        super().__init__(f"receipt admission deferred until epoch ms {not_before_ms}")
+
+
 @dataclass(frozen=True)
 class Diagnostics:
     tenant_id: str
@@ -22,18 +30,25 @@ class Diagnostics:
     dropped_events: int
     last_flush_at: int | None
     last_error: str | None
+    receipt_not_before_ms: int | None = None
 
 
 class EyeClient:
     """Small Python client with SQLite-backed, retry-safe event delivery."""
 
-    def __init__(self, endpoint: str, api_key: str, tenant_id: str, queue_path: str = ".eye-queue.sqlite3", max_queue_size: int = 10000, *, receipt_aware_flush: bool = False):
+    def __init__(self, endpoint: str, api_key: str, tenant_id: str, queue_path: str = ".eye-queue.sqlite3", max_queue_size: int = 10000, *, receipt_aware_flush: bool = False, max_queue_bytes: int | None = None, max_event_age_ms: int | None = None):
         self.endpoint = endpoint.rstrip("/")
         self.api_key = api_key
         self.tenant_id = tenant_id
         if max_queue_size < 1:
             raise ValueError("max_queue_size must be positive")
         self.max_queue_size = max_queue_size
+        if max_queue_bytes is not None and (type(max_queue_bytes) is not int or max_queue_bytes < 2):
+            raise ValueError("max_queue_bytes must be an integer of at least 2")
+        if max_event_age_ms is not None and (type(max_event_age_ms) is not int or max_event_age_ms < 1):
+            raise ValueError("max_event_age_ms must be a positive integer")
+        self.max_queue_bytes = max_queue_bytes
+        self.max_event_age_ms = max_event_age_ms
         self.receipt_aware_flush = receipt_aware_flush
         self.db = sqlite3.connect(queue_path)
         self.db.execute("CREATE TABLE IF NOT EXISTS eye_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
@@ -99,15 +114,60 @@ class EyeClient:
         if not session_id:
             raise RuntimeError("call ensure_session first")
         event = {"event_id": uuid.uuid4().hex, "session_id": session_id, "event_name": event_name, "client_ts": int(time.time() * 1000), "payload": payload or {}, "dims": dims or {}}
-        self.db.execute("INSERT INTO eye_events(event) VALUES(?)", (json.dumps(event, separators=(",", ":"), allow_nan=not self.receipt_aware_flush),))
-        count = self.db.execute("SELECT COUNT(*) FROM eye_events").fetchone()[0]
-        dropped = max(0, count - self.max_queue_size)
-        if dropped:
-            self.db.execute("DELETE FROM eye_events WHERE id IN (SELECT id FROM eye_events ORDER BY id LIMIT ?)", (dropped,))
-            self._set_meta("dropped_events", str(int(self._meta("dropped_events") or "0") + dropped))
-        self.db.commit()
+        raw = json.dumps(event, separators=(",", ":"), allow_nan=not self.receipt_aware_flush)
+        with self.db:
+            # Drop individually oversized new events without evicting existing rows.
+            if self.max_queue_bytes is None or len(raw.encode("utf-8")) + 2 <= self.max_queue_bytes:
+                self.db.execute("INSERT INTO eye_events(event) VALUES(?)", (raw,))
+            else:
+                self._count_drops(1)
+            self._prune_queue()
+
+    def _count_drops(self, count: int) -> None:
+        if count:
+            self._set_meta("dropped_events", str(int(self._meta("dropped_events") or "0") + count))
+
+    def _prune_queue(self) -> None:
+        # The caller owns the transaction. Preserve legacy count-only behavior.
+        if self.max_queue_bytes is None and self.max_event_age_ms is None:
+            count = self.db.execute("SELECT COUNT(*) FROM eye_events").fetchone()[0]
+            dropped = max(0, count - self.max_queue_size)
+            if dropped:
+                self.db.execute("DELETE FROM eye_events WHERE id IN (SELECT id FROM eye_events ORDER BY id LIMIT ?)", (dropped,))
+                self._count_drops(dropped)
+            return
+        now = int(time.time() * 1000)
+        kept, used = 0, 2
+        full = False
+        discard = []
+        # Iterate newest-first without materializing all payloads simultaneously.
+        for row_id, raw in self.db.execute("SELECT id, event FROM eye_events ORDER BY id DESC"):
+            if self.max_event_age_ms is not None:
+                stamp = json.loads(raw)["client_ts"]
+                if type(stamp) is not int:
+                    raise ValueError("invalid queued event timestamp")
+                if now - stamp >= self.max_event_age_ms:
+                    discard.append(row_id)
+                    continue
+            size = len(raw.encode("utf-8")) + (1 if kept else 0)
+            if full or kept >= self.max_queue_size or (self.max_queue_bytes is not None and used + size > self.max_queue_bytes):
+                full = True
+                discard.append(row_id)
+                continue
+            kept += 1
+            used += size
+        if discard:
+            self.db.executemany("DELETE FROM eye_events WHERE id = ?", ((row_id,) for row_id in discard))
+            self._count_drops(len(discard))
+
+    def _prune_configured(self) -> None:
+        if self.max_queue_bytes is not None or self.max_event_age_ms is not None:
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                self._prune_queue()
 
     def flush(self) -> int:
+        self._prune_configured()
         if self.receipt_aware_flush:
             return self._flush_receipts()
         rows = self.db.execute("SELECT id, event FROM eye_events ORDER BY id").fetchall()
@@ -128,6 +188,31 @@ class EyeClient:
         return len(rows)
 
 
+    def _remember_retry_after(self, status: int, headers) -> None:
+        if status not in _TRANSIENT_STATUS or headers is None:
+            return
+        value = (headers.get("Retry-After") or "").strip()
+        if not value:
+            return
+        now = int(time.time() * 1000)
+        if value.isascii() and value.isdigit():
+            try:
+                seconds = min(int(value), 86400)
+            except ValueError:
+                seconds = 86400
+            deadline = now + seconds * 1000
+        else:
+            try:
+                date = parsedate_to_datetime(value)
+                if date.tzinfo is None:
+                    date = date.replace(tzinfo=timezone.utc)
+                deadline = int(date.timestamp() * 1000)
+            except (TypeError, ValueError, OverflowError, OSError):
+                return
+        if deadline > now:
+            with self.db:
+                self._set_meta("receipt_not_before_ms", str(max(deadline, int(self._meta("receipt_not_before_ms") or "0"))))
+
     def _receipt_post(self, route: str, body: bytes) -> tuple[int, bytes]:
         req = request.Request(self.endpoint + route, data=body, headers={
             "Content-Type": "application/json", "x-api-key": self.api_key
@@ -136,10 +221,14 @@ class EyeClient:
             response = request.urlopen(req, timeout=10)
         except HTTPError as error:
             status = error.code
-            error.close()
+            try:
+                self._remember_retry_after(status, error.headers)
+            finally:
+                error.close()
             return status, b""
         with response:
             status = response.status
+            self._remember_retry_after(status, getattr(response, "headers", None))
             if status != 200:
                 return status, b""
             raw = response.read(_RECEIPT_BYTES + 1)
@@ -207,6 +296,9 @@ class EyeClient:
                                        (high_water,)).fetchall()
                 if not rows:
                     break
+                deadline = int(self._meta("receipt_not_before_ms") or "0")
+                if int(time.time() * 1000) < deadline:
+                    raise ReceiptRetryDeferredError(deadline)
                 chunk = []
                 session = None
                 for row_id, raw in rows:
@@ -222,6 +314,7 @@ class EyeClient:
                 total += len(confirmed)
                 if len(confirmed) != len(chunk):
                     raise RuntimeError(f"{len(chunk) - len(confirmed)} event(s) not confirmed; retained for retry")
+                self._prune_configured()
         except Exception as error:
             with self.db:
                 self._set_meta("last_error", str(error))
@@ -233,7 +326,8 @@ class EyeClient:
         return total
 
     def diagnostics(self) -> Diagnostics:
-        return Diagnostics(self.tenant_id, self._meta("session_id"), self.db.execute("SELECT COUNT(*) FROM eye_events").fetchone()[0], int(self._meta("dropped_events") or "0"), int(self._meta("last_flush_at")) if self._meta("last_flush_at") else None, self._meta("last_error") or None)
+        self._prune_configured()
+        return Diagnostics(self.tenant_id, self._meta("session_id"), self.db.execute("SELECT COUNT(*) FROM eye_events").fetchone()[0], int(self._meta("dropped_events") or "0"), int(self._meta("last_flush_at")) if self._meta("last_flush_at") else None, self._meta("last_error") or None, int(self._meta("receipt_not_before_ms") or "0") or None)
 
     def close(self) -> None:
         self.db.close()
