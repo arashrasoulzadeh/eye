@@ -214,8 +214,9 @@ public final class DurableEyeClient {
             let raw = try JSONEncoder().encode(["tenant_id": options.tenantId])
             let response = try transport("/sessions", raw)
             guard (200..<300).contains(response.status) else { throw QueueError.http(response.status) }
-            let body = try JSONDecoder().decode([String: String].self, from: response.body)
-            guard let sid = body["session_id"] ?? body["ID"] ?? body["id"], !sid.isEmpty else { throw QueueError.invalidResponse }
+            struct SessionResponse: Decodable { let session_id: String?; let ID: String?; let id: String? }
+            let body = try JSONDecoder().decode(SessionResponse.self, from: response.body)
+            guard let sid = body.session_id ?? body.ID ?? body.id, !sid.isEmpty else { throw QueueError.invalidResponse }
             var next = state
             next.sessionId = sid
             try save(next)
