@@ -45,10 +45,14 @@ func TestPostgresScopedIngestPool(t *testing.T) {
 		for _,table:=range []any{&model.Event{},&model.EventBucket{},&model.AggregateCount{},&model.Session{}} {
 			if err:=runtime.Where("tenant_id IN ?",[]string{a,b}).Delete(table).Error;err!=nil { t.Errorf("cleanup: %v",err) }
 		}
+		if err := runtime.Exec("DELETE FROM eye_dirty_sessions WHERE tenant_id IN ?", []string{a,b}).Error; err != nil { t.Errorf("cleanup dirty sessions: %v", err) }
 	}()
 	for _,tenant:=range []string{a,b} {
 		if err:=runtime.Create(&model.Session{ID:tenant,TenantID:tenant}).Error;err!=nil { t.Fatal(err) }
 	}
+	// Clear the initial session captures so the next rows must come from
+	// the scoped drain, without giving that role direct queue privileges.
+	if err := runtime.Exec("DELETE FROM eye_dirty_sessions WHERE tenant_id IN ?", []string{a,b}).Error; err != nil { t.Fatal(err) }
 	q:=&service.IngestQueue{DB:scoped,SetTenantContext:storage.SetTenantContext,MinPerDrain:50}
 	events:=[]*model.Event{
 		{EventID:prefix+"-1",TenantID:a,SessionID:a,EventName:"click",Payload:"{}",Dims:"{}",IngestTS:time.Now()},
@@ -57,6 +61,11 @@ func TestPostgresScopedIngestPool(t *testing.T) {
 	}
 	if got,err:=q.EnqueueForSessions(events,true);err!=nil||len(got)!=2 { t.Fatalf("admission: %d %v",len(got),err) }
 	if err:=q.Drain(ctx);err!=nil { t.Fatal(err) }
+	var captured int64
+	if err := runtime.Table("eye_dirty_sessions").Where("tenant_id IN ?", []string{a,b}).Count(&captured).Error; err != nil || captured != 2 {
+		t.Fatalf("scoped drain dirty session captures: count=%d err=%v", captured, err)
+	}
+	if err := scoped.Table("eye_dirty_sessions").Count(&captured).Error; err == nil { t.Fatal("ingestion role can directly read the global dirty queue") }
 	if err:=scoped.Transaction(func(tx *gorm.DB)error{
 		if err:=storage.SetTenantContext(tx,a);err!=nil { return err }
 		for _,table:=range []any{&model.Event{},&model.Session{},&model.AggregateCount{},&model.EventBucket{}} {
