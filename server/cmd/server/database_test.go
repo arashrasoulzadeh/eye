@@ -9,6 +9,7 @@ import (
 	"github.com/arashrasoulzadeh/eye/internal/config"
 	"github.com/arashrasoulzadeh/eye/internal/model"
 	"github.com/arashrasoulzadeh/eye/internal/storage"
+	"github.com/arashrasoulzadeh/eye/internal/service"
 	"github.com/google/uuid"
 )
 
@@ -42,6 +43,17 @@ func TestPostgresExternalMigrationRuntime(t *testing.T) {
 		id:=uuid.NewString()
 		defer owner.Where("id = ?",id).Delete(&model.Session{})
 		if err:=db.Create(&model.Session{ID:id,TenantID:id}).Error;err!=nil { t.Fatal(err) }
+		defer func() {
+			owner.Exec("DELETE FROM eye_dirty_sessions WHERE tenant_id = ?", id)
+		}()
+		var dirty int64
+		if err := db.Table("eye_dirty_sessions").Where("tenant_id = ? AND session_id = ?", id, id).Count(&dirty).Error; err != nil || dirty != 1 {
+			t.Fatalf("migration must capture runtime session changes: count=%d err=%v", dirty, err)
+		}
+		svc := &service.UserIntelligenceService{DB: db}
+		if err := svc.ScoreGlobalModel(ctx, service.GlobalIntelligenceBundle{Schema: 1, Version: "runtime-role-test"}, time.Now().UTC()); err != nil {
+			t.Fatalf("scoring under non-owner runtime: %v", err)
+		}
 		var session model.Session
 		if err:=db.First(&session,"id = ?",id).Error;err!=nil { t.Fatal(err) }
 		if err:=db.Model(&session).Update("event_count",3).Error;err!=nil { t.Fatal(err) }
