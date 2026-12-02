@@ -1,4 +1,4 @@
-TS client SDK (`src/index.ts`): `EyeClient` — session persistence (localStorage), bounded ring buffer, batched flush. Tests in `../tests/web` (not colocated), run via `npm test` (vitest). See root [../CLAUDE.md](../CLAUDE.md) and [../phases.md](../phases.md) for status (Phase 5).
+TS client SDK (`src/index.ts`): `EyeClient` — session persistence (localStorage), bounded ring buffer, batched flush. Tests in `../tests/web` (not colocated), run via `npm test` (vitest). See root [../CLAUDE.md](../CLAUDE.md) and [../todo.md](../todo.md) for remaining work.
 
 `src/cdn.ts`: CDN `<script>` build on top of `EyeClient` — exposes `window.Eye`, auto-tracks ~19 events by default (page view, clicks, forms, scroll depth, errors, etc. — see `AutoTrackOptions`), toggleable per-event in `init()`. Build with `npm run build:cdn` → `dist/eye.min.js` (gitignored, rebuild before shipping). Embed:
 

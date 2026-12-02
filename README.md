@@ -4,7 +4,7 @@
 
 Eye is a multi-tenant analytics platform for collecting events, exploring dimensions, monitoring sessions and building reports.
 
-[Documentation](https://arashrasoulzadeh.github.io/eye/) · [Quick start](docs/getting-started/README.md) · [API](docs/api/README.md)
+[Documentation](https://arashrasoulzadeh.github.io/eye/) · [Quick start](docs/getting-started/README.md) · [API](docs/api/README.md) · [Development TODO](todo.md)
 
 [![CI](https://github.com/arashrasoulzadeh/eye/actions/workflows/ci.yml/badge.svg)](https://github.com/arashrasoulzadeh/eye/actions/workflows/ci.yml)
 

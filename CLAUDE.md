@@ -1,6 +1,6 @@
 # eye
 
-Multi-tenant analytics ingestion/query system. Full design intent: [PLAN.md](PLAN.md). Task checklist with real done/not-done status: [phases.md](phases.md) — trust it over PLAN.md for current state.
+Multi-tenant analytics ingestion/query system. Full design intent: [PLAN.md](PLAN.md). Canonical pending-work checklist: [todo.md](todo.md). PLAN.md records historical design intent; phases.md preserves development rules.
 
 ## Dev overrides (differ from PLAN.md)
 - Storage: SQLite via GORM for dev, no Docker. TimescaleDB only in prod.
@@ -24,5 +24,5 @@ Multi-tenant analytics ingestion/query system. Full design intent: [PLAN.md](PLA
 
 ## Rules (mandatory, see bottom of phases.md)
 - TDD: failing test → implementation → refactor. No merge without passing tests.
-- After each phases.md checkbox: run tests, commit, push, then mark `[x]`.
-- Never mark a checkbox done unless the code genuinely implements it — `phases.md` has been burned by fake checkmarks before; verify by reading code, not by file existence.
+- After each todo.md checkbox: run tests, commit, push, then remove the completed task from todo.md.
+- Never remove a task as completed unless the code genuinely implements it and required validation passes; verify by reading code, not by file existence.
