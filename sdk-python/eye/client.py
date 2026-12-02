@@ -99,7 +99,7 @@ class EyeClient:
         if not session_id:
             raise RuntimeError("call ensure_session first")
         event = {"event_id": uuid.uuid4().hex, "session_id": session_id, "event_name": event_name, "client_ts": int(time.time() * 1000), "payload": payload or {}, "dims": dims or {}}
-        self.db.execute("INSERT INTO eye_events(event) VALUES(?)", (json.dumps(event, separators=(",", ":")),))
+        self.db.execute("INSERT INTO eye_events(event) VALUES(?)", (json.dumps(event, separators=(",", ":"), allow_nan=not self.receipt_aware_flush),))
         count = self.db.execute("SELECT COUNT(*) FROM eye_events").fetchone()[0]
         dropped = max(0, count - self.max_queue_size)
         if dropped:
