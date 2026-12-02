@@ -99,7 +99,7 @@ export class DurableEyeClient {
       if(!response.ok)throw new Error("[eye] session creation failed: HTTP "+response.status);
       const data=await response.json();
       const sessionId=data?.session_id??data?.ID??data?.id;
-      if(typeof sessionId!=="string"||!sessionId)throw new Error("[eye] session creation returned no id");
+      if(typeof sessionId!=="string"||!sessionId.trim())throw new Error("[eye] session creation returned no id");
       // Old events retain their original session even after forceNew.
       await this.save({...state,sessionId});
       return sessionId;
