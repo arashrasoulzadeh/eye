@@ -33,6 +33,8 @@ if name=="psql":
     if "SELECT current_database()" in sys.argv:
         url=next(arg.split("=",1)[1] for arg in sys.argv if arg.startswith("--dbname="))
         print(urlsplit(url).path[1:])
+    elif any("timescaledb_information.hypertables" in arg for arg in sys.argv):
+        print("1")
     else:
         print(json.dumps({"tenants":2,"sessions":3,"events":4,"pending_stream_events":1,"ingest_receipts":5,"aggregate_counts":2}))
 """
@@ -78,6 +80,32 @@ if name=="psql":
         commands=self.commands()
         self.assertEqual(commands[-1][0],"dropdb")
         self.assertEqual(commands[-1][-1],commands[0][-1])
+    def test_timescale_hooks_wrap_restore_and_cleanup(self):
+        self.checksum()
+        result=self.run_drill(DRILL_TIMESCALE_VERSION="2.19.3")
+        self.assertEqual(result.returncode,0,result.stderr)
+        commands=self.commands()
+        self.assertEqual([x[0] for x in commands],["createdb","psql","psql","psql","pg_restore","psql","psql","psql","dropdb"])
+        self.assertIn("CREATE EXTENSION IF NOT EXISTS timescaledb VERSION '2.19.3'",commands[2])
+        self.assertIn("SELECT public.timescaledb_pre_restore()",commands[3])
+        self.assertIn("SELECT public.timescaledb_post_restore()",commands[5])
+        self.assertEqual(commands[0][-1],commands[-1][-1])
+
+    def test_invalid_timescale_version_rejected_before_connection(self):
+        self.checksum()
+        result=self.run_drill(DRILL_TIMESCALE_VERSION="2.19.3'; DROP DATABASE eye;--")
+        self.assertNotEqual(result.returncode,0)
+        self.assertEqual(self.commands(),[])
+
+    def test_timescale_restore_failure_still_drops_only_disposable_db(self):
+        self.checksum()
+        result=self.run_drill(DRILL_TIMESCALE_VERSION="2.19.3",FAIL_RESTORE="1")
+        self.assertNotEqual(result.returncode,0)
+        commands=self.commands()
+        self.assertEqual(commands[-1][0],"dropdb")
+        self.assertEqual(commands[0][-1],commands[-1][-1])
+        self.assertFalse(any("SELECT public.timescaledb_post_restore()" in cmd for cmd in commands))
+
     def test_reject_unsafe_connection_overrides(self):
         self.checksum()
         for url in ("postgresql://drill@isolated.test/live",
