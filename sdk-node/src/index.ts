@@ -20,6 +20,8 @@ export type NodeClientOptions = {
   maxQueueSize?: number;
   fetch?: typeof globalThis.fetch;
   receiptAwareFlush?: boolean;
+  maxQueueBytes?: number;
+  maxEventAgeMs?: number;
 };
 
 export type Diagnostics = {
@@ -29,22 +31,32 @@ export type Diagnostics = {
   droppedEvents: number;
   lastFlushAt: number | null;
   lastError: string | null;
+  receiptNotBefore?: number;
 };
 
 type QueueOwner = { endpoint: string; tenantId: string };
-type QueueState = { owner?: QueueOwner; sessionId: string | null; events: Event[]; droppedEvents: number; lastFlushAt: number | null; lastError: string | null };
+type QueueState = { receiptNotBefore?: number; owner?: QueueOwner; sessionId: string | null; events: Event[]; droppedEvents: number; lastFlushAt: number | null; lastError: string | null };
 
 const emptyState = (): QueueState => ({ sessionId: null, events: [], droppedEvents: 0, lastFlushAt: null, lastError: null });
 
+export class ReceiptRetryDeferredError extends Error {
+  constructor(public readonly notBefore: number) {
+    super("receipt retry deferred until epoch ms " + notBefore);
+    this.name = "ReceiptRetryDeferredError";
+  }
+}
+
 export class EyeNodeClient {
-  private readonly opts: Required<Pick<NodeClientOptions, "endpoint" | "apiKey" | "tenantId" | "queueFile" | "maxQueueSize">> & { fetch: typeof globalThis.fetch; receiptAwareFlush: boolean };
+  private readonly opts: Required<Pick<NodeClientOptions, "endpoint" | "apiKey" | "tenantId" | "queueFile" | "maxQueueSize">> & { fetch: typeof globalThis.fetch; receiptAwareFlush: boolean; maxQueueBytes?: number; maxEventAgeMs?: number };
   private state: QueueState = emptyState();
   private loaded = false;
   private lock: Promise<void> = Promise.resolve();
 
   constructor(options: NodeClientOptions) {
     if (!Number.isSafeInteger(options.maxQueueSize ?? 10000) || (options.maxQueueSize ?? 10000) < 1) throw new Error("maxQueueSize must be a positive integer");
-    this.opts = { receiptAwareFlush: options.receiptAwareFlush ?? false, endpoint: options.endpoint.replace(/\/$/, ""), apiKey: options.apiKey, tenantId: options.tenantId, queueFile: options.queueFile ?? ".eye-queue.json", maxQueueSize: options.maxQueueSize ?? 10000, fetch: options.fetch ?? globalThis.fetch };
+    if (options.maxQueueBytes !== undefined && (!Number.isSafeInteger(options.maxQueueBytes) || options.maxQueueBytes < 2)) throw new Error("maxQueueBytes must be an integer of at least 2");
+    if (options.maxEventAgeMs !== undefined && (!Number.isSafeInteger(options.maxEventAgeMs) || options.maxEventAgeMs < 1)) throw new Error("maxEventAgeMs must be a positive integer");
+    this.opts = { maxQueueBytes: options.maxQueueBytes, maxEventAgeMs: options.maxEventAgeMs, receiptAwareFlush: options.receiptAwareFlush ?? false, endpoint: options.endpoint.replace(/\/$/, ""), apiKey: options.apiKey, tenantId: options.tenantId, queueFile: options.queueFile ?? ".eye-queue.json", maxQueueSize: options.maxQueueSize ?? 10000, fetch: options.fetch ?? globalThis.fetch };
   }
 
   private async withLock<T>(work: () => Promise<T>): Promise<T> {
@@ -93,6 +105,28 @@ export class EyeNodeClient {
     this.state = next;
   }
 
+  private bounded(events: Event[]): Event[] {
+    const now = Date.now();
+    const fresh = this.opts.maxEventAgeMs === undefined ? events : events.filter(event =>
+      Number.isFinite(event.client_ts) && now - event.client_ts < this.opts.maxEventAgeMs!);
+    const kept = fresh.slice(-this.opts.maxQueueSize);
+    if (this.opts.maxQueueBytes === undefined) return kept;
+    let used = 2, start = kept.length;
+    while (start > 0) {
+      const size = Buffer.byteLength(JSON.stringify(kept[start - 1])) + (start === kept.length ? 0 : 1);
+      if (used + size > this.opts.maxQueueBytes) break;
+      used += size; start--;
+    }
+    return kept.slice(start);
+  }
+
+  private async pruneConfigured(): Promise<void> {
+    if (this.opts.maxQueueBytes === undefined && this.opts.maxEventAgeMs === undefined) return;
+    const events = this.bounded(this.state.events);
+    const dropped = this.state.events.length - events.length;
+    if (dropped) await this.persist({ ...this.state, events, droppedEvents: this.state.droppedEvents + dropped });
+  }
+
   async clearQueue(): Promise<void> {
     return this.withLock(async () => {
       await this.load();
@@ -117,7 +151,7 @@ export class EyeNodeClient {
   async track(eventName: string, payload: Record<string, unknown> = {}, dims: Record<string, unknown> = {}): Promise<void> {
     if (!eventName.trim()) throw new Error("event name is required");
     // Snapshot synchronously before waiting on a previous operation.
-    if (this.opts.receiptAwareFlush) {
+    if (this.opts.receiptAwareFlush || this.opts.maxQueueBytes !== undefined) {
       payload = JSON.parse(JSON.stringify(payload));
       dims = JSON.parse(JSON.stringify(dims));
     }
@@ -125,15 +159,17 @@ export class EyeNodeClient {
       await this.load();
       if (!this.state.sessionId) throw new Error("call ensureSession first");
       const event: Event = { event_id: randomUUID().replaceAll("-", ""), session_id: this.state.sessionId, event_name: eventName, client_ts: Date.now(), payload, dims };
-      const events = [...this.state.events, event];
-      const dropped = Math.max(0, events.length - this.opts.maxQueueSize);
-      await this.persist({ ...this.state, events: events.slice(dropped), droppedEvents: this.state.droppedEvents + dropped });
+      const fits = this.opts.maxQueueBytes === undefined || Buffer.byteLength(JSON.stringify(event)) + 2 <= this.opts.maxQueueBytes;
+      const events = this.bounded(fits ? [...this.state.events, event] : this.state.events);
+      const dropped = this.state.events.length + 1 - events.length;
+      await this.persist({ ...this.state, events, droppedEvents: this.state.droppedEvents + dropped });
     });
   }
 
   async flush(): Promise<number> {
     return this.withLock(async () => {
       await this.load();
+      await this.pruneConfigured();
       if (!this.state.events.length) return 0;
       try {
         if (this.opts.receiptAwareFlush) return await this.flushReceipts();
@@ -156,17 +192,26 @@ export class EyeNodeClient {
       let end = 1;
       while (end < this.state.events.length && end < 100 && this.state.events[end].session_id === session) end++;
       const chunk = this.state.events.slice(0, end);
-      const confirmed = await confirmedReceiptIDs(this.opts.endpoint, this.opts.apiKey, this.opts.fetch, chunk);
+      let deadline = this.state.receiptNotBefore ?? 0;
+      if (Date.now() < deadline) throw new ReceiptRetryDeferredError(deadline);
+      let confirmed: Set<string>;
+      try {
+        confirmed = await confirmedReceiptIDs(this.opts.endpoint, this.opts.apiKey, this.opts.fetch, chunk, hint => { deadline = Math.max(deadline, hint); });
+      } catch (error) {
+        if (deadline !== (this.state.receiptNotBefore ?? 0)) await this.persist({ ...this.state, receiptNotBefore: deadline });
+        throw error;
+      }
       const pending = chunk.filter(event => !confirmed.has(event.event_id));
-      await this.persist({ ...this.state, events: [...pending, ...this.state.events.slice(end)] });
+      await this.persist({ ...this.state, events: [...pending, ...this.state.events.slice(end)], receiptNotBefore: deadline });
       total += confirmed.size;
       if (pending.length) throw new Error(pending.length + " event(s) not confirmed; retained for retry");
+      await this.pruneConfigured();
     }
     await this.persist({ ...this.state, lastFlushAt: Date.now(), lastError: null });
     return total;
   }
 
-  async diagnostics(): Promise<Diagnostics> { return this.withLock(async () => { await this.load(); return { tenantId: this.opts.tenantId, sessionId: this.state.sessionId, queuedEvents: this.state.events.length, droppedEvents: this.state.droppedEvents, lastFlushAt: this.state.lastFlushAt, lastError: this.state.lastError }; }); }
+  async diagnostics(): Promise<Diagnostics> { return this.withLock(async () => { await this.load(); await this.pruneConfigured(); return { tenantId: this.opts.tenantId, sessionId: this.state.sessionId, queuedEvents: this.state.events.length, droppedEvents: this.state.droppedEvents, lastFlushAt: this.state.lastFlushAt, lastError: this.state.lastError, receiptNotBefore: this.state.receiptNotBefore }; }); }
 }
 
 export default EyeNodeClient;
