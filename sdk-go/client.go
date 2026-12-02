@@ -40,6 +40,9 @@ type Options struct {
 	BatchSize     int
 	FlushInterval time.Duration
 	HTTPClient    *http.Client
+	// ReceiptAwareFlush retains unconfirmed events after partial or ambiguous
+	// admission. Requires the API server's /ingest/receipts endpoint.
+	ReceiptAwareFlush bool
 	// Debug, when true, logs verbose info for Track/Flush/session lifecycle
 	// (via Go's standard "log" package) and validates each tracked event's
 	// shape (missing name, nil payload) instead of silently buffering it —
@@ -286,6 +289,9 @@ func (c *Client) Flush(ctx context.Context) error {
 		c.opts.Logger.Printf("[eye] flushing %d events", len(events))
 	}
 
+	if c.opts.ReceiptAwareFlush {
+		return c.flushWithReceipts(ctx, events)
+	}
 	body, err := json.Marshal(map[string]any{"events": events})
 	if err != nil {
 		c.requeue(events)

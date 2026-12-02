@@ -182,3 +182,7 @@ Tests cover:
 - Identify merging
 - Flush success/failure/requeue
 - Parity with web-sdk (shared test vectors)
+
+## Opt-in receipt-aware flush
+
+Set `ReceiptAwareFlush: true` in Go client options when using an Eye API server that supports `POST /ingest/receipts`. The default remains the legacy flush behavior. Receipt-aware mode sends at most 100 events from one session per request; a complete accepted count finishes the chunk, while partial or ambiguous admission triggers one receipt lookup. Only positively confirmed IDs are removed, and unresolved events plus unattempted later chunks are requeued for the next manual or scheduled flush. A partial flush returns an error when unresolved events remain. Each chunk has a ten-second deadline (or a shorter caller deadline); there is no immediate retry loop. Older servers or the separate collector may lack receipt lookup; ambiguous batches are retained and an error returned, not silently discarded. Buffer eviction still applies, and permanently rejected events may remain until evicted; no durable client-side storage or delivery guarantee is added. Do not mutate payload or dimension maps after Track, and retry with the same original IDs/content. Receipt membership is not proof of materialization or payload equality. See [core API](../api/core.md).
