@@ -7,6 +7,7 @@ type LanguageContextValue = { language: Language; setLanguage: (language: Langua
 const LanguageContext = createContext<LanguageContextValue | null>(null);
 const STORAGE_KEY = "eye.admin.language";
 const TRANSLATIONS: Record<string, string> = {
+  "Could not rename report.": "تغییر نام گزارش انجام نشد.",
   "Insights may not represent the entire time range": "بینش‌ها ممکن است نماینده کل بازه زمانی نباشند",
   "No events in this scope": "رویدادی در این محدوده وجود ندارد",
   "Chart display limit": "محدودیت نمایش نمودار",
