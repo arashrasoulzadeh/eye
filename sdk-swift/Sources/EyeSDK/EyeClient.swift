@@ -99,7 +99,8 @@ public final class EyeClient {
 
     private let opts: Options
     private let store: KeyValueStore
-    private let session: URLSession
+    private let transportSession: EyeNoRedirectSession
+    private var session: URLSession { transportSession.session }
     private let queue = DispatchQueue(label: "eyesdk.client")
 
     private var buffer: [EyeEvent] = []
@@ -110,7 +111,7 @@ public final class EyeClient {
     public init(options: Options, store: KeyValueStore = UserDefaultsStore(), urlSession: URLSession = .shared) {
         self.opts = options
         self.store = store
-        self.session = urlSession
+        self.transportSession = EyeNoRedirectSession(urlSession)
         self.sessionId = store.string(forKey: options.storageKey)
 
         if options.flushIntervalSeconds > 0 {
@@ -166,7 +167,7 @@ public final class EyeClient {
         session.dataTask(with: req) { [weak self] data, resp, err in
             guard let self = self else { return }
             if let err = err { completion(.failure(err)); return }
-            guard let http = resp as? HTTPURLResponse, http.statusCode < 300, let data = data else {
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode), let data = data else {
                 completion(.failure(EyeError.invalidResponse))
                 return
             }
@@ -260,7 +261,7 @@ public final class EyeClient {
                 completion(.failure(err))
                 return
             }
-            guard let http = resp as? HTTPURLResponse, http.statusCode < 300 else {
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 self.requeue(events)
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
                 completion(.failure(EyeError.http(code)))
