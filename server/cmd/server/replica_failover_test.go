@@ -99,6 +99,12 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 	case "50", "500":
 	default: t.Fatal("expected failover drain floor 50 or 500")
 	}
+	adaptiveMax := os.Getenv("EYE_TEST_FAILOVER_ADAPTIVE_MAX")
+	switch adaptiveMax {
+	case "": adaptiveMax = "0"
+	case "0", "1000":
+	default: t.Fatal("expected failover adaptive cap 0 or 1000")
+	}
 	start := func(label string) replica {
 		t.Helper()
 		name := "eye-replica-"+suffix+"-"+label
@@ -121,7 +127,7 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 			"-e", "DATABASE_URL="+runtimeURL, "-e", "INGEST_DATABASE_URL="+ingestURL,
 			"-e", "ADMIN_KEY="+admin, "-e", "API_KEY_SALT="+salt, "-e", "PORT=8080",
 			"-e", "SNAPSHOT_DIR=/tmp/eye-snapshots", "-e", "MODEL_REGISTRY_DIR=/tmp/eye-models",
-			"-e", "INGEST_DRAIN_MIN_EVENTS="+drainFloor, image)
+			"-e", "INGEST_DRAIN_MIN_EVENTS="+drainFloor, "-e", "INGEST_DRAIN_ADAPTIVE_MAX_EVENTS="+adaptiveMax, image)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -392,6 +398,27 @@ backend query_nodes
 		return last
 	}
 
+	// Exercise the real credential bootstrap and restricted ingestion pool
+	// through HAProxy, before and after a replica is killed. Query only
+	// identities from the original authenticated session.
+	lookupReceipts := func(r replica, wanted, expected []int) {
+		t.Helper()
+		items := make([]map[string]string, 0, len(wanted))
+		for _, i := range wanted {
+			items = append(items, map[string]string{"session_id": session.ID, "event_id": fmt.Sprintf("%s-%d", suffix, i)})
+		}
+		var result struct { AdmittedEventIDs []string `json:"admitted_event_ids"` }
+		request(r, "POST", "/ingest/receipts", "x-api-key", key, map[string]any{"events":items}, &result)
+		if result.AdmittedEventIDs == nil || len(result.AdmittedEventIDs) != len(expected) {
+			t.Fatalf("receipt lookup %s: got %v want %v", r.name, result.AdmittedEventIDs, expected)
+		}
+		for j, i := range expected {
+			if result.AdmittedEventIDs[j] != fmt.Sprintf("%s-%d", suffix, i) {
+				t.Fatalf("receipt lookup order: %v", result.AdmittedEventIDs)
+			}
+		}
+	}
+	lookupReceipts(lb, []int{0,3}, nil)
 	send(a, "/ingest", 0, 1)
 	wait("first event visible before failover", func() bool {
 		var n int64
@@ -405,6 +432,7 @@ backend query_nodes
 	// replica must recover it whether or not its drain has committed.
 	// Admit through the aggregate-producing route before the crash.
 	send(a, "/ingest/stream", 3, 1)
+	lookupReceipts(b, []int{3,2,0}, []int{3,0})
 	// Abruptly kill the actual API server after a successful admission.
 	if _, err := docker(ctx, "kill", "--signal", "KILL", a.name); err != nil {
 		t.Fatal(err)
@@ -420,10 +448,12 @@ backend query_nodes
 		return consecutive >= 5
 	})
 	wait("gRPC survives through unchanged endpoint", func() bool { return grpcReady(lb) })
+	lookupReceipts(lb, []int{3,1,0}, []int{3,0})
 	send(lb, "/ingest/stream", 0, 0)
 	// Changing routes on retry must not change the original aggregate decision.
 	send(lb, "/ingest", 3, 0)
 	send(lb, "/ingest/stream", 1, 1)
+	lookupReceipts(lb, []int{1,2,0,3}, []int{1,0,3})
 	count := func(table any) int64 {
 		var n int64
 		if err := db.Model(table).Where("tenant_id = ?", tenant.ID).Count(&n).Error; err != nil {
@@ -503,11 +533,12 @@ backend query_nodes
 	})
 	wait("gRPC available after backend rejoins", func() bool { return grpcReady(lb) })
 	send(lb, "/ingest/stream", 2, 0)
+	lookupReceipts(lb, []int{3,2,1,0}, []int{3,2,1,0})
 	queryStream(lb, []int{1, 2, 3}, checkpoint)
 	if count(&model.Event{}) != 4 || count(&model.IngestReceipt{}) != 4 {
 		t.Fatal("unexpected persisted count after load balancer recovery")
 	}
-	t.Log("INGEST_REPLICA_FAILOVER killed=1 surviving=1 replacement=1 persisted=4 receipts=4 aggregate_count=2 bucket_count=4 pending=0 grpc_query_stream=true grpc_resume=true load_balancer=true all_backends_down_503=true rejoined=true")
+	t.Log("INGEST_REPLICA_FAILOVER killed=1 surviving=1 replacement=1 persisted=4 receipts=4 aggregate_count=2 bucket_count=4 pending=0 grpc_query_stream=true grpc_resume=true load_balancer=true all_backends_down_503=true rejoined=true receipt_lookup=true")
 
 	// Keep the low-volume checks above intact. Restore both configured
 	// backends and exercise a separate bounded concurrent workload.
@@ -523,12 +554,19 @@ backend query_nodes
 	// Keep only the two configured workers during the load measurement.
 	// The replacement from the low-volume test must not drain invisibly.
 	if _, err := docker(ctx, "stop", "--time", "1", c.name); err != nil { t.Fatal(err) }
-	const producers, rounds, batchSize = 4, 20, 10
+	const producers, batchSize = 4, 10
+	rounds := 20
+	switch os.Getenv("EYE_TEST_FAILOVER_ROUNDS") {
+	case "", "20":
+	case "100": rounds = 100
+	default: t.Fatal("expected failover rounds 20 or 100")
+	}
 	interval := 250 * time.Millisecond
 	switch os.Getenv("EYE_TEST_FAILOVER_INTERVAL_MS") {
 	case "", "250":
 	case "125": interval = 125 * time.Millisecond
-	default: t.Fatal("expected failover interval 125 or 250 ms")
+	case "100": interval = 100 * time.Millisecond
+	default: t.Fatal("expected failover interval 100, 125 or 250 ms")
 	}
 	offered := float64(producers*batchSize) / interval.Seconds()
 	// The default free tier permits only five events/s per replica. Use the
@@ -540,8 +578,8 @@ backend query_nodes
 	if err := db.First(&loadTenant, "id = ?", tenant.ID).Error; err != nil || loadTenant.Tier != "enterprise" {
 		t.Fatalf("load tenant tier: %s %v", loadTenant.Tier, err)
 	}
-	const loadEvents = producers * rounds * batchSize
-	const finalEvents = 4 + loadEvents
+	loadEvents := producers * rounds * batchSize
+	finalEvents := 4 + loadEvents
 	request(lb, "PUT", "/tenants/"+tenant.ID+"/quota", "x-admin-key", admin,
 		map[string]int{"event_limit": finalEvents+10, "storage_limit": 4*(finalEvents+10)}, nil)
 	loadCtx, stopLoad := context.WithCancel(ctx)
@@ -752,7 +790,7 @@ backend query_nodes
 	admitElapsed := time.Since(startedAt)
 	atAdmission := sample(ctx)
 	if atAdmission.err != nil { t.Fatal(atAdmission.err) }
-	wait("all load events drained", func() bool { return count(&model.Event{}) == finalEvents })
+	wait("all load events drained", func() bool { return count(&model.Event{}) == int64(finalEvents) })
 	drainElapsed := time.Since(startedAt)
 	stopSampler()
 	stats := <-sampleResult
@@ -762,13 +800,13 @@ backend query_nodes
 	p95 := batchLatencies[(95*len(batchLatencies)+99)/100-1]
 	sampledDelta := sampledAttempts()-sampledBefore
 	if sampledDelta < 0 { t.Fatal("survivor sampling counter reset") }
-	if count(&model.IngestReceipt{}) != finalEvents {
+	if count(&model.IngestReceipt{}) != int64(finalEvents) {
 		t.Fatal("unexpected final receipt count")
 	}
 	if err := db.Model(&model.PendingStreamEvent{}).Where("event_id LIKE ?", suffix+"-%").Count(&queued).Error; err != nil || queued != 0 {
 		t.Fatalf("load pending: %d %v", queued, err)
 	}
-	if err := db.First(&persisted, "id = ?", session.ID).Error; err != nil || int64(persisted.EventCount) != finalEvents {
+	if err := db.First(&persisted, "id = ?", session.ID).Error; err != nil || int64(persisted.EventCount) != int64(finalEvents) {
 		t.Fatalf("load session count: %d %v", persisted.EventCount, err)
 	}
 	// Count alone is insufficient: compare the full expected identity set.
@@ -788,7 +826,7 @@ backend query_nodes
 		want := int64(2 + loadEvents)
 		if _, ok := table.(*model.EventBucket); ok {
 			q = q.Where("bucket = ?", "minute")
-			want = finalEvents
+			want = int64(finalEvents)
 		}
 		var n int64
 		if err := q.Select("COALESCE(SUM(count),0)").Scan(&n).Error; err != nil || n != want {
@@ -797,9 +835,9 @@ backend query_nodes
 	}
 	var summary struct { EventCount, StorageBytes int64 }
 	if err := db.Raw("SELECT COALESCE(SUM(event_count),0) AS event_count, COALESCE(SUM(storage_bytes),0) AS storage_bytes FROM public.eye_monthly_event_usage WHERE tenant_id = ?", tenant.ID).
-		Scan(&summary).Error; err != nil || summary.EventCount != finalEvents || summary.StorageBytes != 4*finalEvents {
+		Scan(&summary).Error; err != nil || summary.EventCount != int64(finalEvents) || summary.StorageBytes != 4*int64(finalEvents) {
 		t.Fatalf("load quota summary: %+v %v", summary, err)
 	}
-	t.Logf("INGEST_LOAD_FAILOVER producers=%d rounds=%d batch=%d offered_events_per_second=%.0f drain_floor=%s events=%d persisted=%d receipts=%d pending=0 retries=%d transport_failures=%d transient_http=%d partial_responses=%d zero_accepted_responses=%d reported_rejections=%d survivor_sampled_attempts=%.0f admission_ms=%d confirmed_batch_p95_ms=%d actual_confirmed_events_per_second=%.1f sampled_peak_pending=%d sampled_oldest_pending_ms=%d pending_at_admission_end=%d backlog_samples=%d route_recovery_ms=%d drain_tail_ms=%d total_ms=%d",
-		producers, rounds, batchSize, offered, drainFloor, loadEvents, finalEvents, finalEvents, retryCount, transportFailures, transientResponses, partialResponses, zeroAcceptedResponses, reportedRejections, sampledDelta, admitElapsed.Milliseconds(), p95.Milliseconds(), float64(loadEvents)/admitElapsed.Seconds(), stats.peak, stats.oldest, atAdmission.depth, stats.samples, routeRecovery.Milliseconds(), (drainElapsed-admitElapsed).Milliseconds(), drainElapsed.Milliseconds())
+	t.Logf("INGEST_LOAD_FAILOVER producers=%d rounds=%d batch=%d offered_events_per_second=%.0f drain_floor=%s adaptive_max=%s events=%d persisted=%d receipts=%d pending=0 retries=%d transport_failures=%d transient_http=%d partial_responses=%d zero_accepted_responses=%d reported_rejections=%d survivor_sampled_attempts=%.0f admission_ms=%d confirmed_batch_p95_ms=%d actual_confirmed_events_per_second=%.1f sampled_peak_pending=%d sampled_oldest_pending_ms=%d pending_at_admission_end=%d backlog_samples=%d route_recovery_ms=%d drain_tail_ms=%d total_ms=%d",
+		producers, rounds, batchSize, offered, drainFloor, adaptiveMax, loadEvents, finalEvents, finalEvents, retryCount, transportFailures, transientResponses, partialResponses, zeroAcceptedResponses, reportedRejections, sampledDelta, admitElapsed.Milliseconds(), p95.Milliseconds(), float64(loadEvents)/admitElapsed.Seconds(), stats.peak, stats.oldest, atAdmission.depth, stats.samples, routeRecovery.Milliseconds(), (drainElapsed-admitElapsed).Milliseconds(), drainElapsed.Milliseconds())
 }

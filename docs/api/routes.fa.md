@@ -46,6 +46,7 @@
 | `/settings` | مدیر |
 | `/ingest` | دریافت مستأجر |
 | `/ingest/stream` | دریافت مستأجر |
+| `/ingest/receipts` | بررسی رسید پایدار مستأجر (POST، کلید API مستأجر) |
 | `/aggregate-counts` | مدیر |
 | `/compression/assessment` | نشست مدیر |
 | `/compression/prune` | نقش مالک |
