@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,10 +14,44 @@ import (
 const receiptChunkSize = 100
 const receiptBodyLimit = 64 << 10
 
+// ErrReceiptFlushInProgress indicates another receipt-aware flush owns admission.
+var ErrReceiptFlushInProgress = errors.New("eyesdk: receipt-aware flush already in progress")
+
+// ReceiptRetryDeferredError reports an advisory deadline from a prior response.
+// Events remain buffered; callers may retry at or after NotBefore.
+type ReceiptRetryDeferredError struct {
+	NotBefore time.Time
+}
+
+func (e *ReceiptRetryDeferredError) Error() string {
+	return fmt.Sprintf("eyesdk: receipt admission deferred until %s", e.NotBefore.Format(time.RFC3339Nano))
+}
+
+func (c *Client) receiptCooldownError() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if time.Now().Before(c.receiptNotBefore) {
+		return &ReceiptRetryDeferredError{NotBefore: c.receiptNotBefore}
+	}
+	return nil
+}
+
+func (c *Client) rememberReceiptHint(notBefore time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if notBefore.After(c.receiptNotBefore) {
+		c.receiptNotBefore = notBefore
+	}
+}
+
 // flushWithReceipts uses a bounded retry policy per chunk. Unconfirmed
 // events return to the existing bounded buffer for a later flush.
 func (c *Client) flushWithReceipts(ctx context.Context, events []Event) error {
 	for len(events) > 0 {
+		if err := c.receiptCooldownError(); err != nil {
+			c.requeue(events)
+			return err
+		}
 		n := 1
 		for n < len(events) && n < receiptChunkSize && events[n].SessionID == events[0].SessionID {
 			n++
@@ -43,6 +78,11 @@ func (c *Client) receiptPost(ctx context.Context, route string, body []byte) (in
 	if err != nil { return 0,nil,time.Time{},err }
 	defer resp.Body.Close()
 	notBefore := parseReceiptRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+	if receiptTransientStatus(resp.StatusCode) && !notBefore.IsZero() {
+		// Record before reading the body: a malformed or canceled lookup must
+		// not erase a valid advisory deadline.
+		c.rememberReceiptHint(notBefore)
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body,receiptBodyLimit+1))
 	if err == nil && len(raw)>receiptBodyLimit { err=fmt.Errorf("eyesdk: response too large") }
 	return resp.StatusCode,raw,notBefore,err
