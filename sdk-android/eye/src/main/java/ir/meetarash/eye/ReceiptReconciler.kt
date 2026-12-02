@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 
-internal data class EyeHttpResponse(val status: Int, val body: String?)
+internal data class EyeHttpResponse(val status: Int, val body: String?, val retryAfter: String? = null)
 
 internal object ReceiptReconciler {
     const val MAX_BYTES = 64 * 1024
