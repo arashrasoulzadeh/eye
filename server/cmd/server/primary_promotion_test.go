@@ -12,6 +12,7 @@ import (
 
 	"github.com/arashrasoulzadeh/eye/internal/model"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 // Destructive fault injection is limited to the two exact, labelled
@@ -67,7 +68,7 @@ func TestPostgresPhysicalPrimaryPromotion(t *testing.T) {
 		got, err := worker.EnqueueForSessions(batch,true)
 		if err != nil || len(got)!=want { t.Fatalf("admission: got %d want %d: %v",len(got),want,err) }
 	}
-	verify := func(raw, pending int64) {
+	verifyOnConnection := func(db *gorm.DB, raw, pending int64) {
 		t.Helper()
 		for _, item := range []struct{table any; filter, value string; want int64}{
 			{&model.Event{},"tenant_id = ?",id,raw},
@@ -89,6 +90,28 @@ func TestPostgresPhysicalPrimaryPromotion(t *testing.T) {
 		}
 		var usage struct{EventCount,StorageBytes int64}
 		if err:=db.Raw("SELECT COALESCE(SUM(event_count),0) AS event_count, COALESCE(SUM(storage_bytes),0) AS storage_bytes FROM public.eye_monthly_event_usage WHERE tenant_id = ?",id).Scan(&usage).Error;err!=nil||usage.EventCount!=raw||usage.StorageBytes!=raw*4{t.Fatalf("quota usage=%+v want=%d/%d: %v",usage,raw,raw*4,err)}
+	}
+	// An idle runtime connection can still report 57P01 once after the
+	// standby is promoted. Probe and verify on the same pinned connection;
+	// never replace the original pool or retry a mutation here.
+	verify := func(raw, pending int64) {
+		t.Helper()
+		probeCtx, stop := context.WithTimeout(ctx, 10*time.Second)
+		defer stop()
+		for {
+			err := db.WithContext(probeCtx).Connection(func(conn *gorm.DB) error {
+				var inRecovery bool
+				if err := conn.Raw("SELECT pg_is_in_recovery()").Scan(&inRecovery).Error; err != nil { return err }
+				if inRecovery { t.Fatal("runtime connected to a read-only standby") }
+				verifyOnConnection(conn, raw, pending)
+				return nil
+			})
+			if err == nil { return }
+			select {
+			case <-probeCtx.Done(): t.Fatalf("runtime pool failed to recover: %v", err)
+			case <-time.After(100*time.Millisecond):
+			}
+		}
 	}
 	admit(events[:2],2)
 	if err:=worker.Drain(ctx);err!=nil{t.Fatal(err)}
