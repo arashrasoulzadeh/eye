@@ -10,6 +10,9 @@ python3 - <<'PY'
 import hashlib, hmac, os, re
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qsl
+version = os.environ.get("DRILL_TIMESCALE_VERSION", "")
+if version and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+    raise SystemExit("DRILL_TIMESCALE_VERSION must be a release version (major.minor.patch)")
 dump = Path(os.environ["BACKUP_FILE"])
 sidecar = Path(str(dump) + ".sha256")
 if not dump.is_file() or not sidecar.is_file():
@@ -62,8 +65,16 @@ trap cleanup EXIT
 actual="$(psql -X --dbname="$target" -v ON_ERROR_STOP=1 -At -c 'SELECT current_database()')"
 [[ "$actual" == "$name" ]] || { echo "unexpected restore target database" >&2; exit 1; }
 # Restore into the fresh database, with no --clean and no owner/ACL replay.
-# This generic drill does not yet support TimescaleDB extension restore hooks.
+# TimescaleDB requires its extension-specific hooks and matching version.
+# The operator supplies the backup's source version; CI checks a real hypertable.
+if [[ -n "${DRILL_TIMESCALE_VERSION:-}" ]]; then
+  psql -X --dbname="$target" -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS timescaledb VERSION '$DRILL_TIMESCALE_VERSION'"
+  psql -X --dbname="$target" -v ON_ERROR_STOP=1 -c 'SELECT public.timescaledb_pre_restore()'
+fi
 pg_restore --exit-on-error --no-owner --no-acl --dbname="$target" "$BACKUP_FILE"
+if [[ -n "${DRILL_TIMESCALE_VERSION:-}" ]]; then
+  psql -X --dbname="$target" -v ON_ERROR_STOP=1 -c 'SELECT public.timescaledb_post_restore()'
+fi
 psql -X --dbname="$target" -v ON_ERROR_STOP=1 -At <<'SQL'
 SELECT json_build_object(
   'tenants', (SELECT count(*) FROM public.tenants),
