@@ -85,7 +85,7 @@ func NewDurableClient(opts DurableOptions) (*DurableClient,error) {
 	defer func(){if !success {durablePaths.Delete(path)}}()
 	c:=&DurableClient{
 		opts:opts,path:path,gate:make(chan struct{},1),
-		wire:&Client{opts:Options{Endpoint:opts.Endpoint,APIKey:opts.APIKey,TenantID:opts.TenantID,ReceiptAwareFlush:true,ReceiptMaxAttempts:opts.ReceiptMaxAttempts},http:opts.HTTPClient},
+		wire:&Client{opts:Options{Endpoint:opts.Endpoint,APIKey:opts.APIKey,TenantID:opts.TenantID,ReceiptAwareFlush:true,ReceiptMaxAttempts:opts.ReceiptMaxAttempts},http:noSDKRedirects(opts.HTTPClient)},
 	}
 	c.state=c.empty()
 	info,err:=os.Lstat(path)
