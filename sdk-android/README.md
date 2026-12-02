@@ -58,3 +58,11 @@ The count, UTF-8 event-array bytes (excluding metadata) and age defaults are 100
 سقف پیش‌فرض تعداد، حجم UTF-8 آرایه رویداد (بدون سربار) و عمر به‌ترتیب ۱۰۰۰، ۱ میگابایت دودویی و هفت روز است. رویداد بزرگ بدون حذف سایر رویدادها کنار گذاشته می‌شود و انقضا هنگام عملیات اعمال می‌شود. رسیدهای تأییدشده برای هر دسته ثبت می‌شوند، موارد حل‌نشده برای تلاش بعدی باقی می‌مانند و مهلت Retry-After مشاهده‌شده پس از بازکردن مجدد حفظ می‌شود. برنامه باید بازپخش پس از راه‌اندازی یا اتصال مجدد را زمان‌بندی کند؛ زمان‌سنج تلاش مجدد و لغو فراخواننده وجود ندارد.
 
 `clearQueue()` داده صف، نشست و اطلاعات تشخیصی را با حفظ محدوده حذف می‌کند. `close()` فقط رزرو مسیر را آزاد می‌کند. هیچ‌یک داده سرور یا بقایای فایل را حذف نمی‌کند. کلاینت حافظه‌ای قبلی تغییر نکرده است. آزمون JVM ذخیره محلی را بررسی می‌کند، نه رفتار دستگاه واقعی یا قطع برق.
+
+### HTTP redirects
+
+The built-in HTTP transport rejects redirects for credentialed session, admission and receipt requests. Configure the final HTTPS API URL directly. A redirect is an error and does not remove unconfirmed events. Custom transports must enforce the same policy. Loopback JVM/Dart tests verify the transport policy; native-device network behavior still requires verification.
+
+### تغییر مسیر HTTP
+
+انتقال HTTP داخلی تغییر مسیر درخواست‌های نشست، پذیرش و رسید را رد می‌کند. نشانی نهایی HTTPS را مستقیم تنظیم کنید. تغییر مسیر خطا محسوب می‌شود و رویداد تأییدنشده را حذف نمی‌کند. انتقال سفارشی نیز باید همین سیاست را اجرا کند. آزمون‌های محلی JVM و Dart سیاست انتقال را بررسی می‌کنند؛ رفتار شبکه دستگاه واقعی هنوز نیازمند بررسی است.
