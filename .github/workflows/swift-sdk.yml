@@ -26,3 +26,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: swift test
+
+  swift-linux:
+    name: Swift SDK Linux Tests
+    runs-on: ubuntu-latest
+    container: swift:5.10-jammy
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: sdk-swift
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift --version
+      - run: swift test
