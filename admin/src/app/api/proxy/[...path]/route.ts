@@ -56,3 +56,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   return forward(req, (await params).path);
 }
+
+export async function PUT(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
+  return forward(req, (await params).path);
+}
