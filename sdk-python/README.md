@@ -28,3 +28,15 @@ The opt-in path uses at most 100 events from one session per admission, recogniz
 برای هر تنانت و endpoint از مسیر خصوصی جداگانه با یک نویسنده فعال استفاده کنید. صف جدید به تنانت و endpoint متصل است و کلید API را ذخیره نمی‌کند. صف قدیمیِ دارای داده بدون اطلاعات مالکیت باید ابتدا با تنظیمات اصلی تخلیه یا صریحاً پاک شود. محدودیت تعداد صف ممکن است قدیمی‌ترین داده را حذف کند؛ محدودیت بایت و سن، رمزنگاری و تضمین تحویل اضافه نشده‌اند.
 
 فراخوانی `client.clear_queue()` رویدادها، نشست محلی و اطلاعات تشخیصی را پاک می‌کند اما مالکیت صف را حفظ می‌کند. این عملیات داده سرور، بقایای فایل یا نسخه پشتیبان را حذف نمی‌کند.
+
+## Optional durable queue limits and backpressure
+
+Set `max_queue_bytes` (serialized UTF-8 event-array bytes, not SQLite file size) and `max_event_age_ms` to enforce optional byte and age limits. Defaults are unset, so the existing count-only policy is unchanged. Oversized new events are counted as dropped without evicting existing fitting events. Oldest events can be evicted to satisfy the bounds. Expiry is enforced on track, diagnostics and flush, including between receipt chunks; there is no background timer. Deleting rows does not necessarily shrink the SQLite file or erase free pages and backups.
+
+Receipt-aware mode persists valid transient Retry-After deadlines (delta seconds capped at 24 hours, or HTTP-date). Receipt lookup may still run to reconcile the current admission. Later admissions respect the saved deadline, including after process restart, and raise `ReceiptRetryDeferredError` with `not_before_ms`. The caller controls manual or scheduled retries; no automatic retry scheduler is introduced.
+
+## محدودیت اختیاری صف و فشار برگشتی
+
+گزینه‌های `max_queue_bytes` (حجم UTF-8 آرایه رویدادهای JSON، نه حجم فایل SQLite) و `max_event_age_ms` سقف اختیاری حجم و عمر داده هستند. پیش‌فرض آنها تنظیم نشده است و محدودیت تعداد قبلی حفظ می‌شود. رویداد جدید بیش از حد بزرگ بدون حذف رویدادهای موجود کنار گذاشته می‌شود و شمار حذف‌ها ثبت می‌شود. انقضا هنگام افزودن، بررسی و تخلیه صف اعمال می‌شود، نه با زمان‌سنج پس‌زمینه. حذف ردیف‌ها تضمین کوچک‌شدن فایل SQLite یا پاک‌شدن صفحات آزاد و پشتیبان نیست.
+
+در حالت بررسی رسید، مهلت معتبر Retry-After ثبت می‌شود (ثانیه با سقف ۲۴ ساعت یا تاریخ HTTP). بررسی رسید پذیرش فعلی همچنان ممکن است انجام شود. پذیرش بعدی حتی پس از راه‌اندازی مجدد تا مهلت ثبت‌شده به تعویق می‌افتد و خطای `ReceiptRetryDeferredError` شامل `not_before_ms` است. زمان‌بندی تلاش مجدد بر عهده برنامه است.
