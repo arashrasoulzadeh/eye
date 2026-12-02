@@ -1,0 +1,32 @@
+name: Flutter SDK CI
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "sdk-flutter/**"
+      - ".github/workflows/flutter-sdk.yml"
+  push:
+    branches: [main]
+    paths:
+      - "sdk-flutter/**"
+      - ".github/workflows/flutter-sdk.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  flutter-sdk:
+    name: Flutter SDK Contract Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk-flutter
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+      - run: dart pub get
+      - run: dart analyze
+      - run: dart run test/eye_test.dart
+      - run: dart run test/receipt_test.dart
