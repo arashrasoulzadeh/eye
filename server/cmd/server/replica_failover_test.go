@@ -398,6 +398,27 @@ backend query_nodes
 		return last
 	}
 
+	// Exercise the real credential bootstrap and restricted ingestion pool
+	// through HAProxy, before and after a replica is killed. Query only
+	// identities from the original authenticated session.
+	lookupReceipts := func(r replica, wanted, expected []int) {
+		t.Helper()
+		items := make([]map[string]string, 0, len(wanted))
+		for _, i := range wanted {
+			items = append(items, map[string]string{"session_id": session.ID, "event_id": fmt.Sprintf("%s-%d", suffix, i)})
+		}
+		var result struct { AdmittedEventIDs []string `json:"admitted_event_ids"` }
+		request(r, "POST", "/ingest/receipts", "x-api-key", key, map[string]any{"events":items}, &result)
+		if result.AdmittedEventIDs == nil || len(result.AdmittedEventIDs) != len(expected) {
+			t.Fatalf("receipt lookup %s: got %v want %v", r.name, result.AdmittedEventIDs, expected)
+		}
+		for j, i := range expected {
+			if result.AdmittedEventIDs[j] != fmt.Sprintf("%s-%d", suffix, i) {
+				t.Fatalf("receipt lookup order: %v", result.AdmittedEventIDs)
+			}
+		}
+	}
+	lookupReceipts(lb, []int{0,3}, nil)
 	send(a, "/ingest", 0, 1)
 	wait("first event visible before failover", func() bool {
 		var n int64
@@ -411,6 +432,7 @@ backend query_nodes
 	// replica must recover it whether or not its drain has committed.
 	// Admit through the aggregate-producing route before the crash.
 	send(a, "/ingest/stream", 3, 1)
+	lookupReceipts(b, []int{3,2,0}, []int{3,0})
 	// Abruptly kill the actual API server after a successful admission.
 	if _, err := docker(ctx, "kill", "--signal", "KILL", a.name); err != nil {
 		t.Fatal(err)
@@ -426,10 +448,12 @@ backend query_nodes
 		return consecutive >= 5
 	})
 	wait("gRPC survives through unchanged endpoint", func() bool { return grpcReady(lb) })
+	lookupReceipts(lb, []int{3,1,0}, []int{3,0})
 	send(lb, "/ingest/stream", 0, 0)
 	// Changing routes on retry must not change the original aggregate decision.
 	send(lb, "/ingest", 3, 0)
 	send(lb, "/ingest/stream", 1, 1)
+	lookupReceipts(lb, []int{1,2,0,3}, []int{1,0,3})
 	count := func(table any) int64 {
 		var n int64
 		if err := db.Model(table).Where("tenant_id = ?", tenant.ID).Count(&n).Error; err != nil {
@@ -509,11 +533,12 @@ backend query_nodes
 	})
 	wait("gRPC available after backend rejoins", func() bool { return grpcReady(lb) })
 	send(lb, "/ingest/stream", 2, 0)
+	lookupReceipts(lb, []int{3,2,1,0}, []int{3,2,1,0})
 	queryStream(lb, []int{1, 2, 3}, checkpoint)
 	if count(&model.Event{}) != 4 || count(&model.IngestReceipt{}) != 4 {
 		t.Fatal("unexpected persisted count after load balancer recovery")
 	}
-	t.Log("INGEST_REPLICA_FAILOVER killed=1 surviving=1 replacement=1 persisted=4 receipts=4 aggregate_count=2 bucket_count=4 pending=0 grpc_query_stream=true grpc_resume=true load_balancer=true all_backends_down_503=true rejoined=true")
+	t.Log("INGEST_REPLICA_FAILOVER killed=1 surviving=1 replacement=1 persisted=4 receipts=4 aggregate_count=2 bucket_count=4 pending=0 grpc_query_stream=true grpc_resume=true load_balancer=true all_backends_down_503=true rejoined=true receipt_lookup=true")
 
 	// Keep the low-volume checks above intact. Restore both configured
 	// backends and exercise a separate bounded concurrent workload.

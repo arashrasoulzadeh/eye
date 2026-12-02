@@ -46,6 +46,7 @@ Extracted from server route registrations. Consult handlers for HTTP methods, re
 | `/settings` | Admin |
 | `/ingest` | Tenant ingestion |
 | `/ingest/stream` | Tenant ingestion |
+| `/ingest/receipts` | Tenant-scoped durable receipt lookup (POST, tenant API key) |
 | `/aggregate-counts` | Admin |
 | `/compression/assessment` | Admin session |
 | `/compression/prune` | Owner role |

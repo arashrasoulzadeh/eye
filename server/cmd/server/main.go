@@ -264,6 +264,17 @@ func main() {
 		return handler.TenantIngestAuth(cfg.AdminKey, verifyTenantKey, lookupSessionTenant, next)
 	}
 	mux.Handle("/ingest", ingestAuth(ih))
+	// Receipts expose identity membership only. Use a separate bounded
+	// limiter and the same credential/session bootstrap as ingestion, but
+	// never allow the admin-key bypass to create an unscoped lookup.
+	receiptLookup := &handler.IngestReceiptLookupHandler{DB: ingestDB, SetTenantContext: svc.SetTenantContext, Limiter: &service.LiveRateLimiter{Provider: settingsSvc}}
+	var receiptAuth http.Handler
+	if bootstrap != nil {
+		receiptAuth = handler.TenantIngestAuthWithBatch("", bootstrap.Authenticate, receiptLookup)
+	} else {
+		receiptAuth = handler.TenantIngestAuth("", verifyTenantKey, lookupSessionTenant, receiptLookup)
+	}
+	mux.Handle("/ingest/receipts", http.MaxBytesHandler(receiptAuth, handler.MaxReceiptLookupBytes))
 
 	streamPipeline := &service.StreamIngestPipeline{Repo: repo, Queue: ingestQueue, TierLimiter: tenantLimiter, QuotaLimiter: quotaLimiter, PIIFields: piiFields, DetectPII: cfg.PIIDetection, SchemaMode: cfg.SchemaMode}
 	if ingestDB != db {
