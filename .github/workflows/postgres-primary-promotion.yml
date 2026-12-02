@@ -1,0 +1,86 @@
+name: PostgreSQL Physical Promotion
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "server/cmd/server/**"
+      - "internal/storage/**"
+      - "internal/service/**"
+      - "internal/repository/**"
+      - "internal/model/**"
+      - "deploy/postgres/**"
+      - ".github/workflows/postgres-primary-promotion.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  physical-promotion:
+    name: PostgreSQL Physical Primary Promotion
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Exercise synchronous physical replication and promotion
+        shell: bash
+        run: |
+          set -euo pipefail
+          label="eye-ha-$(openssl rand -hex 8)"
+          network="$label"
+          primary_name="$label-primary"
+          standby_name="$label-standby"
+          image=timescale/timescaledb:latest-pg17
+          cleanup() {
+            local status=$?
+            if [[ "$status" != 0 ]]; then
+              docker logs --tail 100 "$primary_name" 2>/dev/null || true
+              docker logs --tail 100 "$standby_name" 2>/dev/null || true
+            fi
+            docker rm -fv "$standby_name" "$primary_name" >/dev/null 2>&1 || true
+            docker network rm "$network" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          docker network create "$network"
+          docker pull "$image"
+          primary="$(docker run -d --name "$primary_name" --label "eye.ha.fixture=$label" --network "$network" -p 127.0.0.1::5432 -e POSTGRES_USER=eye -e POSTGRES_PASSWORD=fixture-only -e POSTGRES_DB=eye "$image" -c wal_level=replica -c max_wal_senders=10 -c synchronous_commit=remote_apply)"
+          wait_db() {
+            local name="$1"
+            for i in $(seq 1 60); do
+              if docker exec "$name" psql -U eye -d eye -At -c 'SELECT 1' 2>/dev/null | grep -qx 1; then return; fi
+              sleep 1
+            done
+            echo "database did not become ready" >&2
+            return 1
+          }
+          wait_db "$primary"
+          primary_port="$(docker port "$primary" 5432/tcp | cut -d: -f2)"
+          owner_url="postgres://eye:fixture-only@127.0.0.1:$primary_port/eye?sslmode=disable"
+          go build -o "$RUNNER_TEMP/eye-ha-server" ./server/cmd/server
+          EYE_ENV=production DB_DRIVER=postgres DB_MIGRATION_MODE=only ENABLE_POSTGRES_RLS=true DATABASE_URL="$owner_url" "$RUNNER_TEMP/eye-ha-server"
+          for file in monthly-usage.sql runtime-role.sql ingest-role.sql; do
+            docker exec -i "$primary" psql -U eye -d eye -v ON_ERROR_STOP=1 < "deploy/postgres/$file"
+          done
+          docker exec "$primary" psql -U eye -d eye -v ON_ERROR_STOP=1 -c "ALTER ROLE eye_runtime PASSWORD 'runtime-fixture'; ALTER ROLE eye_ingest PASSWORD 'ingest-fixture';"
+          docker exec "$primary" sh -c 'printf "\nhost replication eye all scram-sha-256\n" >> "$PGDATA/pg_hba.conf"'
+          docker exec "$primary" psql -U eye -d eye -v ON_ERROR_STOP=1 -c 'SELECT pg_reload_conf()'
+          uid="$(docker exec "$primary" id -u postgres)"
+          gid="$(docker exec "$primary" id -g postgres)"
+          standby="$(docker run -d --name "$standby_name" --label "eye.ha.fixture=$label" --network "$network" -p 127.0.0.1::5432 --user "$uid:$gid" --tmpfs "/standby:rw,uid=$uid,gid=$gid,mode=0700" -e "PRIMARY_HOST=$primary_name" -e PGDATA=/standby --entrypoint sh "$image" -ec 'pg_basebackup -d "host=$PRIMARY_HOST user=eye password=fixture-only application_name=eye_standby" -D "$PGDATA" -Fp -Xs -R; exec postgres -D "$PGDATA" -c shared_preload_libraries=timescaledb -c listen_addresses="*" -c synchronous_standby_names=""')"
+          wait_db "$standby"
+          standby_port="$(docker port "$standby" 5432/tcp | cut -d: -f2)"
+          docker exec "$primary" psql -U eye -d eye -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET synchronous_standby_names TO 'FIRST 1 (eye_standby)'"
+          docker exec "$primary" psql -U eye -d eye -v ON_ERROR_STOP=1 -c 'SELECT pg_reload_conf()'
+          for i in $(seq 1 40); do
+            if docker exec "$primary" psql -U eye -d eye -At -c "SELECT count(*) FROM pg_stat_replication WHERE application_name='eye_standby' AND sync_state='sync' AND state='streaming'" | grep -qx 1; then break; fi
+            sleep 1
+          done
+          export EYE_TEST_HA_PRIMARY="$primary" EYE_TEST_HA_STANDBY="$standby" EYE_TEST_HA_LABEL="$label" EYE_TEST_MATERIALIZED_QUOTA=1
+          export RUNTIME_DATABASE_URL="postgres://eye_runtime:runtime-fixture@127.0.0.1:$primary_port,127.0.0.1:$standby_port/eye?sslmode=disable&target_session_attrs=read-write&connect_timeout=2"
+          export INGEST_DATABASE_URL="postgres://eye_ingest:ingest-fixture@127.0.0.1:$primary_port,127.0.0.1:$standby_port/eye?sslmode=disable&target_session_attrs=read-write&connect_timeout=2"
+          go test ./server/cmd/server -run '^TestPostgresPhysicalPrimaryPromotion$' -v -count=1 -timeout=3m | tee "$RUNNER_TEMP/promotion.txt"
+          grep 'PHYSICAL_PROMOTION ' "$RUNNER_TEMP/promotion.txt" >> "$GITHUB_STEP_SUMMARY"
