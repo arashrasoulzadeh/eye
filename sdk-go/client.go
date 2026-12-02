@@ -81,6 +81,17 @@ type Client struct {
 	doneCh   chan struct{}
 }
 
+// SDK requests carry tenant credentials and may contain events. Never follow
+// redirects, even within the same origin: a redirected POST may change method
+// or admit to an unintended route. Copy the supplied client so its own users
+// retain their redirect policy, timeout, transport and connection pool.
+func noSDKRedirects(client *http.Client) *http.Client {
+	if client == nil { client = http.DefaultClient }
+	copy := *client
+	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &copy
+}
+
 // NewClient constructs a Client and starts its background flush timer
 // (unless FlushInterval is 0, which disables it, matching web-sdk's EyeClient).
 func NewClient(opts Options) *Client {
@@ -101,7 +112,7 @@ func NewClient(opts Options) *Client {
 	}
 	c := &Client{
 		opts:   opts,
-		http:   opts.HTTPClient,
+		http:   noSDKRedirects(opts.HTTPClient),
 		stopCh: make(chan struct{}),
 		doneCh: make(chan struct{}),
 	}

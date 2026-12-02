@@ -36,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [go, admin]
+        image: [go, admin, backup]
     runs-on: ubuntu-latest
     steps:
       - name: Check out
@@ -107,3 +107,29 @@ jobs:
             NEXT_PUBLIC_RELEASE=sha-${{ github.sha }}
           cache-from: type=gha,scope=eye-admin-image
           cache-to: type=gha,mode=max,scope=eye-admin-image
+
+      - name: Backup Docker metadata
+        if: matrix.image == 'backup'
+        id: backup-meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_OWNER }}/eye-backup
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=tag
+            type=sha,format=long
+          flavor: latest=false
+
+      - name: Build and publish backup image
+        if: matrix.image == 'backup'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./deploy/backup/Dockerfile
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ steps.backup-meta.outputs.tags }}
+          labels: ${{ steps.backup-meta.outputs.labels }}
+          cache-from: type=gha,scope=eye-backup-image
+          cache-to: type=gha,mode=max,scope=eye-backup-image

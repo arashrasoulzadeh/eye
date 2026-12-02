@@ -56,7 +56,7 @@ export async function confirmedReceiptIDs(endpoint: string, apiKey: string, fetc
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10000);
   const post = (route: string, body: string) => fetcher(endpoint + route, {
-    method: "POST",
+    method:"POST", redirect:"manual",
     headers: { "content-type": "application/json", "x-api-key": apiKey },
     body, signal: controller.signal,
   });

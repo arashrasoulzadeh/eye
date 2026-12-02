@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - "sdk-flutter/**"
+      - "sdk-android/**"
       - "sdk-react-native/**"
       - "tests/sdk-e2e/**"
       - "server/**"
@@ -48,4 +49,33 @@ jobs:
             (cd sdk-flutter && dart run test/real_api_restart.dart first "$EYE_SDK_E2E_WORK")
             (cd sdk-flutter && dart run test/real_api_restart.dart second "$EYE_SDK_E2E_WORK")
             python3 tests/sdk-e2e/verify-restarts.py "$EYE_SDK_E2E_WORK/react-native-original.json" "$EYE_SDK_E2E_WORK/flutter-original.json"
+          '
+
+  android-restart:
+    name: Real API Android JVM Restart
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: go build -o "$RUNNER_TEMP/eye-android-server" ./server/cmd/server
+      - name: Real API restart across separate Gradle test workers
+        run: |
+          bash tests/sdk-e2e/run-with-api.sh "$RUNNER_TEMP/eye-android-server" bash -ec '
+            for phase in first second; do
+              (cd sdk-android && EYE_ANDROID_E2E_PHASE="$phase" gradle --no-daemon --rerun-tasks :eye:testDebugUnitTest --tests ir.meetarash.eye.RealApiRestartTest)
+            done
+            python3 tests/sdk-e2e/verify-restarts.py "$EYE_SDK_E2E_WORK/android-original.json"
           '

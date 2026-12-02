@@ -83,10 +83,13 @@ jobs:
           export EYE_SDK_E2E_TENANT EYE_SDK_E2E_FOREIGN_TENANT
           (cd sdk-go && go test -run '^TestReceiptAgainstActualAPIServer$' -v -count=1 -timeout=90s)
           (cd tests/web && npm test -- receipt-e2e.test.ts)
+          for phase in first second; do
+            (cd sdk-go && EYE_GO_E2E_PHASE="$phase" EYE_GO_E2E_WORK="$work" go test -run '^TestDurableReceiptActualAPIProcessRestart$' -v -count=1 -timeout=60s)
+          done
 
           node tests/sdk-e2e/node-restart.mjs first "$work"
           node tests/sdk-e2e/node-restart.mjs second "$work"
           PYTHONPATH=sdk-python python tests/sdk-e2e/python-restart.py first "$work"
           PYTHONPATH=sdk-python python tests/sdk-e2e/python-restart.py second "$work"
           node tests/browser/run-real-api-reload.mjs "$RUNNER_TEMP/eye-real-browser.js" "$work/browser-original.json"
-          python tests/sdk-e2e/verify-restarts.py "$work/node-original.json" "$work/python-original.json" "$work/browser-original.json"
+          python tests/sdk-e2e/verify-restarts.py "$work/go-original.json" "$work/node-original.json" "$work/python-original.json" "$work/browser-original.json"

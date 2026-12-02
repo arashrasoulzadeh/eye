@@ -40,3 +40,11 @@ Receipt-aware mode persists valid transient Retry-After deadlines (delta seconds
 گزینه‌های `max_queue_bytes` (حجم UTF-8 آرایه رویدادهای JSON، نه حجم فایل SQLite) و `max_event_age_ms` سقف اختیاری حجم و عمر داده هستند. پیش‌فرض آنها تنظیم نشده است و محدودیت تعداد قبلی حفظ می‌شود. رویداد جدید بیش از حد بزرگ بدون حذف رویدادهای موجود کنار گذاشته می‌شود و شمار حذف‌ها ثبت می‌شود. انقضا هنگام افزودن، بررسی و تخلیه صف اعمال می‌شود، نه با زمان‌سنج پس‌زمینه. حذف ردیف‌ها تضمین کوچک‌شدن فایل SQLite یا پاک‌شدن صفحات آزاد و پشتیبان نیست.
 
 در حالت بررسی رسید، مهلت معتبر Retry-After ثبت می‌شود (ثانیه با سقف ۲۴ ساعت یا تاریخ HTTP). بررسی رسید پذیرش فعلی همچنان ممکن است انجام شود. پذیرش بعدی حتی پس از راه‌اندازی مجدد تا مهلت ثبت‌شده به تعویق می‌افتد و خطای `ReceiptRetryDeferredError` شامل `not_before_ms` است. زمان‌بندی تلاش مجدد بر عهده برنامه است.
+
+### HTTP redirects
+
+Session, admission and receipt requests do not follow redirects. Configure the final API URL directly, including its HTTPS scheme. Redirects fail without discarding unconfirmed events. The SDK uses its own urllib opener with a ten-second socket timeout; it does not change the global redirect policy.
+
+### تغییر مسیر HTTP
+
+درخواست‌های نشست، پذیرش و رسید تغییر مسیر را دنبال نمی‌کنند. نشانی نهایی API با طرح HTTPS را مستقیم تنظیم کنید. خطای تغییر مسیر داده تأییدنشده را حذف نمی‌کند. SDK از opener مستقل urllib با مهلت سوکت ده ثانیه استفاده می‌کند و سیاست سراسری تغییر مسیر را عوض نمی‌کند.

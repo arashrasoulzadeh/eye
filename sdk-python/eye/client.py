@@ -16,6 +16,16 @@ _RECEIPT_BYTES = 64 * 1024
 _TRANSIENT_STATUS = {408, 429, 500, 502, 503, 504}
 
 
+class _NoRedirect(request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _open_request(req, timeout=10):
+    # A per-request opener avoids changing urllib's global redirect policy.
+    return request.build_opener(_NoRedirect()).open(req, timeout=timeout)
+
+
 class ReceiptRetryDeferredError(RuntimeError):
     def __init__(self, not_before_ms: int):
         self.not_before_ms = not_before_ms
@@ -98,7 +108,7 @@ class EyeClient:
         if current:
             return current
         body = json.dumps({"tenant_id": self.tenant_id, "device": {"runtime": "python"}}).encode()
-        response = request.urlopen(request.Request(self.endpoint + "/sessions", data=body, headers={"Content-Type": "application/json", "x-api-key": self.api_key}, method="POST"))
+        response = _open_request(request.Request(self.endpoint + "/sessions", data=body, headers={"Content-Type": "application/json", "x-api-key": self.api_key}, method="POST"))
         data = json.loads(response.read())
         session_id = data.get("session_id") or data.get("ID") or data.get("id")
         if not session_id:
@@ -176,7 +186,7 @@ class EyeClient:
         events = [json.loads(row[1]) for row in rows]
         try:
             body = json.dumps({"events": events}).encode()
-            response = request.urlopen(request.Request(self.endpoint + "/ingest", data=body, headers={"Content-Type": "application/json", "x-api-key": self.api_key}, method="POST"))
+            response = _open_request(request.Request(self.endpoint + "/ingest", data=body, headers={"Content-Type": "application/json", "x-api-key": self.api_key}, method="POST"))
             if response.status >= 300:
                 raise RuntimeError(f"ingest failed: HTTP {response.status}")
         except Exception as error:
@@ -218,7 +228,7 @@ class EyeClient:
             "Content-Type": "application/json", "x-api-key": self.api_key
         }, method="POST")
         try:
-            response = request.urlopen(req, timeout=10)
+            response = _open_request(req, timeout=10)
         except HTTPError as error:
             status = error.code
             try:
