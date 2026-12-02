@@ -124,3 +124,10 @@ For an external PostgreSQL database, set `server.databaseURL` (and optionally `s
 The dedicated **PostgreSQL Physical Promotion** workflow uses separate disposable TimescaleDB primary and physical standby containers. It waits for synchronous WAL replication (`synchronous_commit=remote_apply`), seeds acknowledged and pending events, kills only the labelled primary fixture, promotes the standby, and reconnects the original runtime and ingest pools using multi-host DSNs with `target_session_attrs=read-write`. It verifies retained receipts, recovered pending events, exact session/bucket/aggregate/quota totals, duplicate rejection and a fresh write.
 
 A stale pooled connection may report an error during transition; readiness and bounded read-only reconnect probes are used rather than blindly retrying writes. The printed recovery time measures this small CI fixture, not production RTO. The old primary is kept stopped; automatic leader election, fencing, asynchronous replication RPO, rejoining an old primary, TLS and production discovery remain deployment responsibilities. Never run this fault injection on production infrastructure.
+
+
+### Redundant proxy reconnect contract
+
+The PostgreSQL integration fixture starts two independent HAProxy instances and advertises their distinct endpoints. It establishes a gRPC health stream through the active proxy, kills that proxy, checks that the stream terminates, reconnects through the secondary endpoint, reconciles earlier receipt IDs and admits a fresh event. It then replaces a failed API container under its original DNS name and verifies that the secondary proxy routes to both healthy backends without restarting the proxy. Final session, receipt, aggregate, bucket and quota totals must match.
+
+This is a disposable Docker network test of explicit endpoint selection and reconnection, not a production floating IP, DNS failover service, TLS termination or transparent TCP migration guarantee. The replacement may reuse an IP address. A production client or infrastructure discovery layer must select a healthy endpoint, and stream consumers must reconnect and resume from their own checkpoint.

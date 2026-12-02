@@ -132,6 +132,8 @@ jobs:
         run: |
           CGO_ENABLED=0 go build -o "$RUNNER_TEMP/eye-replica-server" ./server/cmd/server
           set -o pipefail
+          EYE_TEST_REDUNDANT_PROXY=1 EYE_TEST_SERVER_BINARY="$RUNNER_TEMP/eye-replica-server" go test ./server/cmd/server -run '^TestPostgresServerReplicaFailover$' -v -count=1 -timeout=3m | tee postgres-redundant-proxy.txt
+          grep 'REDUNDANT_PROXY_FAILOVER ' postgres-redundant-proxy.txt >> "$GITHUB_STEP_SUMMARY"
           for profile in 250:50:0:20:full_db 125:50:0:20:full_db 125:500:0:20:full_db 100:500:0:100:full_db 100:500:1000:100:full_db 100:500:0:100:full_http 100:500:0:100:selective_http; do
             IFS=: read -r interval floor adaptive rounds retry_mode <<< "$profile"
             EYE_TEST_FAILOVER_INTERVAL_MS="$interval" EYE_TEST_FAILOVER_DRAIN_MIN="$floor" EYE_TEST_FAILOVER_ADAPTIVE_MAX="$adaptive" EYE_TEST_FAILOVER_ROUNDS="$rounds" EYE_TEST_FAILOVER_RETRY_MODE="$retry_mode" EYE_TEST_SERVER_BINARY="$RUNNER_TEMP/eye-replica-server" go test ./server/cmd/server -run '^TestPostgresServerReplicaFailover$' -v -count=1 -timeout=3m | tee -a postgres-failover-capacity.txt

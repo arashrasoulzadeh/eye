@@ -264,26 +264,30 @@ backend query_nodes
 	if err := os.WriteFile(proxyConfig, []byte(config), 0644); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		c, stop := context.WithTimeout(context.Background(), 15*time.Second)
-		defer stop()
-		if t.Failed() {
-			logs, _ := docker(c, "logs", "--tail", "80", proxyName)
-			t.Logf("load balancer logs: %s", logs)
+	startProxy := func(name string) replica {
+		t.Helper()
+		t.Cleanup(func() {
+			c, stop := context.WithTimeout(context.Background(), 15*time.Second)
+			defer stop()
+			if t.Failed() {
+				logs, _ := docker(c, "logs", "--tail", "80", name)
+				t.Logf("load balancer %s logs: %s", name, logs)
+			}
+			_, _ = docker(c, "rm", "-f", name)
+		})
+		if _, err := docker(ctx, "run", "-d", "--name", name, "--network", network,
+			"-p", "127.0.0.1::8080", "-p", "127.0.0.1::50052",
+			"--mount", "type=bind,source="+proxyConfig+",target=/usr/local/etc/haproxy/haproxy.cfg,readonly",
+			"--entrypoint", "haproxy", "haproxy:3.0-alpine", "-db", "-f", "/usr/local/etc/haproxy/haproxy.cfg"); err != nil {
+			t.Fatal(err)
 		}
-		_, _ = docker(c, "rm", "-f", proxyName)
-	})
-	if _, err := docker(ctx, "run", "-d", "--name", proxyName, "--network", network,
-		"-p", "127.0.0.1::8080", "-p", "127.0.0.1::50052",
-		"--mount", "type=bind,source="+proxyConfig+",target=/usr/local/etc/haproxy/haproxy.cfg,readonly",
-		"--entrypoint", "haproxy", "haproxy:3.0-alpine", "-db", "-f", "/usr/local/etc/haproxy/haproxy.cfg"); err != nil {
-		t.Fatal(err)
+		h, err := docker(ctx, "port", name, "8080/tcp")
+		if err != nil { t.Fatal(err) }
+		g, err := docker(ctx, "port", name, "50052/tcp")
+		if err != nil { t.Fatal(err) }
+		return replica{name, "http://" + h, g}
 	}
-	proxyHTTP, err := docker(ctx, "port", proxyName, "8080/tcp")
-	if err != nil { t.Fatal(err) }
-	proxyGRPC, err := docker(ctx, "port", proxyName, "50052/tcp")
-	if err != nil { t.Fatal(err) }
-	lb := replica{proxyName, "http://" + proxyHTTP, proxyGRPC}
+	lb := startProxy(proxyName)
 	probe := func() (int, string) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, lb.http+"/readyz", nil)
 		if err != nil { t.Fatal(err) }
@@ -508,6 +512,69 @@ backend query_nodes
 			t.Fatalf("%s query returned %d events", r.name, len(result))
 		}
 	}
+	// Run separately from the historical capacity profiles. The fixture
+	// exposes two independent proxy endpoints; the caller reconnects explicitly,
+	// without claiming an existing TCP connection can migrate.
+	if os.Getenv("EYE_TEST_REDUNDANT_PROXY") == "1" {
+		secondary := startProxy(proxyName+"-secondary")
+		wait("secondary proxy ready", func() bool { return ready(secondary) && grpcReady(secondary) })
+		// Establish a long-lived gRPC health stream through the active proxy.
+		conn, err := grpc.NewClient(lb.grpc, grpc.WithTransportCredentials(insecure.NewCredentials()))
+		if err != nil { t.Fatal(err) }
+		defer conn.Close()
+		watchCtx, stopWatch := context.WithTimeout(ctx, 15*time.Second)
+		defer stopWatch()
+		stream, err := healthpb.NewHealthClient(conn).Watch(watchCtx, &healthpb.HealthCheckRequest{Service:"eye.v1.Collector"})
+		if err != nil { t.Fatal(err) }
+		if state, err := stream.Recv(); err != nil || state.GetStatus() != healthpb.HealthCheckResponse_SERVING {
+			t.Fatalf("active proxy health stream not established: %v %v", state, err)
+		}
+		started := time.Now()
+		if _, err := docker(ctx, "kill", "--signal", "KILL", lb.name); err != nil { t.Fatal(err) }
+		if _, err := stream.Recv(); err == nil || watchCtx.Err() != nil {
+			t.Fatalf("existing stream did not terminate on proxy loss: %v", err)
+		}
+		wait("active proxy unavailable", func() bool { return !ready(lb) && !grpcReady(lb) })
+		wait("advertised secondary serves new connections", func() bool { return ready(secondary) && grpcReady(secondary) })
+		recovery := time.Since(started)
+		// Reconcile prior admissions before replaying the original IDs.
+		lookupReceipts(secondary, []int{3,2,1,0,4}, []int{3,2,1,0})
+		send(secondary, "/ingest/stream", 3, 0)
+		send(secondary, "/ingest/stream", 4, 1)
+		wait("new event materialized via secondary", func() bool { return count(&model.Event{}) == 5 })
+		queryStream(secondary, []int{1,2,3,4}, checkpoint)
+		// Replace the original backend under its advertised DNS name.
+		oldID, err := docker(ctx,"inspect","--format","{{.Id}}",a.name)
+		if err != nil { t.Fatal(err) }
+		if _, err := docker(ctx,"rm",a.name); err != nil { t.Fatal(err) }
+		replacement := start("a")
+		newID, err := docker(ctx,"inspect","--format","{{.Id}}",replacement.name)
+		if err != nil || newID == oldID { t.Fatal("backend was not replaced") }
+		wait("replacement ready", func() bool { return ready(replacement) && grpcReady(replacement) })
+		lb = secondary
+		seen = map[string]bool{}
+		wait("secondary discovers replacement under original DNS name", func() bool {
+			status, backend := probe()
+			if status == http.StatusOK { seen[backend] = true }
+			return seen["a"] && seen["b"]
+		})
+		lookupReceipts(secondary, []int{0,1,2,3,4}, []int{0,1,2,3,4})
+		send(secondary, "/ingest", 4, 0)
+		if count(&model.Event{}) != 5 || count(&model.IngestReceipt{}) != 5 { t.Fatal("duplicate or missing data after proxy loss") }
+		if err := db.First(&persisted,"id = ?",session.ID).Error; err != nil || persisted.EventCount != 5 { t.Fatalf("session count: %d %v", persisted.EventCount,err) }
+		for _, table := range []any{&model.AggregateCount{},&model.EventBucket{}} {
+			q := db.Model(table).Where("tenant_id = ?",tenant.ID)
+			want := int64(3)
+			if _,ok:=table.(*model.EventBucket);ok { q=q.Where("bucket = ?","minute");want=5 }
+			var n int64
+			if err:=q.Select("COALESCE(SUM(count),0)").Scan(&n).Error;err!=nil||n!=want{t.Fatalf("%T total=%d want=%d: %v",table,n,want,err)}
+		}
+		var totals struct{EventCount,StorageBytes int64}
+		if err:=db.Raw("SELECT COALESCE(SUM(event_count),0) AS event_count, COALESCE(SUM(storage_bytes),0) AS storage_bytes FROM public.eye_monthly_event_usage WHERE tenant_id = ?",tenant.ID).Scan(&totals).Error;err!=nil||totals.EventCount!=5||totals.StorageBytes!=20{t.Fatalf("quota totals %+v: %v",totals,err)}
+		t.Logf("REDUNDANT_PROXY_FAILOVER terminated_stream=true explicit_reconnect=true replacement_discovered=true persisted=5 receipts=5 elapsed_ms=%d",recovery.Milliseconds())
+		return
+	}
+
 	// With a already dead, stop the remaining configured backend and
 	// require a fail-closed 503 rather than routing to an unhealthy server.
 	// c is deliberately not registered: replacement discovery is outside
