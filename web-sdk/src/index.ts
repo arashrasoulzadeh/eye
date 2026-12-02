@@ -212,9 +212,9 @@ export class EyeClient {
       eventId: crypto.randomUUID(),
       eventName: name,
       clientTs: Date.now(),
-      // Snapshot JSON content at enqueue in receipt-aware mode; later retries
-      // must not change the original event body even if the caller mutates it.
-      payload: this.receiptAwareFlush ? JSON.parse(JSON.stringify(payload ?? {})) : (payload ?? {}),
+      // Snapshot JSON content before enqueue or eviction in both modes.
+      // Failed admission can be retried with the original event body and ID.
+      payload: JSON.parse(JSON.stringify(payload ?? {})),
       dims: props ? Object.fromEntries(Object.entries(props).map(([k, v]) => [k, String(v)])) : {},
       sessionId: this.sessionId,
     };
