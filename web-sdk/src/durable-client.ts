@@ -93,7 +93,7 @@ export class DurableEyeClient {
       const state=await this.prune(await this.load());
       if(state.sessionId&&!options?.forceNew)return state.sessionId;
       const response=await fetch(this.endpoint+"/sessions",{
-        method:"POST",headers:{"content-type":"application/json","x-api-key":this.apiKey},
+        method:"POST",redirect:"manual",headers:{"content-type":"application/json","x-api-key":this.apiKey},
         body:JSON.stringify({tenant_id:this.tenantId,device:{runtime:"browser-durable"}}),
       });
       if(!response.ok)throw new Error("[eye] session creation failed: HTTP "+response.status);

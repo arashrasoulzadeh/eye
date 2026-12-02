@@ -81,7 +81,7 @@ async function flushReceiptAttempt(endpoint: string, apiKey: string, events: Eve
     client_ts:e.clientTs, payload:e.payload, dims:e.dims,
   }))});
   const post = (route:string, body:string) => fetch(endpoint + route, {
-    method:"POST", headers:{"content-type":"application/json","x-api-key":apiKey},
+    method:"POST", redirect:"manual", headers:{"content-type":"application/json","x-api-key":apiKey},
     body, signal,
   });
 
