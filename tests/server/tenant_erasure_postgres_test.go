@@ -142,3 +142,44 @@ func TestPostgresLiveRevisionInvalidatesRemoteHub(t *testing.T) {
 	if remote.Snapshot(id)!=nil || len(remote.EventSnapshot(id,50))!=0 { t.Fatal("remote hub retained erased data") }
 	if _,ok:=<-ch;ok { t.Fatal("remote subscriber not closed") }
 }
+
+func TestPostgresDerivedErasureCoordinatesGlobalScoring(t *testing.T) {
+	ownerURL := os.Getenv("DATABASE_URL")
+	if ownerURL == "" { t.Skip("integration database required") }
+	db, err := storage.OpenDatabase(&config.Config{DBDriver:"postgres",DatabaseURL:ownerURL})
+	if err != nil { t.Fatal(err) }
+	pool, err := db.DB()
+	if err != nil { t.Fatal(err) }
+	defer pool.Close()
+	// The production startup migration normally installs these objects.
+	if err := service.MigrateGlobalIntelligence(db); err != nil { t.Fatal(err) }
+	tenant, session := uuid.NewString(), uuid.NewString()
+	defer func(){
+		db.Where("tenant_id = ?", tenant).Delete(&model.IntelligenceInference{})
+		db.Where("tenant_id = ?", tenant).Delete(&model.Session{})
+		db.Exec("DELETE FROM public.eye_dirty_sessions WHERE tenant_id = ?",tenant)
+		db.Exec("DELETE FROM public.eye_scoring_checkpoints WHERE tenant_id = ?",tenant)
+		db.Where("id = ?",tenant).Delete(&model.Tenant{})
+	}()
+	if err:=db.Create(&model.Tenant{ID:tenant,Name:tenant}).Error;err!=nil{t.Fatal(err)}
+	if err:=db.Create(&model.Session{ID:session,TenantID:tenant}).Error;err!=nil{t.Fatal(err)}
+	if err:=db.Create(&model.IntelligenceInference{TenantID:tenant,Kind:"session",EntityID:session}).Error;err!=nil{t.Fatal(err)}
+	if err:=db.Exec("INSERT INTO public.eye_scoring_checkpoints(tenant_id,signature,reconciled_at) VALUES (?,?,?)",tenant,"old",time.Now()).Error;err!=nil{t.Fatal(err)}
+	tx:=db.Begin()
+	if tx.Error!=nil{t.Fatal(tx.Error)}
+	defer tx.Rollback()
+	if err:=tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))","eye:global-scoring:"+tenant).Error;err!=nil{t.Fatal(err)}
+	ctx,cancel:=context.WithTimeout(context.Background(),500*time.Millisecond)
+	_,err=service.EraseTenantAnalytics(ctx,db,tenant)
+	cancel()
+	if err==nil{t.Fatal("erasure ignored active scoring transaction")}
+	if err:=tx.Commit().Error;err!=nil{t.Fatal(err)}
+	ctx,cancel=context.WithTimeout(context.Background(),10*time.Second)
+	defer cancel()
+	result,err:=service.EraseTenantAnalytics(ctx,db,tenant)
+	if err!=nil||result["intelligence_inferences"]!=1{t.Fatalf("erase: %v %v",result,err)}
+	for _,table:=range []string{"intelligence_inferences","eye_dirty_sessions","eye_scoring_checkpoints"}{
+		var count int64
+		if err:=db.Table(table).Where("tenant_id = ?",tenant).Count(&count).Error;err!=nil||count!=0{t.Fatalf("remaining %s: %d %v",table,count,err)}
+	}
+}
