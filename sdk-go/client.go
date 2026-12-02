@@ -68,6 +68,9 @@ type Client struct {
 	http *http.Client
 
 	mu        sync.Mutex
+	// Receipt-aware flushes must not overlap. The advisory deadline is protected by mu.
+	receiptFlushMu sync.Mutex
+	receiptNotBefore time.Time
 	buffer    []Event
 	sessionID string
 	userID    string
@@ -266,10 +269,24 @@ func (c *Client) Track(name string, payload, dims map[string]any) error {
 	}
 	c.buffer = append(c.buffer, ev)
 	shouldFlush := c.opts.BatchSize > 0 && len(c.buffer) >= c.opts.BatchSize
+	if c.opts.ReceiptAwareFlush && time.Now().Before(c.receiptNotBefore) {
+		shouldFlush = false
+	}
 	c.mu.Unlock()
 
 	if shouldFlush {
-		go func() { _ = c.Flush(context.Background()) }()
+		if c.opts.ReceiptAwareFlush {
+			// Reserve before launching: high-rate Track calls cannot accumulate
+			// goroutines waiting to flush while a request is in flight.
+			if c.receiptFlushMu.TryLock() {
+				go func() {
+					defer c.receiptFlushMu.Unlock()
+					_ = c.flush(context.Background())
+				}()
+			}
+		} else {
+			go func() { _ = c.Flush(context.Background()) }()
+		}
 	}
 	return nil
 }
@@ -277,6 +294,15 @@ func (c *Client) Track(name string, payload, dims map[string]any) error {
 // Flush POSTs all currently-buffered events to /ingest and clears the
 // buffer on success. A no-op when the buffer is empty.
 func (c *Client) Flush(ctx context.Context) error {
+	if c.opts.ReceiptAwareFlush {
+		if err := ctx.Err(); err != nil { return err }
+		if !c.receiptFlushMu.TryLock() { return ErrReceiptFlushInProgress }
+		defer c.receiptFlushMu.Unlock()
+	}
+	return c.flush(ctx)
+}
+
+func (c *Client) flush(ctx context.Context) error {
 	c.mu.Lock()
 	if len(c.buffer) == 0 {
 		c.mu.Unlock()
@@ -284,6 +310,14 @@ func (c *Client) Flush(ctx context.Context) error {
 			c.opts.Logger.Printf("[eye] flush skipped: buffer empty")
 		}
 		return nil
+	}
+	if c.opts.ReceiptAwareFlush {
+		if err := ctx.Err(); err != nil { c.mu.Unlock(); return err }
+		if time.Now().Before(c.receiptNotBefore) {
+			err := &ReceiptRetryDeferredError{NotBefore: c.receiptNotBefore}
+			c.mu.Unlock()
+			return err
+		}
 	}
 	events := c.buffer
 	c.buffer = nil
