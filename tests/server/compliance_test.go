@@ -18,7 +18,7 @@ func newComplianceTestDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Tenant{}, &model.Session{}, &model.Event{}, &model.IngestReceipt{}, &model.LiveCacheRevision{}, &model.PendingStreamEvent{}, &model.CohortMembership{}, &model.ExperimentAssignment{}, &model.EventBucket{}, &model.AggregateCount{}); err != nil {
+	if err := db.AutoMigrate(&model.Tenant{}, &model.Session{}, &model.Event{}, &model.IngestReceipt{}, &model.LiveCacheRevision{}, &model.PendingStreamEvent{}, &model.CohortMembership{}, &model.ExperimentAssignment{}, &model.EventBucket{}, &model.AggregateCount{}, &model.IntelligenceInference{}); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -120,4 +120,31 @@ func TestComplianceErasureRemovesPendingAndReceiptIdentities(t *testing.T) {
 		if err:=db.Model(table).Where("session_id = ?","a").Count(&count).Error;err!=nil || count!=0 { t.Fatalf("remaining %T: %d %v",table,count,err) }
 	}
 	if got,err:=q.EnqueueForSessions([]*model.Event{pending},true);err!=nil || len(got)!=0 { t.Fatalf("stale session: %d %v",len(got),err) }
+}
+
+func TestSessionErasureRemovesAttributableInferenceSnapshots(t *testing.T) {
+	db := newComplianceTestDB(t)
+	session := model.Session{ID:"erase",TenantID:"a",UserID:"user-a"}
+	if err:=db.Create(&session).Error;err!=nil{t.Fatal(err)}
+	if err:=db.Create(&model.Session{ID:"keep",TenantID:"a",UserID:"user-b"}).Error;err!=nil{t.Fatal(err)}
+	if err:=db.Create(&model.Event{EventID:"raw",TenantID:"a",SessionID:"erase"}).Error;err!=nil{t.Fatal(err)}
+	if err:=db.Create(&model.IngestReceipt{EventID:"expired-raw",TenantID:"a",SessionID:"erase",AcceptedAt:time.Now()}).Error;err!=nil{t.Fatal(err)}
+	for _,row:=range []model.IntelligenceInference{
+		{TenantID:"a",Kind:"event",EntityID:"raw"},
+		{TenantID:"a",Kind:"event",EntityID:"expired-raw"},
+		{TenantID:"a",Kind:"session",EntityID:"erase"},
+		{TenantID:"a",Kind:"user",EntityID:"user-a"},
+		{TenantID:"a",Kind:"session",EntityID:"keep"},
+		{TenantID:"a",Kind:"user",EntityID:"user-b"},
+		{TenantID:"b",Kind:"event",EntityID:"raw"},
+		{TenantID:"b",Kind:"session",EntityID:"erase"},
+		{TenantID:"b",Kind:"user",EntityID:"user-a"},
+	}{
+		if err:=db.Create(&row).Error;err!=nil{t.Fatal(err)}
+	}
+	if _,err:=(&service.ComplianceService{DB:db}).EraseSession("erase");err!=nil{t.Fatal(err)}
+	var count int64
+	if err:=db.Model(&model.IntelligenceInference{}).Where("tenant_id = ?","a").Count(&count).Error;err!=nil||count!=2{t.Fatalf("target snapshots remaining: %d %v",count,err)}
+	if err:=db.Model(&model.IntelligenceInference{}).Where("tenant_id = ? AND entity_id IN ?","a",[]string{"keep","user-b"}).Count(&count).Error;err!=nil||count!=2{t.Fatalf("unrelated snapshots removed: %d %v",count,err)}
+	if err:=db.Model(&model.IntelligenceInference{}).Where("tenant_id = ?","b").Count(&count).Error;err!=nil||count!=3{t.Fatalf("foreign snapshots removed: %d %v",count,err)}
 }
