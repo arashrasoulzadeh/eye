@@ -71,6 +71,21 @@ describe("EyeClient", () => {
     expect((globalThis as any).localStorage.getItem("eye_session_id")).toBe("new-session");
   });
 
+  it.each([{}, null, { ID: 123 }, { session_id: "" }, { id: "   " }])("rejects malformed session response %j without caching it", async (body) => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(Response.json(body)).mockResolvedValueOnce(Response.json({ ID: "valid-session" }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const c = new EyeClient({ tenantId: "t1", flushIntervalMs: 0 });
+      await expect(c.ensureSession("http://api", "key")).rejects.toThrow(/session creation returned no id/);
+      expect(c.getSessionId()).toBeNull();
+      expect(localStorage.getItem("eye_session_id")).toBeNull();
+      expect(await c.ensureSession("http://api", "key")).toBe("valid-session");
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("sends a device object in the session-creation body", async () => {
     const fetchMock = vi.fn().mockResolvedValue({ json: async () => ({ session_id: "s1" }) });
     (globalThis as any).fetch = fetchMock;
