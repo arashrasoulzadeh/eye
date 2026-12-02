@@ -29,3 +29,15 @@ Use a separate private queue file for each endpoint and tenant, with one active 
 برای هر تنانت و endpoint فایل خصوصی جداگانه با یک نویسنده فعال استفاده کنید. فایل جدید به تنانت و endpoint متصل است نه کلید API؛ صف قدیمی بدون مالکیت باید ابتدا با تنظیمات اصلی تخلیه یا پاک شود. جایگزینی فایل اتمیک است اما تضمین fsync نیست. محدودیت تعداد صف ممکن است قدیمی‌ترین داده را حذف کند؛ محدودیت بایت و سن و رمزنگاری اضافه نشده‌اند.
 
 `await eye.clearQueue()` صف، نشست و اطلاعات تشخیصی محلی را پاک می‌کند و مالکیت را حفظ می‌کند. این عملیات داده سرور، نسخه پشتیبان یا بقایای فایل را حذف نمی‌کند.
+
+## Optional durable queue limits and backpressure
+
+Set `maxQueueBytes` to cap the serialized UTF-8 event-array size (excluding queue metadata and file-system overhead), and `maxEventAgeMs` to expire old events. Both are optional; existing count-only defaults remain unchanged. Oversized new events are counted as drops without evicting existing fitting events. Expiry is enforced on track, diagnostics and flush, including between receipt chunks, not by a background timer.
+
+Receipt-aware mode records observed transient Retry-After deadlines (delta seconds capped at 24 hours or HTTP-date). Receipt reconciliation can still proceed for the current admission. Future admissions respect the persisted deadline, even after reopening, and reject with `ReceiptRetryDeferredError` containing `notBefore` (epoch milliseconds). The caller schedules later retries. The queue still requires one active writer per file; these limits are not a physical disk quota, secure deletion, or power-loss guarantee.
+
+## محدودیت اختیاری صف و فشار برگشتی
+
+گزینه‌های `maxQueueBytes` (اندازه UTF-8 آرایه JSON رویدادها، بدون سربار فایل) و `maxEventAgeMs` سقف اختیاری حجم و عمر هستند. پیش‌فرض محدودیت تعداد قبلی حفظ می‌شود. رویداد جدید بیش از حد بزرگ بدون حذف رویدادهای موجود کنار گذاشته می‌شود و شمار حذف‌ها ثبت می‌شود. انقضا هنگام افزودن، بررسی و تخلیه صف اعمال می‌شود، نه با زمان‌سنج پس‌زمینه.
+
+در حالت بررسی رسید، مهلت Retry-After مشاهده‌شده ثبت می‌شود (ثانیه با سقف ۲۴ ساعت یا تاریخ HTTP). بررسی رسید پذیرش فعلی می‌تواند ادامه یابد. پذیرش بعدی حتی پس از بازکردن مجدد تا مهلت ثبت‌شده به تعویق می‌افتد و خطای `ReceiptRetryDeferredError` شامل `notBefore` بر حسب میلی‌ثانیه است. زمان‌بندی تلاش مجدد بر عهده برنامه است. هر فایل صف همچنان تنها یک نویسنده فعال دارد و این محدودیت‌ها تضمین حجم دیسک، پاک‌سازی امن یا قطع برق نیستند.
