@@ -199,6 +199,7 @@ export const api = {
     retention: (tenantId: string, granularity: "daily" | "weekly" = "daily", range?: { from_ts: number; to_ts: number }) => req<Array<{ cohort_period: string; cohort_size: number; active_by_n: number[]; retained_pct: number[] }>>(`analytics/retention?tenant_id=${encodeURIComponent(tenantId)}&granularity=${granularity}${range ? `&from_ts=${range.from_ts}&to_ts=${range.to_ts}` : ""}`).then((value) => Array.isArray(value) ? value : []),
     views: (tenantId: string) => req<Array<{ id: string; tenant_id: string; name: string; query: string; created_at: number; updated_at: number }>>(`analytics/views?tenant_id=${encodeURIComponent(tenantId)}`).then((value) => Array.isArray(value) ? value : []),
     saveView: (tenantId: string, name: string, query: string) => req<unknown>(`analytics/views?tenant_id=${encodeURIComponent(tenantId)}`, { method: "POST", body: JSON.stringify({ name, query }) }),
+    updateView: (tenantId: string, id: string, name: string, query: string) => req<unknown>(`analytics/views/${encodeURIComponent(id)}?tenant_id=${encodeURIComponent(tenantId)}`, { method: "PUT", body: JSON.stringify({ name, query }) }),
     deleteView: (tenantId: string, id: string) => req<void>(`analytics/views/${encodeURIComponent(id)}?tenant_id=${encodeURIComponent(tenantId)}`, { method: "DELETE" }),
   },
   intelligence: {
