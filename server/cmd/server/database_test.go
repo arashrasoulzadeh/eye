@@ -9,6 +9,7 @@ import (
 	"github.com/arashrasoulzadeh/eye/internal/config"
 	"github.com/arashrasoulzadeh/eye/internal/model"
 	"github.com/arashrasoulzadeh/eye/internal/storage"
+	"github.com/arashrasoulzadeh/eye/internal/service"
 	"github.com/google/uuid"
 )
 
@@ -40,8 +41,32 @@ func TestPostgresExternalMigrationRuntime(t *testing.T) {
 		}
 		if err!=nil { t.Fatal(err) }
 		id:=uuid.NewString()
-		defer owner.Where("id = ?",id).Delete(&model.Session{})
-		if err:=db.Create(&model.Session{ID:id,TenantID:id}).Error;err!=nil { t.Fatal(err) }
+		defer func() {
+			owner.Where("id = ?", id).Delete(&model.Session{})
+			owner.Where("tenant_id = ?", id).Delete(&model.IntelligenceInference{})
+			owner.Where("tenant_id = ?", id).Delete(&model.IntelligenceInferenceRun{})
+			owner.Exec("DELETE FROM eye_scoring_checkpoints WHERE tenant_id = ?", id)
+			owner.Exec("DELETE FROM eye_dirty_sessions WHERE tenant_id = ?", id)
+			owner.Where("id = ?", id).Delete(&model.Tenant{})
+		}()
+		if err := db.Create(&model.Tenant{ID: id, Name: "runtime scoring test"}).Error; err != nil { t.Fatal(err) }
+		now := time.Now().UTC()
+		if err:=db.Create(&model.Session{ID:id,TenantID:id,UserID:id,StartedAt:now.Add(-time.Hour),LastSeen:now.Add(-time.Hour)}).Error;err!=nil { t.Fatal(err) }
+		var dirty int64
+		if err := db.Table("eye_dirty_sessions").Where("tenant_id = ? AND session_id = ?", id, id).Count(&dirty).Error; err != nil || dirty != 1 {
+			t.Fatalf("migration must capture runtime session changes: count=%d err=%v", dirty, err)
+		}
+		svc := &service.UserIntelligenceService{DB: db}
+		if err := svc.ScoreGlobalModel(ctx, service.GlobalIntelligenceBundle{Schema: 1, Version: "runtime-role-test"}, now); err != nil {
+			t.Fatalf("scoring under non-owner runtime: %v", err)
+		}
+		var checkpoint int64
+		if err := db.Table("eye_scoring_checkpoints").Where("tenant_id = ?", id).Count(&checkpoint).Error; err != nil || checkpoint != 1 {
+			t.Fatalf("runtime scoring checkpoint: count=%d err=%v", checkpoint, err)
+		}
+		if err := db.Table("eye_dirty_sessions").Where("tenant_id = ?", id).Count(&dirty).Error; err != nil || dirty != 0 {
+			t.Fatalf("successful scoring must consume dirty session: count=%d err=%v", dirty, err)
+		}
 		var session model.Session
 		if err:=db.First(&session,"id = ?",id).Error;err!=nil { t.Fatal(err) }
 		if err:=db.Model(&session).Update("event_count",3).Error;err!=nil { t.Fatal(err) }

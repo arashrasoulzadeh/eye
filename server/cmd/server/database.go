@@ -32,12 +32,22 @@ func prepareDatabase(ctx context.Context, db *gorm.DB, cfg *config.Config) error
 			if err := db.Raw("SELECT has_table_privilege(current_user, to_regclass(?), 'SELECT') AND has_table_privilege(current_user, to_regclass(?), 'INSERT') AND has_table_privilege(current_user, to_regclass(?), 'UPDATE') AND has_table_privilege(current_user, to_regclass(?), 'DELETE')", stmt.Schema.Table, stmt.Schema.Table, stmt.Schema.Table, stmt.Schema.Table).Scan(&allowed).Error; err != nil { return err }
 			if !allowed { return fmt.Errorf("runtime DML permissions missing for %s", stmt.Schema.Table) }
 		}
+		// Permanent scoring objects must already exist and be accessible to the
+		// shared runtime. Temporary work tables remain transaction-local.
+		for _, table := range []string{"public.eye_dirty_sessions", "public.eye_scoring_checkpoints"} {
+			for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "DELETE"} {
+				var allowed bool
+				if err := db.Raw("SELECT COALESCE(has_table_privilege(current_user, to_regclass(?), ?), false)", table, privilege).Scan(&allowed).Error; err != nil { return err }
+				if !allowed { return fmt.Errorf("global scoring schema or %s privilege missing for %s; run migration-only mode and provision runtime grants", privilege, table) }
+			}
+		}
 		return nil
 	case "", "startup", "only":
 		if err := repository.New(db).Migrate(); err != nil { return err }
 		if err := db.AutoMigrate(&service.MetricSample{}, &model.AnalyticsView{}); err != nil { return err }
 		if cfg.IsPostgres() {
 			if err := storage.ApplyPostgresFeatures(db); err != nil { return err }
+			if err := service.MigrateGlobalIntelligence(db); err != nil { return fmt.Errorf("migrate global intelligence: %w", err) }
 			if cfg.EnablePostgresRLS { return storage.ApplyPostgresRLS(db) }
 		}
 		return nil
