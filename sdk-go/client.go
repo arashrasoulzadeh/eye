@@ -43,6 +43,9 @@ type Options struct {
 	// ReceiptAwareFlush retains unconfirmed events after partial or ambiguous
 	// admission. Requires the API server's /ingest/receipts endpoint.
 	ReceiptAwareFlush bool
+	// ReceiptMaxAttempts bounds admission attempts per chunk (1 by default,
+	// capped at 5). Only used with ReceiptAwareFlush.
+	ReceiptMaxAttempts int
 	// Debug, when true, logs verbose info for Track/Flush/session lifecycle
 	// (via Go's standard "log" package) and validates each tracked event's
 	// shape (missing name, nil payload) instead of silently buffering it —
