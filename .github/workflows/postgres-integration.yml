@@ -63,7 +63,7 @@ jobs:
           DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
           RLS_DATABASE_URL: postgres://eye_app:eye-app-test@localhost:5432/eye?sslmode=disable
       - name: Tenant erasure and queue coordination
-        run: go test ./tests/server -run '^TestPostgres((Tenant|Session)ErasureCoordinatesQueue|LiveRevisionInvalidatesRemoteHub)$' -v -count=1
+        run: go test ./tests/server -run '^TestPostgres((Tenant|Session)ErasureCoordinatesQueue|DerivedErasureCoordinatesGlobalScoring|LiveRevisionInvalidatesRemoteHub)$' -v -count=1
         env:
           DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
           RLS_DATABASE_URL: postgres://eye_app:eye-app-test@localhost:5432/eye?sslmode=disable
