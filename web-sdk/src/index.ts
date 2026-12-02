@@ -160,9 +160,11 @@ export class EyeClient {
     if (this.sessionId) return this.sessionId;
     const res = await fetch(endpoint + "/sessions", {
       method: "POST",
+      redirect: "manual",
       headers: { "content-type": "application/json", "x-api-key": apiKey },
       body: JSON.stringify({ tenant_id: this.tenantId, device: collectDeviceInfo() }),
     });
+    if (!res.ok) throw new Error("[eye] session creation failed: HTTP " + res.status);
     const data = await res.json();
     // The real backend's SessionsHandler returns the raw model.Session
     // (capitalized `ID`, no json tags, since the admin UI also depends on
@@ -267,11 +269,18 @@ export class EyeClient {
       })),
     };
     if (this.debug) console.info("[eye] flushing", events.length, "events");
-    await fetch(endpoint + "/ingest", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-api-key": apiKey ?? "" },
-      body: JSON.stringify(body),
-    });
+    try {
+      const response = await fetch(endpoint + "/ingest", {
+        method: "POST",
+        redirect: "manual",
+        headers: { "content-type": "application/json", "x-api-key": apiKey ?? "" },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) throw new Error("[eye] flush failed: HTTP " + response.status);
+    } catch (error) {
+      this.requeue(events);
+      throw error;
+    }
     if (this.debug) console.info("[eye] flush complete");
   }
 
