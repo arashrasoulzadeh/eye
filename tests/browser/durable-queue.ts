@@ -28,6 +28,19 @@ async function run() {
     return Response.json(admissions.length === 1 ? {accepted:1,rejected:2} : {accepted:events.length,rejected:0});
   };
   try {
+    // Invalid session responses must never become durable session state.
+    const invalidClient = new DurableEyeClient({...opts,queueKey:crypto.randomUUID()});
+    const normalFetch = window.fetch;
+    try {
+      for (const body of [null, {}, {ID:123}, {ID:""}, {ID:"   "}]) {
+        window.fetch = async () => Response.json(body);
+        await rejects(invalidClient.ensureSession(),"invalid session must reject");
+        assert((await invalidClient.diagnostics()).sessionId === null,"invalid session must not persist");
+      }
+    } finally { window.fetch = normalFetch; }
+    assert(await invalidClient.ensureSession() === "session","valid retry after malformed session");
+    await invalidClient.clearQueue();
+
     const client = new DurableEyeClient(opts);
     await client.ensureSession();
     const payload = {nested:{value:"original"}};
