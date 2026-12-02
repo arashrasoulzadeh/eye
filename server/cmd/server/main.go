@@ -39,6 +39,9 @@ func cors(origins string, next http.Handler) http.Handler {
 		if allowed["*"] || allowed[origin] {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Add("Vary", "Origin")
+			if origin != "" {
+				w.Header().Add("Access-Control-Expose-Headers", "Retry-After")
+			}
 		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type,x-api-key,x-admin-key")
