@@ -120,7 +120,7 @@ export class EyeReactNativeClient {
     return this.withLock(async () => {
       await this.load();
       if (this.state.sessionId) return this.state.sessionId;
-      const response = await this.opts.fetch(`${this.opts.endpoint}/sessions`, { method: "POST", headers: { "content-type": "application/json", "x-api-key": this.opts.apiKey }, body: JSON.stringify({ tenant_id: this.opts.tenantId, device: { runtime: "react-native" } }) });
+      const response = await this.opts.fetch(`${this.opts.endpoint}/sessions`, { method: "POST", redirect: "manual", headers: { "content-type": "application/json", "x-api-key": this.opts.apiKey }, body: JSON.stringify({ tenant_id: this.opts.tenantId, device: { runtime: "react-native" } }) });
       if (!response.ok) throw new Error(`session creation failed: HTTP ${response.status}`);
       const body = await response.json() as { ID?: string; id?: string; session_id?: string };
       const id = body.session_id ?? body.ID ?? body.id;
@@ -158,7 +158,7 @@ export class EyeReactNativeClient {
       try {
         if (this.opts.receiptAwareFlush) return await this.flushWithBudget(signal);
         const events = [...this.state.events];
-        const response = await this.opts.fetch(this.opts.endpoint + "/ingest", { method: "POST", headers: { "content-type": "application/json", "x-api-key": this.opts.apiKey }, body: JSON.stringify({ events }) });
+        const response = await this.opts.fetch(this.opts.endpoint + "/ingest", { method: "POST", redirect: "manual", headers: { "content-type": "application/json", "x-api-key": this.opts.apiKey }, body: JSON.stringify({ events }) });
         if (!response.ok) throw new Error("ingest failed: HTTP " + response.status);
         await this.persist({ ...this.state, events: [], lastFlushAt: Date.now(), lastError: null });
         return events.length;
