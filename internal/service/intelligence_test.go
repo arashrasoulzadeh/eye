@@ -493,3 +493,18 @@ func TestIntelligenceRefreshBatchesProfileAndBehaviorWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestIntelligenceRefreshDoesNotMergeAnonymousSessionsIntoOneUser(t *testing.T) {
+	db,err:=gorm.Open(sqlite.Open(":memory:"),&gorm.Config{});if err!=nil{t.Fatal(err)}
+	if err:=db.AutoMigrate(&model.Session{},&model.Event{},&model.UserIntelligence{},&model.IntelligenceModel{});err!=nil{t.Fatal(err)}
+	for _,row:=range []model.Session{{ID:"a",TenantID:"t"},{ID:"b",TenantID:"t"},{ID:"known",TenantID:"t",UserID:"known-user"},{ID:"event-identity",TenantID:"t"}}{
+		if err:=db.Create(&row).Error;err!=nil{t.Fatal(err)}
+	}
+	if err:=db.Create(&model.Event{EventID:"e",TenantID:"t",SessionID:"event-identity",UserID:"event-user"}).Error;err!=nil{t.Fatal(err)}
+	count,err:=(&UserIntelligenceService{DB:db}).Refresh("t",time.Now())
+	if err!=nil||count!=2{t.Fatalf("expected only explicit identities: %d %v",count,err)}
+	var rows []model.UserIntelligence
+	if err:=db.Where("tenant_id = ?","t").Find(&rows).Error;err!=nil{t.Fatal(err)}
+	if len(rows)!=2{t.Fatalf("profiles=%d",len(rows))}
+	for _,row:=range rows{if row.UserID==""{t.Fatal("synthetic anonymous profile created")}}
+}
