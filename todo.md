@@ -19,7 +19,6 @@ Use TDD and the repository rules in [AGENTS.md](AGENTS.md) and [phases.md](phase
 - [ ] Validate Kubernetes/Helm multi-replica deployment with external PostgreSQL, separate runtime/ingest credentials, gRPC service exposure, readiness, rolling updates, graceful shutdown, pod disruption and replacement discovery.
 - [ ] Validate redundant load-balancer failover and production service discovery; test loss of an active proxy without relying on transparent migration of existing TCP streams.
 - [ ] Add durable live-event/counter delivery and explicit reconnect/resume semantics across replicas where needed; existing query-stream checkpoints do not guarantee durable live notifications.
-- [ ] Investigate scoped-role permission failures in global intelligence dirty-session queue initialization observed during PostgreSQL integration; move required DDL into migrations if confirmed and test least-privilege inference.
 - [ ] Reconcile documentation and deployed configuration for tenant scopes, migration mode, readiness, credential roles and production storage; test upgrades and rollback with mixed-version restrictions.
 - [ ] Review privacy defaults for identifiers, IP/user-agent collection, pseudonymization, erasure, retention and SDK automatic tracking; implement missing configurable controls and verify end-to-end deletion.
 - [ ] Audit repository and deployment secret handling, TLS, key rotation and authorization boundaries; verify no real secrets are tracked, and remediate any confirmed exposure without reproducing secret values.
