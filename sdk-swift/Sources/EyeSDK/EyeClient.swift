@@ -50,6 +50,7 @@ public struct AnyCodable: Codable {
         case let v as String: try c.encode(v)
         case let v as Bool: try c.encode(v)
         case let v as Int: try c.encode(v)
+        case let v as Int64: try c.encode(v)
         case let v as UInt64: try c.encode(v)
         case let v as Double: try c.encode(v)
         case let v as [String: AnyCodable]: try c.encode(v)
