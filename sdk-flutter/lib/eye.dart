@@ -15,7 +15,8 @@ abstract class EyeTransport {
 
 class HttpEyeTransport implements EyeTransport {
   final HttpClient _client;
-  HttpEyeTransport([HttpClient? client]) : _client = client ?? HttpClient();
+  final bool _receiptResponseLimit;
+  HttpEyeTransport([HttpClient? client, this._receiptResponseLimit = false]) : _client = client ?? HttpClient();
 
   @override
   Future<EyeResponse> post(String url, Map<String, dynamic> body, Map<String, String> headers) async {
@@ -24,6 +25,14 @@ class HttpEyeTransport implements EyeTransport {
     request.headers.contentType = ContentType.json;
     request.write(jsonEncode(body));
     final response = await request.close();
+    if (_receiptResponseLimit && (url.endsWith('/ingest') || url.endsWith('/ingest/receipts'))) {
+      final bytes = <int>[];
+      await for (final chunk in response) {
+        if (bytes.length + chunk.length > 64 * 1024) throw FormatException('receipt response too large');
+        bytes.addAll(chunk);
+      }
+      return EyeResponse(response.statusCode, utf8.decode(bytes));
+    }
     return EyeResponse(response.statusCode, await response.transform(utf8.decoder).join());
   }
 }
@@ -51,7 +60,7 @@ class EyeClient {
   Future<void> _lock = Future.value();
 
   EyeClient({required String endpoint, required this.apiKey, required this.tenantId, required this.queuePath, this.maxQueueSize = 10000, this.receiptAwareFlush = false, EyeTransport? transport})
-      : endpoint = endpoint.replaceFirst(RegExp(r'/+$'), ''), transport = transport ?? HttpEyeTransport() {
+      : endpoint = endpoint.replaceFirst(RegExp(r'/+$'), ''), transport = transport ?? HttpEyeTransport(null, receiptAwareFlush) {
     if (maxQueueSize < 1) throw ArgumentError('maxQueueSize must be positive');
   }
 
