@@ -70,26 +70,28 @@ func TestPostgresPhysicalPrimaryPromotion(t *testing.T) {
 	}
 	verifyOnConnection := func(db *gorm.DB, raw, pending int64) {
 		t.Helper()
+		// Fresh GORM statement for every query, retaining the pinned connection.
+		fresh := func() *gorm.DB { return db.Session(&gorm.Session{NewDB:true}) }
 		for _, item := range []struct{table any; filter, value string; want int64}{
 			{&model.Event{},"tenant_id = ?",id,raw},
 			{&model.PendingStreamEvent{},"event_id LIKE ?",id+"-%",pending},
 			{&model.IngestReceipt{},"tenant_id = ?",id,raw+pending},
 		} {
 			var count int64
-			if err:=db.Model(item.table).Where(item.filter,item.value).Count(&count).Error;err!=nil||count!=item.want{
+			if err:=fresh().Model(item.table).Where(item.filter,item.value).Count(&count).Error;err!=nil||count!=item.want{
 				t.Fatalf("%T: count=%d want=%d err=%v",item.table,count,item.want,err)
 			}
 		}
 		var session model.Session
-		if err:=db.First(&session,"id = ?",id).Error;err!=nil||session.EventCount!=raw{t.Fatalf("session count=%d want=%d: %v",session.EventCount,raw,err)}
+		if err:=fresh().First(&session,"id = ?",id).Error;err!=nil||session.EventCount!=raw{t.Fatalf("session count=%d want=%d: %v",session.EventCount,raw,err)}
 		for _,table:=range []any{&model.AggregateCount{},&model.EventBucket{}} {
-			q:=db.Model(table).Where("tenant_id = ?",id)
+			q:=fresh().Model(table).Where("tenant_id = ?",id)
 			if _,ok:=table.(*model.EventBucket);ok{q=q.Where("bucket = ?","minute")}
 			var count int64
 			if err:=q.Select("COALESCE(SUM(count),0)").Scan(&count).Error;err!=nil||count!=raw{t.Fatalf("%T sum=%d want=%d: %v",table,count,raw,err)}
 		}
 		var usage struct{EventCount,StorageBytes int64}
-		if err:=db.Raw("SELECT COALESCE(SUM(event_count),0) AS event_count, COALESCE(SUM(storage_bytes),0) AS storage_bytes FROM public.eye_monthly_event_usage WHERE tenant_id = ?",id).Scan(&usage).Error;err!=nil||usage.EventCount!=raw||usage.StorageBytes!=raw*4{t.Fatalf("quota usage=%+v want=%d/%d: %v",usage,raw,raw*4,err)}
+		if err:=fresh().Raw("SELECT COALESCE(SUM(event_count),0) AS event_count, COALESCE(SUM(storage_bytes),0) AS storage_bytes FROM public.eye_monthly_event_usage WHERE tenant_id = ?",id).Scan(&usage).Error;err!=nil||usage.EventCount!=raw||usage.StorageBytes!=raw*4{t.Fatalf("quota usage=%+v want=%d/%d: %v",usage,raw,raw*4,err)}
 	}
 	// An idle runtime connection can still report 57P01 once after the
 	// standby is promoted. Probe and verify on the same pinned connection;
@@ -101,7 +103,7 @@ func TestPostgresPhysicalPrimaryPromotion(t *testing.T) {
 		for {
 			err := db.WithContext(probeCtx).Connection(func(conn *gorm.DB) error {
 				var inRecovery bool
-				if err := conn.Raw("SELECT pg_is_in_recovery()").Scan(&inRecovery).Error; err != nil { return err }
+				if err := conn.Session(&gorm.Session{NewDB:true}).Raw("SELECT pg_is_in_recovery()").Scan(&inRecovery).Error; err != nil { return err }
 				if inRecovery { t.Fatal("runtime connected to a read-only standby") }
 				verifyOnConnection(conn, raw, pending)
 				return nil
