@@ -513,7 +513,7 @@ backend query_nodes
 		}
 	}
 	// Run separately from the historical capacity profiles. The fixture
-	// advertises two proxy endpoints; the caller reconnects explicitly,
+	// exposes two independent proxy endpoints; the caller reconnects explicitly,
 	// without claiming an existing TCP connection can migrate.
 	if os.Getenv("EYE_TEST_REDUNDANT_PROXY") == "1" {
 		secondary := startProxy(proxyName+"-secondary")
