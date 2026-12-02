@@ -165,8 +165,8 @@ class EyeGlobal {
     this.require().track(name, this.withIdentity(props), payload);
   }
 
-  flush() {
-    return this.require().flush();
+  flush(signal?: AbortSignal) {
+    return this.require().flush(undefined, undefined, signal);
   }
 
   /** The current session id, or null if init() hasn't resolved a session yet. */

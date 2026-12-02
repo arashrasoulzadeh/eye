@@ -16,6 +16,8 @@ export type EyeClientOptions = {
   apiKey?: string;
   /** Opt in to durable receipt lookup and selective retries on later flushes. */
   receiptAwareFlush?: boolean;
+  /** Admission attempts per receipt-aware chunk; default 1, clamped to 1–5. */
+  receiptMaxAttempts?: number;
   storageKey?: string;
   /** Bounded ring buffer cap; oldest events are dropped once exceeded. */
   maxBufferSize?: number;
@@ -99,7 +101,8 @@ export class EyeClient {
   private timer?: ReturnType<typeof setInterval>;
   private debug: boolean;
   private readonly receiptAwareFlush: boolean;
-  private activeReceiptFlush?: { endpoint: string; apiKey: string; promise: Promise<void> };
+  private readonly receiptMaxAttempts: number;
+  private activeReceiptFlush?: { endpoint: string; apiKey: string; signal?: AbortSignal; promise: Promise<void> };
 
   constructor(opts: EyeClientOptions) {
     this.tenantId = opts.tenantId;
@@ -111,6 +114,8 @@ export class EyeClient {
     this.apiKey = opts.apiKey;
     this.debug = opts.debug ?? false;
     this.receiptAwareFlush = opts.receiptAwareFlush ?? false;
+    const attempts = opts.receiptMaxAttempts ?? 1;
+    this.receiptMaxAttempts = Number.isFinite(attempts) ? Math.min(5, Math.max(1, Math.trunc(attempts))) : 1;
     this.sessionId = browserStorage()?.getItem(this.storageKey) ?? null;
     if (this.debug) console.info("[eye] client created", { tenantId: this.tenantId, sessionId: this.sessionId });
 
@@ -208,13 +213,14 @@ export class EyeClient {
     }
   }
 
-  async flush(endpointOverride?: string, apiKeyOverride?: string) {
+  async flush(endpointOverride?: string, apiKeyOverride?: string, signal?: AbortSignal) {
     const endpoint = endpointOverride ?? this.endpoint;
     const apiKey = apiKeyOverride ?? this.apiKey;
     if (this.receiptAwareFlush && this.activeReceiptFlush) {
       if (endpoint !== this.activeReceiptFlush.endpoint || (apiKey ?? "") !== this.activeReceiptFlush.apiKey) {
         throw new Error("[eye] receipt-aware flush already active with different endpoint or key");
       }
+      if (signal && signal !== this.activeReceiptFlush.signal) throw new Error("[eye] receipt-aware flush already active with different cancellation signal");
       return this.activeReceiptFlush.promise;
     }
     if (!endpoint || !this.buffer.length) {
@@ -223,8 +229,8 @@ export class EyeClient {
     }
     const events = this.buffer.splice(0);
     if (this.receiptAwareFlush) {
-      const promise = this.flushWithReceipts(events, endpoint, apiKey ?? "");
-      this.activeReceiptFlush = {endpoint, apiKey: apiKey ?? "", promise};
+      const promise = this.flushWithReceipts(events, endpoint, apiKey ?? "", signal);
+      this.activeReceiptFlush = {endpoint, apiKey: apiKey ?? "", signal, promise};
       try {
         await promise;
       } finally {
@@ -256,22 +262,22 @@ export class EyeClient {
     if (this.debug) console.info("[eye] flush complete");
   }
 
-  private async flushWithReceipts(events: Event[], endpoint: string, apiKey: string): Promise<void> {
+  private async flushWithReceipts(events: Event[], endpoint: string, apiKey: string, signal?: AbortSignal): Promise<void> {
     let offset = 0;
     while (offset < events.length) {
       let end = offset + 1;
       while (end < events.length && end - offset < 100 && events[end].sessionId === events[offset].sessionId) end++;
       const chunk = events.slice(offset, end);
-      let unresolved: Event[];
+      let result: Awaited<ReturnType<typeof flushReceiptChunk>>;
       try {
-        unresolved = await flushReceiptChunk(endpoint, apiKey, chunk);
+        result = await flushReceiptChunk(endpoint, apiKey, chunk, this.receiptMaxAttempts, signal);
       } catch (error) {
         this.requeue(events.slice(offset));
         throw error;
       }
-      if (unresolved.length) {
-        this.requeue([...unresolved, ...events.slice(end)]);
-        throw new Error(`[eye] ${unresolved.length} event(s) not confirmed; retained for retry subject to buffer capacity`);
+      if (result.pending.length || result.error) {
+        this.requeue([...result.pending, ...events.slice(end)]);
+        throw result.error ?? new Error(`[eye] ${result.pending.length} event(s) not confirmed; retained for retry subject to buffer capacity`);
       }
       offset = end;
     }
