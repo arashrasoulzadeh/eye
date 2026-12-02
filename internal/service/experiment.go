@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/arashrasoulzadeh/eye/internal/model"
 )
@@ -128,7 +129,12 @@ func (e *ExperimentService) Update(id, name, variants string, traffic int, enabl
 }
 
 func (e *ExperimentService) Delete(id string) error {
-	return e.DB.Delete(&model.Experiment{}, "id = ?", id).Error
+	return e.DB.Transaction(func(tx *gorm.DB) error {
+		// Exclude assignment writers while the definition and its rows are removed.
+		if err := lockIngestErasure(tx, true); err != nil { return err }
+		if err := tx.Where("experiment_id = ?", id).Delete(&model.ExperimentAssignment{}).Error; err != nil { return err }
+		return tx.Delete(&model.Experiment{}, "id = ?", id).Error
+	})
 }
 
 // bucket deterministically maps a key to [0, 100) using a stable hash, so the
@@ -146,45 +152,47 @@ func bucket(key string) int {
 // experiment at all; included sessions are then split evenly across its
 // variants. A session outside the traffic split gets "" (not in experiment).
 func (e *ExperimentService) AssignVariant(experimentID, sessionID string) (string, error) {
-	var existing model.ExperimentAssignment
-	err := e.DB.First(&existing, "experiment_id = ? AND session_id = ?", experimentID, sessionID).Error
-	if err == nil {
-		return existing.Variant, nil
-	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return "", err
-	}
-
-	var exp model.Experiment
-	if err := e.DB.First(&exp, "id = ?", experimentID).Error; err != nil {
-		return "", err
-	}
-
-	variant := ""
-	if bucket(experimentID+":"+sessionID+":include") < exp.Traffic {
-		var names []string
-		if err := json.Unmarshal([]byte(exp.Variants), &names); err != nil || len(names) == 0 {
-			return "", errors.New("experiment has no valid variants")
+	var variant string
+	err := e.DB.Transaction(func(tx *gorm.DB) error {
+		// A stale session ID must not create an assignment after erasure.
+		// Read ownership and insert under the same lock as queue admission.
+		if err := lockIngestErasure(tx, false); err != nil { return err }
+		var exp model.Experiment
+		if err := tx.First(&exp, "id = ?", experimentID).Error; err != nil { return err }
+		var session model.Session
+		if err := tx.Select("id").First(&session, "id = ? AND tenant_id = ?", sessionID, exp.TenantID).Error; err != nil {
+			return err
 		}
-		idx := bucket(experimentID+":"+sessionID+":variant") % len(names)
-		variant = names[idx]
-	}
-
-	assignment := &model.ExperimentAssignment{
-		ExperimentID: experimentID,
-		SessionID:    sessionID,
-		Variant:      variant,
-		AssignedAt:   time.Now().Unix(),
-	}
-	// Another concurrent call may have inserted first; either way, return the
-	// now-persisted row's variant so the result stays sticky.
-	if err := e.DB.Create(assignment).Error; err != nil {
-		var raced model.ExperimentAssignment
-		if err2 := e.DB.First(&raced, "experiment_id = ? AND session_id = ?", experimentID, sessionID).Error; err2 == nil {
-			return raced.Variant, nil
+		var existing model.ExperimentAssignment
+		err := tx.First(&existing, "experiment_id = ? AND session_id = ?", experimentID, sessionID).Error
+		if err == nil {
+			variant = existing.Variant
+			return nil
 		}
-		return "", err
-	}
+		if !errors.Is(err, gorm.ErrRecordNotFound) { return err }
+
+		if bucket(experimentID+":"+sessionID+":include") < exp.Traffic {
+			var names []string
+			if err := json.Unmarshal([]byte(exp.Variants), &names); err != nil || len(names) == 0 {
+				return errors.New("experiment has no valid variants")
+			}
+			variant = names[bucket(experimentID+":"+sessionID+":variant") % len(names)]
+		}
+		assignment := &model.ExperimentAssignment{
+			ExperimentID: experimentID, SessionID: sessionID,
+			Variant: variant, AssignedAt: time.Now().Unix(),
+		}
+		// ON CONFLICT avoids leaving a PostgreSQL transaction aborted on a
+		// concurrent insert; the subsequent read returns the persisted winner.
+		result := tx.Clauses(clause.OnConflict{DoNothing:true}).Create(assignment)
+		if result.Error != nil { return result.Error }
+		if result.RowsAffected == 0 {
+			if err := tx.First(&existing, "experiment_id = ? AND session_id = ?", experimentID, sessionID).Error; err != nil { return err }
+			variant = existing.Variant
+		}
+		return nil
+	})
+	if err != nil { return "", err }
 	return variant, nil
 }
 
