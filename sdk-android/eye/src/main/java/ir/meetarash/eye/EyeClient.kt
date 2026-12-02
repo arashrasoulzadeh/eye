@@ -84,6 +84,7 @@ class EyeClient(context: Context, private val options: EyeOptions) {
             options.batchSize > 0 && buffer.size >= options.batchSize && !flushActive
         }
         if (shouldFlush) flush()
+        Unit
     }
 
     fun identify(userId: String, traits: JSONObject = JSONObject()) {
