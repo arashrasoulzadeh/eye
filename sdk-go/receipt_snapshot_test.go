@@ -84,3 +84,11 @@ func TestReceiptTrackRejectsNonJSONWithoutPoisoningBuffer(t *testing.T) {
 	if err := c.Track("valid",nil,nil); err != nil { t.Fatal(err) }
 	if c.BufferLen() != 1 { t.Fatal("valid event not buffered") }
 }
+
+func TestReceiptSnapshotPreservesNilAndEmptyMaps(t *testing.T) {
+    nilMap, err := snapshotReceiptMap(nil)
+    if err != nil || nilMap != nil { t.Fatalf("nil snapshot: %v %v", nilMap, err) }
+    empty, err := snapshotReceiptMap(map[string]any{})
+    if err != nil || empty == nil || len(empty) != 0 { t.Fatalf("empty snapshot: %v %v", empty, err) }
+    if cloned := cloneReceiptMap(empty); cloned == nil || len(cloned) != 0 { t.Fatalf("empty clone: %v", cloned) }
+}
