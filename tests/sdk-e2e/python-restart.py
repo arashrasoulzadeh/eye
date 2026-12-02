@@ -42,7 +42,7 @@ def send(req, *args, **kwargs):
     raise URLError("injected post-commit disconnect")
 
 try:
-    with patch("eye.client.request.urlopen", side_effect=send):
+    with patch("eye.client._open_request", side_effect=send):
         if phase == "first":
             client.ensure_session()
             for name in ("python-first", "python-rejected", "python-third"):

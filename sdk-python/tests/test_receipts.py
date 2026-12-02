@@ -44,7 +44,7 @@ class ReceiptTests(unittest.TestCase):
             return Response({"accepted": 1, "rejected": 2} if len(sent) == 1
                             else {"accepted": len(events), "rejected": 0})
 
-        with patch("eye.client.request.urlopen", side_effect=send):
+        with patch("eye.client._open_request", side_effect=send):
             c = self.client()
             c.ensure_session()
             payload = {"nested": {"value": "original"}}
@@ -71,7 +71,7 @@ class ReceiptTests(unittest.TestCase):
             with self.subTest(result=result):
                 c = self.client()
                 c.clear_queue()
-                with patch("eye.client.request.urlopen", side_effect=[
+                with patch("eye.client._open_request", side_effect=[
                     Response({"ID": "s"}), URLError("disconnect"), Response(result)
                 ]):
                     c.ensure_session()
@@ -82,7 +82,7 @@ class ReceiptTests(unittest.TestCase):
 
     def test_permanent_http_error_does_not_lookup_or_drop_events(self):
         c = self.client()
-        with patch("eye.client.request.urlopen", side_effect=[
+        with patch("eye.client._open_request", side_effect=[
             Response({"ID": "s"}), HTTPError("https://eye.test/ingest", 401, "no", {}, None)
         ]) as send:
             c.ensure_session()
@@ -109,7 +109,7 @@ class ReceiptTests(unittest.TestCase):
             return Response({"accepted": len(events), "rejected": 0})
 
         c = self.client()
-        with patch("eye.client.request.urlopen", side_effect=send):
+        with patch("eye.client._open_request", side_effect=send):
             c.ensure_session()
             for _ in range(101):
                 c.track("click")
@@ -119,7 +119,7 @@ class ReceiptTests(unittest.TestCase):
 
     def test_queue_scope_and_clear(self):
         c = self.client()
-        with patch("eye.client.request.urlopen", return_value=Response({"ID": "s"})):
+        with patch("eye.client._open_request", return_value=Response({"ID": "s"})):
             c.ensure_session()
             c.track("a")
         with self.assertRaises(ValueError):
@@ -135,7 +135,7 @@ class ReceiptTests(unittest.TestCase):
         legacy = EyeClient("https://eye.test", "key", "tenant", self.path)
         self.addCleanup(legacy.close)
         # Reproduce an older queue without ownership metadata.
-        with patch("eye.client.request.urlopen", return_value=Response({"ID": "s"})):
+        with patch("eye.client._open_request", return_value=Response({"ID": "s"})):
             legacy.ensure_session()
             legacy.track("a")
         legacy.db.execute("DELETE FROM eye_meta WHERE key IN ('queue_endpoint', 'queue_tenant')")
@@ -149,7 +149,7 @@ class ReceiptTests(unittest.TestCase):
     def test_queue_byte_limit_expiry_and_restart(self):
         c = self.client(max_queue_bytes=600, max_event_age_ms=100)
         with patch("eye.client.time.time", return_value=1.0), patch(
-                "eye.client.request.urlopen", return_value=Response({"ID": "s"})):
+                "eye.client._open_request", return_value=Response({"ID": "s"})):
             c.ensure_session()
             c.track("small")
             c.track("oversized", {"text": "界" * 1000})
@@ -160,14 +160,14 @@ class ReceiptTests(unittest.TestCase):
             raw = reopened.db.execute("SELECT event FROM eye_events").fetchone()[0]
             self.assertEqual(json.loads(raw)["event_name"], "small")
         with patch("eye.client.time.time", return_value=1.1), patch(
-                "eye.client.request.urlopen") as send:
+                "eye.client._open_request") as send:
             self.assertEqual(reopened.flush(), 0)
             self.assertEqual(reopened.diagnostics().dropped_events, 2)
             send.assert_not_called()
 
     def test_queue_byte_limit_evicts_oldest_fitting_events(self):
         c = self.client(max_queue_bytes=400)
-        with patch("eye.client.request.urlopen", return_value=Response({"ID": "s"})):
+        with patch("eye.client._open_request", return_value=Response({"ID": "s"})):
             c.ensure_session()
             for name in ("a", "b", "c"):
                 c.track(name, {"text": "x" * 100})
@@ -179,7 +179,7 @@ class ReceiptTests(unittest.TestCase):
     def test_retry_after_defers_future_admission_after_restart(self):
         c = self.client()
         with patch("eye.client.time.time", return_value=1000.0), patch(
-                "eye.client.request.urlopen", side_effect=[
+                "eye.client._open_request", side_effect=[
                     Response({"ID": "s"}),
                     HTTPError("https://eye.test/ingest", 429, "busy", {"Retry-After": "60"}, None),
                     Response({"admitted_event_ids": []}),
@@ -192,7 +192,7 @@ class ReceiptTests(unittest.TestCase):
         from eye import ReceiptRetryDeferredError
         reopened = self.client()
         with patch("eye.client.time.time", return_value=1001.0), patch(
-                "eye.client.request.urlopen") as send:
+                "eye.client._open_request") as send:
             with self.assertRaises(ReceiptRetryDeferredError) as error:
                 reopened.flush()
             self.assertEqual(error.exception.not_before_ms, 1060000)

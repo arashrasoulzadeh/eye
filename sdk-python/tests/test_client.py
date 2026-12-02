@@ -32,9 +32,9 @@ class ClientTests(unittest.TestCase):
         return Response(b"{}")
 
     import eye.client as module
-    original = module.request.urlopen
-    module.request.urlopen = fake_urlopen
-    self.addCleanup(setattr, module.request, "urlopen", original)
+    original = module._open_request
+    module._open_request = fake_urlopen
+    self.addCleanup(setattr, module, "_open_request", original)
     client = EyeClient("https://eye.test", "key", "tenant", str(tmp_path / "queue.sqlite"))
     assert client.ensure_session() == "s1"
     client.track("purchase", {"amount": 10})
@@ -49,9 +49,9 @@ class ClientTests(unittest.TestCase):
   def test_queue_is_bounded_and_reports_drops(self):
     tmp_path = Path(tempfile.mkdtemp())
     import eye.client as module
-    original = module.request.urlopen
-    module.request.urlopen = lambda req: Response(b'{"ID":"s1"}')
-    self.addCleanup(setattr, module.request, "urlopen", original)
+    original = module._open_request
+    module._open_request = lambda req: Response(b'{"ID":"s1"}')
+    self.addCleanup(setattr, module, "_open_request", original)
     client = EyeClient("https://eye.test", "key", "tenant", str(tmp_path / "queue.sqlite"), max_queue_size=2)
     client.ensure_session()
     client.track("a"); client.track("b"); client.track("c")
