@@ -25,7 +25,8 @@ func lockIngestErasure(tx *gorm.DB, exclusive bool) error {
 }
 
 // EraseTenantAnalytics removes raw events, core session/schema/question data,
-// durable queue identities and event-derived counts in one transaction.
+// durable queue identities, event-derived counts, memberships and global
+// inference snapshots in one transaction.
 // This is not a full account deletion or external backup erasure operation.
 func EraseTenantAnalytics(ctx context.Context, db *gorm.DB, tenantID string) (map[string]int64, error) {
 	return EraseTenantAnalyticsWithHub(ctx, db, tenantID, nil)
@@ -42,6 +43,8 @@ func EraseTenantAnalyticsWithHub(ctx context.Context, db *gorm.DB, tenantID stri
 			if errors.Is(err, gorm.ErrRecordNotFound) { return ErrTenantDataNotFound }
 			return err
 		}
+		if err := lockScoringErasure(tx, tenantID); err != nil { return err }
+		if err := eraseTenantDerivedRows(tx, tenantID, result); err != nil { return err }
 		// New receipts have explicit ownership. Older receipts can be
 		// identified through their retained raw event or pending payload.
 		owned := tx.Model(&model.IngestReceipt{}).Select("event_id").Where("tenant_id = ?", tenantID)
@@ -97,6 +100,7 @@ func EraseTenantAnalyticsWithHub(ctx context.Context, db *gorm.DB, tenantID stri
 			if deleted.Error != nil { return deleted.Error }
 			result[item.name] = deleted.RowsAffected
 		}
+		if err := eraseScoringMarkers(tx, tenantID, ""); err != nil { return err }
 		return bumpLiveCacheRevision(tx)
 	})
 	if err != nil { return nil, err }

@@ -53,24 +53,27 @@ func (c *CohortService) Delete(id string) error {
 // and replaces its stored membership with the result. It returns the
 // resulting member count.
 func (c *CohortService) Materialize(cohortID string) (int, error) {
-	var cohort model.Cohort
-	if err := c.DB.First(&cohort, "id = ?", cohortID).Error; err != nil {
-		return 0, err
-	}
-
-	var sessionIDs []string
-	err := c.DB.Model(&model.Event{}).
-		Select("session_id").
-		Where("tenant_id = ? AND event_name = ?", cohort.TenantID, cohort.EventName).
-		Group("session_id").
-		Having("COUNT(*) >= ?", cohort.MinCount).
-		Pluck("session_id", &sessionIDs).Error
-	if err != nil {
-		return 0, err
-	}
-
-	now := time.Now().Unix()
-	return len(sessionIDs), c.DB.Transaction(func(tx *gorm.DB) error {
+	var count int
+	err := c.DB.Transaction(func(tx *gorm.DB) error {
+		// Read and write under the same shared erasure lock: a background
+		// materialization must not resurrect an erased session's membership.
+		if err := lockIngestErasure(tx, false); err != nil {
+			return err
+		}
+		var cohort model.Cohort
+		if err := tx.First(&cohort, "id = ?", cohortID).Error; err != nil {
+			return err
+		}
+		var sessionIDs []string
+		if err := tx.Model(&model.Event{}).
+			Select("session_id").
+			Where("tenant_id = ? AND event_name = ?", cohort.TenantID, cohort.EventName).
+			Group("session_id").
+			Having("COUNT(*) >= ?", cohort.MinCount).
+			Pluck("session_id", &sessionIDs).Error; err != nil {
+			return err
+		}
+		now := time.Now().Unix()
 		if err := tx.Where("cohort_id = ?", cohortID).Delete(&model.CohortMembership{}).Error; err != nil {
 			return err
 		}
@@ -80,8 +83,13 @@ func (c *CohortService) Materialize(cohortID string) (int, error) {
 				return err
 			}
 		}
+		count = len(sessionIDs)
 		return nil
 	})
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
 }
 
 func (c *CohortService) ListMembers(cohortID string) ([]string, error) {

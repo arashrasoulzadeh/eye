@@ -94,3 +94,41 @@ func TestTenantDataErasureRemovesQueueAndCountsAtomically(t *testing.T) {
 	}
 	if got,err:=q.EnqueueForSessions(events,true);err!=nil || len(got)!=0 { t.Fatalf("stale session or duplicate admitted: %d %v",len(got),err) }
 }
+
+func TestTenantDataErasureRemovesMembershipAndInferenceRows(t *testing.T) {
+	db,err:=gorm.Open(sqlite.Open(":memory:"),&gorm.Config{});if err!=nil{t.Fatal(err)}
+	if err:=repository.New(db).Migrate();err!=nil{t.Fatal(err)}
+	for _,tenant:=range []string{"a","b"}{
+		for _,row:=range []any{
+			&model.Tenant{ID:tenant,Name:tenant},
+			&model.Session{ID:tenant+"-session",TenantID:tenant},
+			&model.Cohort{ID:tenant+"-cohort",TenantID:tenant},
+			&model.CohortMembership{CohortID:tenant+"-cohort",SessionID:tenant+"-session"},
+			&model.Experiment{ID:tenant+"-experiment",TenantID:tenant},
+			&model.ExperimentAssignment{ExperimentID:tenant+"-experiment",SessionID:tenant+"-session"},
+			&model.IntelligenceInference{TenantID:tenant,Kind:"user",EntityID:"shared-identity"},
+			// Orphaned membership and assignment rows attributable to definitions.
+			&model.CohortMembership{CohortID:tenant+"-cohort",SessionID:tenant+"-orphan"},
+			&model.ExperimentAssignment{ExperimentID:tenant+"-experiment",SessionID:tenant+"-orphan"},
+		}{
+			if err:=db.Create(row).Error;err!=nil{t.Fatal(err)}
+		}
+	}
+	result,err:=service.EraseTenantAnalytics(context.Background(),db,"a")
+	if err!=nil{t.Fatal(err)}
+	for _,key:=range []string{"cohort_memberships","experiment_assignments","intelligence_inferences"}{
+		want:=int64(2);if key=="intelligence_inferences"{want=1}
+		if result[key]!=want{t.Fatalf("%s deleted %d want %d",key,result[key],want)}
+	}
+	var count int64
+	for _,table:=range []any{&model.CohortMembership{},&model.ExperimentAssignment{}}{
+		if err:=db.Model(table).Where("session_id LIKE ?","a-%").Count(&count).Error;err!=nil||count!=0{t.Fatalf("remaining %T %d %v",table,count,err)}
+		if err:=db.Model(table).Where("session_id LIKE ?","b-%").Count(&count).Error;err!=nil||count!=2{t.Fatalf("foreign %T %d %v",table,count,err)}
+	}
+	if err:=db.Model(&model.IntelligenceInference{}).Where("tenant_id = ?","a").Count(&count).Error;err!=nil||count!=0{t.Fatalf("remaining inference %d %v",count,err)}
+	if err:=db.Model(&model.IntelligenceInference{}).Where("tenant_id = ?","b").Count(&count).Error;err!=nil||count!=1{t.Fatalf("foreign inference %d %v",count,err)}
+	// Keep definitions and tenant configuration: this is analytics erasure.
+	for _,table:=range []any{&model.Cohort{},&model.Experiment{}}{
+		if err:=db.Model(table).Where("tenant_id = ?","a").Count(&count).Error;err!=nil||count!=1{t.Fatalf("definition removed %T %d %v",table,count,err)}
+	}
+}

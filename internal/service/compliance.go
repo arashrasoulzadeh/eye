@@ -10,7 +10,7 @@ import (
 )
 
 // ComplianceService erases a session, its raw events and attributable
-// queue identities. Historical aggregate counts and buckets are not
+// queue identities and attributable global inference snapshots. Historical aggregate counts and buckets are not
 // reconstructed: they lack reliable per-session contribution provenance.
 type ComplianceService struct {
 	DB *gorm.DB
@@ -35,6 +35,8 @@ func (c *ComplianceService) EraseSessionContext(ctx context.Context, sessionID s
 			return err
 		}
 		tenantID := session.TenantID
+		if err := lockScoringErasure(tx, tenantID); err != nil { return err }
+		if err := eraseSessionInference(tx, session); err != nil { return err }
 		owned := tx.Model(&model.IngestReceipt{}).Select("event_id").Where("tenant_id = ? AND session_id = ?", tenantID, sessionID)
 		if err := tx.Where("event_id IN (?)", owned).Delete(&model.PendingStreamEvent{}).Error; err != nil { return err }
 
@@ -77,6 +79,7 @@ func (c *ComplianceService) EraseSessionContext(ctx context.Context, sessionID s
 		if res.Error != nil { return res.Error }
 		deleted = res.RowsAffected
 		if err := tx.Where("id = ? AND tenant_id = ?", sessionID, tenantID).Delete(&model.Session{}).Error; err != nil { return err }
+		if err := eraseScoringMarkers(tx, tenantID, sessionID); err != nil { return err }
 		return bumpLiveCacheRevision(tx)
 	})
 	if err != nil { return 0, err }

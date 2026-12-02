@@ -46,3 +46,7 @@ The API server supports `POST /ingest/receipts` with `x-api-key` and a JSON body
 ### HTTP request throttling and retry hints
 
 When the API server's request limiter rejects `/ingest`, `/ingest/stream` or `/ingest/receipts` with HTTP 429, it also sends `Retry-After: 1` as an advisory minimum delay in seconds. This does not reserve tokens or guarantee admission on the next attempt. Per-event sampling and quota rejections can still appear in a successful HTTP response; the header does not classify those rejections. Allowed cross-origin browser clients can read the header through CORS. Other error/status contracts remain unchanged.
+
+## Erasure scope
+
+Tenant analytics erasure also removes attributable cohort memberships, experiment assignments and global inference snapshots, while retaining cohort/experiment definitions. Session erasure deletes attributable event and session inference snapshots and invalidates the affected global user inference for recomputation from surviving sessions. PostgreSQL erasure coordinates with global scoring and removes matching dirty-session markers and invalidates the tenant scoring checkpoint. These are transactional database changes, not complete user/account erasure. Historical session aggregates without provenance, legacy profiles and labels, orphaned event inferences whose source identity has expired, model artifacts, logs and backups require separate assessment. Experiment assignment writers are not yet coordinated with erasure.
