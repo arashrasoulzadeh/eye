@@ -2,12 +2,79 @@
 set -euo pipefail
 
 : "${BACKUP_FILE:?BACKUP_FILE is required}"
-: "${DRILL_DATABASE_URL:?DRILL_DATABASE_URL is required}"
+: "${DRILL_DATABASE_URL:?DRILL_DATABASE_URL is required (dedicated drill server maintenance database)}"
 
-if [[ ! -f "$BACKUP_FILE" ]]; then echo "backup file not found: $BACKUP_FILE" >&2; exit 1; fi
-if [[ -f "$BACKUP_FILE.sha256" ]]; then sha256sum --check "$BACKUP_FILE.sha256"; fi
-createdb "$DRILL_DATABASE_URL"
-trap 'dropdb "$DRILL_DATABASE_URL"' EXIT
-pg_restore --no-owner --clean --if-exists --dbname="$DRILL_DATABASE_URL" "$BACKUP_FILE"
-psql "$DRILL_DATABASE_URL" -v ON_ERROR_STOP=1 -c 'SELECT 1 FROM tenants LIMIT 1;'
+# Verify the downloaded bytes, not a possibly absolute or malicious path
+# stored in the original checksum sidecar. Never print connection secrets.
+python3 - <<'PY'
+import hashlib, hmac, os, re
+from pathlib import Path
+from urllib.parse import urlsplit, parse_qsl
+dump = Path(os.environ["BACKUP_FILE"])
+sidecar = Path(str(dump) + ".sha256")
+if not dump.is_file() or not sidecar.is_file():
+    raise SystemExit("backup and checksum sidecar are both required")
+fields = sidecar.read_text().splitlines()
+if len(fields) != 1 or not re.fullmatch(r"[a-fA-F0-9]{64}(?:[ \t].*)?", fields[0]):
+    raise SystemExit("invalid backup checksum sidecar")
+expected = fields[0][:64].lower()
+digest = hashlib.sha256()
+with dump.open("rb") as stream:
+    for block in iter(lambda: stream.read(1024 * 1024), b""):
+        digest.update(block)
+if not hmac.compare_digest(expected, digest.hexdigest()):
+    raise SystemExit("backup checksum mismatch")
+try:
+    url = urlsplit(os.environ["DRILL_DATABASE_URL"])
+    allowed = {"sslmode", "sslrootcert", "sslcert", "sslkey", "connect_timeout", "application_name"}
+    params = parse_qsl(url.query, keep_blank_values=True, strict_parsing=True)
+    if (url.scheme not in ("postgres", "postgresql") or not url.hostname
+            or url.path != "/postgres" or url.fragment
+            or any(key not in allowed for key, _ in params)
+            or len({key for key, _ in params}) != len(params)):
+        raise ValueError()
+except ValueError:
+    raise SystemExit("drill URL must identify a dedicated PostgreSQL server's /postgres maintenance database, without connection overrides") from None
+PY
+
+name="$(python3 -c 'import uuid; print("eye_drill_" + uuid.uuid4().hex)')"
+target="$(python3 - "$name" <<'PY'
+import os, sys
+from urllib.parse import urlsplit
+url = urlsplit(os.environ["DRILL_DATABASE_URL"])
+print(url._replace(path="/" + sys.argv[1]).geturl())
+PY
+)"
+export PGCONNECT_TIMEOUT=10
+SECONDS=0
+# A failed or colliding creation must never trigger deletion of an existing DB.
+createdb --maintenance-db="$DRILL_DATABASE_URL" --template=template0 "$name"
+cleanup() {
+  local status=$?
+  trap - EXIT
+  if ! dropdb --maintenance-db="$DRILL_DATABASE_URL" --if-exists "$name"; then
+    echo "failed to remove disposable restore database: $name" >&2
+    exit 1
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+actual="$(psql -X --dbname="$target" -v ON_ERROR_STOP=1 -At -c 'SELECT current_database()')"
+[[ "$actual" == "$name" ]] || { echo "unexpected restore target database" >&2; exit 1; }
+# Restore into the fresh database, with no --clean and no owner/ACL replay.
+# This generic drill does not yet support TimescaleDB extension restore hooks.
+pg_restore --exit-on-error --no-owner --no-acl --dbname="$target" "$BACKUP_FILE"
+psql -X --dbname="$target" -v ON_ERROR_STOP=1 -At <<'SQL'
+SELECT json_build_object(
+  'tenants', (SELECT count(*) FROM public.tenants),
+  'sessions', (SELECT count(*) FROM public.sessions),
+  'events', (SELECT count(*) FROM public.events),
+  'pending_stream_events', (SELECT count(*) FROM public.pending_stream_events),
+  'ingest_receipts', (SELECT count(*) FROM public.ingest_receipts),
+  'aggregate_counts', (SELECT count(*) FROM public.aggregate_counts),
+  'aggregate_total', (SELECT coalesce(sum(count),0) FROM public.aggregate_counts),
+  'pending_quota_bytes', (SELECT coalesce(sum(quota_bytes),0) FROM public.pending_stream_events)
+);
+SQL
+echo "restore_elapsed_seconds=$SECONDS"
 echo "restore drill passed"
