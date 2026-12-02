@@ -55,7 +55,7 @@ describe("EyeClient", () => {
   });
 
   it("creates and persists a new session id when none is stored", async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200,
       json: async () => ({ session_id: "new-session" }),
     });
     (globalThis as any).fetch = fetchMock;
@@ -72,7 +72,7 @@ describe("EyeClient", () => {
   });
 
   it("sends a device object in the session-creation body", async () => {
-    const fetchMock = vi.fn().mockResolvedValue({ json: async () => ({ session_id: "s1" }) });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ session_id: "s1" }) });
     (globalThis as any).fetch = fetchMock;
 
     const c = new EyeClient({ tenantId: "t1", flushIntervalMs: 0 });
@@ -86,7 +86,7 @@ describe("EyeClient", () => {
 
   it("forceNew discards a cached/persisted session and creates a fresh one", async () => {
     (globalThis as any).localStorage.setItem("eye_session_id", "stale-session");
-    const fetchMock = vi.fn().mockResolvedValue({ json: async () => ({ session_id: "brand-new-session" }) });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ session_id: "brand-new-session" }) });
     (globalThis as any).fetch = fetchMock;
 
     const c = new EyeClient({ tenantId: "t1", flushIntervalMs: 0 });
@@ -102,7 +102,7 @@ describe("EyeClient", () => {
     // json tags) — this was a real contract mismatch the CDN build
     // surfaced: ensureSession() must handle this shape, not just a
     // hypothetical { session_id } one.
-    const fetchMock = vi.fn().mockResolvedValue({
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200,
       json: async () => ({ ID: "real-backend-session", TenantID: "t1" }),
     });
     (globalThis as any).fetch = fetchMock;
@@ -115,7 +115,7 @@ describe("EyeClient", () => {
   });
 
   it("flush sends buffered events and empties the buffer", async () => {
-    const fetchMock = vi.fn().mockResolvedValue({ json: async () => ({}) });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
     (globalThis as any).fetch = fetchMock;
 
     const c = new EyeClient({ tenantId: "t1", endpoint: "http://api", apiKey: "key", flushIntervalMs: 0 });
@@ -134,7 +134,7 @@ describe("EyeClient", () => {
   });
 
   it("auto-flushes once the buffer reaches the batch size threshold", () => {
-    const fetchMock = vi.fn().mockResolvedValue({ json: async () => ({}) });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
     (globalThis as any).fetch = fetchMock;
 
     const c = new EyeClient({ tenantId: "t1", endpoint: "http://api", apiKey: "key", batchSize: 3, flushIntervalMs: 0 });
@@ -147,7 +147,7 @@ describe("EyeClient", () => {
   });
 
   it("auto-flushes on a time interval even under the batch size", () => {
-    const fetchMock = vi.fn().mockResolvedValue({ json: async () => ({}) });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
     (globalThis as any).fetch = fetchMock;
 
     const c = new EyeClient({ tenantId: "t1", endpoint: "http://api", apiKey: "key", batchSize: 1000, flushIntervalMs: 5000 });
@@ -163,7 +163,7 @@ describe("EyeClient", () => {
 
   describe("debug mode", () => {
     it("logs verbose info for track and flush when debug is true", async () => {
-      const fetchMock = vi.fn().mockResolvedValue({ json: async () => ({}) });
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
       (globalThis as any).fetch = fetchMock;
       const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
 
@@ -177,7 +177,7 @@ describe("EyeClient", () => {
     });
 
     it("does not log when debug is false (default)", async () => {
-      const fetchMock = vi.fn().mockResolvedValue({ json: async () => ({}) });
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
       (globalThis as any).fetch = fetchMock;
       const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
 
@@ -204,7 +204,7 @@ describe("EyeClient", () => {
     });
 
     it("does not validate when debug is false, even for a bad event name", () => {
-      const fetchMock = vi.fn().mockResolvedValue({ json: async () => ({}) });
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
       (globalThis as any).fetch = fetchMock;
       const c = new EyeClient({ tenantId: "t1", flushIntervalMs: 0 });
       (c as any).sessionId = "s1";
