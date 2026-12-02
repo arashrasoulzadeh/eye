@@ -66,6 +66,7 @@ public final class DurableEyeClient {
 
     public convenience init(options: Options, urlSession: URLSession = .shared) throws {
         let endpoint = options.endpoint.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let transportSession = EyeNoRedirectSession(urlSession)
         try self.init(options: options, transport: { route, body in
             guard let url = URL(string: endpoint + route) else { throw QueueError.invalidOptions }
             var req = URLRequest(url: url, timeoutInterval: 10)
@@ -75,7 +76,7 @@ public final class DurableEyeClient {
             req.httpBody = body
             let result = NetworkResult()
             let ready = DispatchSemaphore(value: 0)
-            let task = urlSession.dataTask(with: req) { data, response, error in
+            let task = transportSession.session.dataTask(with: req) { data, response, error in
                 if let error = error { result.store(.failure(error)) }
                 else if let http = response as? HTTPURLResponse {
                     // URLSession has already buffered the response. Bound
