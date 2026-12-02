@@ -183,40 +183,46 @@ func inferenceJSON(value any) string {
 	return string(data)
 }
 
-// installDirtySessionQueue installs transactional change capture before the first
-// reconciliation. A queue entry is retained until a successful scoring transaction.
+// MigrateGlobalIntelligence installs permanent scoring objects as the migration owner.
+// A queue entry is retained until a successful scoring transaction.
+func MigrateGlobalIntelligence(db *gorm.DB) error {
+	return db.Transaction(installDirtySessionQueue)
+}
+
 func installDirtySessionQueue(db *gorm.DB) error {
 	if err := db.Exec("SELECT pg_advisory_xact_lock(hashtextextended('eye:dirty-session-schema',0))").Error; err != nil { return err }
-	if err := db.Exec(`CREATE TABLE IF NOT EXISTS eye_dirty_sessions (
+	if err := db.Exec(`CREATE TABLE IF NOT EXISTS public.eye_dirty_sessions (
  tenant_id text NOT NULL, session_id text NOT NULL,
  changed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY (tenant_id,session_id)
 )`).Error; err != nil { return err }
-	if err := db.Exec(`CREATE OR REPLACE FUNCTION eye_capture_dirty_session() RETURNS trigger LANGUAGE plpgsql AS $eye$
+	if err := db.Exec(`CREATE OR REPLACE FUNCTION public.eye_capture_dirty_session() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $eye$
 DECLARE old_session text; new_session text;
 BEGIN
  IF TG_OP <> 'INSERT' THEN
   IF TG_ARGV[0] = 'session' THEN old_session := OLD.id; ELSE old_session := OLD.session_id; END IF;
   IF old_session IS NOT NULL AND old_session <> '' THEN
-   INSERT INTO eye_dirty_sessions(tenant_id,session_id) VALUES(OLD.tenant_id,old_session)
+   INSERT INTO public.eye_dirty_sessions(tenant_id,session_id) VALUES(OLD.tenant_id,old_session)
    ON CONFLICT(tenant_id,session_id) DO UPDATE SET changed_at=clock_timestamp();
   END IF;
  END IF;
  IF TG_OP <> 'DELETE' THEN
   IF TG_ARGV[0] = 'session' THEN new_session := NEW.id; ELSE new_session := NEW.session_id; END IF;
   IF new_session IS NOT NULL AND new_session <> '' THEN
-   INSERT INTO eye_dirty_sessions(tenant_id,session_id) VALUES(NEW.tenant_id,new_session)
+   INSERT INTO public.eye_dirty_sessions(tenant_id,session_id) VALUES(NEW.tenant_id,new_session)
    ON CONFLICT(tenant_id,session_id) DO UPDATE SET changed_at=clock_timestamp();
   END IF;
  END IF;
  RETURN NULL;
 END $eye$`).Error; err != nil { return err }
+	if err := db.Exec("CREATE TABLE IF NOT EXISTS public.eye_scoring_checkpoints (tenant_id text PRIMARY KEY, signature text NOT NULL, reconciled_at timestamptz NOT NULL)").Error; err != nil { return err }
+	if err := db.Exec("REVOKE ALL ON FUNCTION public.eye_capture_dirty_session() FROM PUBLIC").Error; err != nil { return err }
 	for _, statement := range []string{
-		`DO $eye$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='sessions'::regclass AND tgname='eye_dirty_session_capture') THEN
- CREATE TRIGGER eye_dirty_session_capture AFTER INSERT OR DELETE OR UPDATE OF id,tenant_id,user_id,ip,user_agent,last_seen ON sessions FOR EACH ROW EXECUTE FUNCTION eye_capture_dirty_session('session');
+		`DO $eye$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='public.sessions'::regclass AND tgname='eye_dirty_session_capture') THEN
+ CREATE TRIGGER eye_dirty_session_capture AFTER INSERT OR DELETE OR UPDATE OF id,tenant_id,user_id,ip,user_agent,last_seen ON public.sessions FOR EACH ROW EXECUTE FUNCTION public.eye_capture_dirty_session('session');
  END IF; END $eye$`,
-		`DO $eye$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='events'::regclass AND tgname='eye_dirty_event_capture') THEN
- CREATE TRIGGER eye_dirty_event_capture AFTER INSERT OR DELETE OR UPDATE OF event_id,tenant_id,session_id,user_id,event_name,client_ts,is_aggregated ON events FOR EACH ROW EXECUTE FUNCTION eye_capture_dirty_session('event');
+		`DO $eye$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='public.events'::regclass AND tgname='eye_dirty_event_capture') THEN
+ CREATE TRIGGER eye_dirty_event_capture AFTER INSERT OR DELETE OR UPDATE OF event_id,tenant_id,session_id,user_id,event_name,client_ts,is_aggregated ON public.events FOR EACH ROW EXECUTE FUNCTION public.eye_capture_dirty_session('event');
  END IF; END $eye$`,
 	} { if err := db.Exec(statement).Error; err != nil { return err } }
 	return nil
@@ -227,9 +233,6 @@ var globalScoringMu sync.Mutex
 func (s *UserIntelligenceService) ScoreGlobalModel(ctx context.Context, bundle GlobalIntelligenceBundle, now time.Time) error {
  if !globalScoringMu.TryLock() { return errors.New("global intelligence scoring already running") }; defer globalScoringMu.Unlock()
 	db := s.DB.WithContext(ctx)
-	if db.Dialector.Name()=="postgres" {
-		if err := db.Transaction(installDirtySessionQueue); err != nil { return fmt.Errorf("install dirty session queue: %w",err) }
-	}
 	ids, err := scopedTenants(db, "")
 	if err != nil {
 		return err
@@ -251,7 +254,6 @@ func (s *UserIntelligenceService) ScoreGlobalModel(ctx context.Context, bundle G
                 if err := tx.Exec("CREATE TEMP TABLE eye_claimed_sessions ON COMMIT DROP AS SELECT session_id,changed_at FROM eye_dirty_sessions WHERE tenant_id=?",tenant).Error; err != nil { return err }
                 // Check actual model and input changes before deciding to skip.
                 // Exact input fingerprint includes event ordering, identity and inactivity state.
-                if err:=tx.Exec("CREATE TABLE IF NOT EXISTS eye_scoring_checkpoints (tenant_id text PRIMARY KEY, signature text NOT NULL, reconciled_at timestamptz NOT NULL)").Error;err!=nil{return err}
                 signature,err:=scoringInputSignature(tx,tenant,bundle,now)
                 if err!=nil{return err}
                 var checkpoint struct {Signature string; ReconciledAt time.Time}
