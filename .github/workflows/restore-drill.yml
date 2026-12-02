@@ -12,6 +12,10 @@ on:
     paths:
       - "deploy/backup/**"
       - "tests/deploy/test_restore_drill.py"
+      - "tests/deploy/test_backup_publication.py"
+      - "tests/deploy/test_backup_manifest.py"
+      - "deploy/k8s/backup-cronjob.yaml"
+      - ".github/workflows/publish-images.yml"
       - ".github/workflows/restore-drill.yml"
   schedule:
     - cron: "0 4 1 * *"
@@ -67,6 +71,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 tests/deploy/test_restore_drill.py
+      - run: python3 tests/deploy/test_backup_publication.py
+      - run: sudo apt-get update -qq && sudo apt-get install -y python3-yaml
+      - run: python3 tests/deploy/test_backup_manifest.py
+      - name: Verify backup container
+        run: |
+          docker build -f deploy/backup/Dockerfile -t eye-backup-ci .
+          docker run --rm --entrypoint /bin/bash eye-backup-ci -ec 'test "$(id -u)" = 999; pg_dump --version; aws --version; bash -n /usr/local/bin/eye-postgres-backup'
       - name: Restore and reconcile disposable PostgreSQL fixture
         shell: bash
         run: |
