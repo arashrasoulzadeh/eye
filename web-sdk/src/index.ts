@@ -1,3 +1,5 @@
+import { flushReceiptChunk } from "./receipt-flush";
+
 export type Event = {
   eventId: string;
   eventName: string;
@@ -12,6 +14,8 @@ export type EyeClientOptions = {
   /** Base URL of the collector API, used by track()-triggered flushes. */
   endpoint?: string;
   apiKey?: string;
+  /** Opt in to durable receipt lookup and selective retries on later flushes. */
+  receiptAwareFlush?: boolean;
   storageKey?: string;
   /** Bounded ring buffer cap; oldest events are dropped once exceeded. */
   maxBufferSize?: number;
@@ -94,6 +98,8 @@ export class EyeClient {
   private apiKey?: string;
   private timer?: ReturnType<typeof setInterval>;
   private debug: boolean;
+  private readonly receiptAwareFlush: boolean;
+  private activeReceiptFlush?: { endpoint: string; apiKey: string; promise: Promise<void> };
 
   constructor(opts: EyeClientOptions) {
     this.tenantId = opts.tenantId;
@@ -104,6 +110,7 @@ export class EyeClient {
     this.endpoint = opts.endpoint;
     this.apiKey = opts.apiKey;
     this.debug = opts.debug ?? false;
+    this.receiptAwareFlush = opts.receiptAwareFlush ?? false;
     this.sessionId = browserStorage()?.getItem(this.storageKey) ?? null;
     if (this.debug) console.info("[eye] client created", { tenantId: this.tenantId, sessionId: this.sessionId });
 
@@ -185,7 +192,9 @@ export class EyeClient {
       eventId: crypto.randomUUID(),
       eventName: name,
       clientTs: Date.now(),
-      payload: payload ?? {},
+      // Snapshot JSON content at enqueue in receipt-aware mode; later retries
+      // must not change the original event body even if the caller mutates it.
+      payload: this.receiptAwareFlush ? JSON.parse(JSON.stringify(payload ?? {})) : (payload ?? {}),
       dims: props ? Object.fromEntries(Object.entries(props).map(([k, v]) => [k, String(v)])) : {},
       sessionId: this.sessionId,
     };
@@ -202,11 +211,27 @@ export class EyeClient {
   async flush(endpointOverride?: string, apiKeyOverride?: string) {
     const endpoint = endpointOverride ?? this.endpoint;
     const apiKey = apiKeyOverride ?? this.apiKey;
+    if (this.receiptAwareFlush && this.activeReceiptFlush) {
+      if (endpoint !== this.activeReceiptFlush.endpoint || (apiKey ?? "") !== this.activeReceiptFlush.apiKey) {
+        throw new Error("[eye] receipt-aware flush already active with different endpoint or key");
+      }
+      return this.activeReceiptFlush.promise;
+    }
     if (!endpoint || !this.buffer.length) {
       if (this.debug) console.info("[eye] flush skipped", { endpoint, bufferLength: this.buffer.length });
       return;
     }
     const events = this.buffer.splice(0);
+    if (this.receiptAwareFlush) {
+      const promise = this.flushWithReceipts(events, endpoint, apiKey ?? "");
+      this.activeReceiptFlush = {endpoint, apiKey: apiKey ?? "", promise};
+      try {
+        await promise;
+      } finally {
+        this.activeReceiptFlush = undefined;
+      }
+      return;
+    }
     // The wire format the real /ingest endpoint expects is snake_case
     // (session_id, event_id, event_name, client_ts, payload, dims) — a
     // real, previously-unexercised mismatch with this class's internal
@@ -229,5 +254,32 @@ export class EyeClient {
       body: JSON.stringify(body),
     });
     if (this.debug) console.info("[eye] flush complete");
+  }
+
+  private async flushWithReceipts(events: Event[], endpoint: string, apiKey: string): Promise<void> {
+    let offset = 0;
+    while (offset < events.length) {
+      let end = offset + 1;
+      while (end < events.length && end - offset < 100 && events[end].sessionId === events[offset].sessionId) end++;
+      const chunk = events.slice(offset, end);
+      let unresolved: Event[];
+      try {
+        unresolved = await flushReceiptChunk(endpoint, apiKey, chunk);
+      } catch (error) {
+        this.requeue(events.slice(offset));
+        throw error;
+      }
+      if (unresolved.length) {
+        this.requeue([...unresolved, ...events.slice(end)]);
+        throw new Error(`[eye] ${unresolved.length} event(s) not confirmed; retained for retry subject to buffer capacity`);
+      }
+      offset = end;
+    }
+    if (this.debug) console.info("[eye] flush complete");
+  }
+
+  private requeue(events: Event[]) {
+    const combined = [...events, ...this.buffer];
+    this.buffer = combined.slice(Math.max(0, combined.length - this.maxBufferSize));
   }
 }

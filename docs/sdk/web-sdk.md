@@ -235,3 +235,7 @@ Eye.init({ tenant: 'my-tenant', apiKey: 'tenant-key', endpoint: 'https://api.exa
 ```
 
 Global methods: `init`, `newSession`, `identify`, `track`, `flush`, `getSessionId`, `destroy`.
+
+## Opt-in receipt-aware flush
+
+Set `receiptAwareFlush: true` in `new EyeClient({...})` or `Eye.init({...})` to use the API server's durable receipt endpoint. The default remains the legacy flush behavior. Each request includes at most 100 events from one session, with a ten-second total admission/lookup deadline per chunk. Full acceptance finishes the chunk; partial or ambiguous admission triggers at most one receipt lookup. Confirmed IDs are removed, while unresolved events and later unattempted chunks are requeued for the next manual or scheduled flush, subject to the existing oldest-first buffer eviction. Manual flush rejects when unresolved events remain or lookup fails; older servers may lack receipt lookup, in which case unresolved events are retained. Overlapping flushes using the same endpoint/key share the active operation; new arrivals wait for a later flush. Different endpoint/key overrides during an active receipt-aware flush are rejected. The opt-in mode snapshots JSON payloads when tracking, so non-serializable payloads throw and later caller mutations do not alter retries. No immediate retry loop, offline persistence, guaranteed page-exit delivery, or materialization guarantee is added. See [core API](../api/core.md).

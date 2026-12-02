@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EyeClient, type EyeClientOptions } from "../../web-sdk/src/index";
+import Eye from "../../web-sdk/src/cdn";
 
 function makeClient(options: Partial<EyeClientOptions> = {}) {
   const c = new EyeClient({tenantId:"t", endpoint:"http://api", apiKey:"key", batchSize:0, flushIntervalMs:0, receiptAwareFlush:true, ...options});
@@ -114,6 +115,33 @@ describe("receipt-aware web SDK", () => {
     const first=c.flush();const check=expect(first).rejects.toThrow();
     await vi.advanceTimersByTimeAsync(10000);await check;
     expect((c as any).buffer).toHaveLength(1);expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves JSON content even when the caller mutates the payload",async()=>{
+    const fetcher=vi.fn().mockResolvedValueOnce(response(200,{accepted:0,rejected:1}))
+      .mockResolvedValueOnce(response(200,{admitted_event_ids:[]}))
+      .mockResolvedValueOnce(response(200,{accepted:1,rejected:0}));
+    vi.stubGlobal("fetch",fetcher);const c=makeClient();
+    const payload={nested:{value:"original"}};c.track("a",{},payload);
+    payload.nested.value="changed";await expect(c.flush()).rejects.toThrow();
+    payload.nested.value="changed again";await c.flush();
+    expect(bodyOf(fetcher.mock.calls[0])).toEqual(bodyOf(fetcher.mock.calls[2]));
+    expect(bodyOf(fetcher.mock.calls[2])[0].payload.nested.value).toBe("original");
+  });
+
+  it("passes the receipt-aware option through the CDN wrapper",async()=>{
+    const fetcher=vi.fn().mockResolvedValueOnce(response(200,{ID:"cdn-session"}))
+      .mockResolvedValueOnce(response(200,{accepted:0,rejected:1}))
+      .mockResolvedValueOnce(response(200,{admitted_event_ids:[]}));
+    vi.stubGlobal("fetch",fetcher);
+    vi.stubGlobal("localStorage",{getItem:()=>null,setItem:()=>{},removeItem:()=>{}});
+    try {
+      const c=Eye.init({tenant:"t",apiKey:"key",endpoint:"http://api",autoTrack:false,batchSize:0,flushIntervalMs:0,receiptAwareFlush:true});
+      await vi.waitFor(()=>expect(c.getSessionId()).toBe("cdn-session"));
+      Eye.track("a");await expect(Eye.flush()).rejects.toThrow();
+      expect(fetcher.mock.calls[2][0]).toBe("http://api/ingest/receipts");
+      expect((c as any).buffer).toHaveLength(1);
+    } finally { Eye.destroy(); }
   });
 
   it("preserves the default legacy request behavior",async()=>{
