@@ -57,7 +57,7 @@ function retryAfter(response: Response): number | undefined {
   if (Number.isFinite(deadline) && deadline > now) return deadline;
 }
 
-export async function confirmedReceiptIDs(endpoint: string, apiKey: string, fetcher: typeof globalThis.fetch, events: RNEvent[], onRetryAfter: (notBefore: number) => void, signal?: AbortSignal): Promise<Set<string>> {
+export async function confirmedReceiptIDs(endpoint: string, apiKey: string, fetcher: typeof globalThis.fetch, events: RNEvent[], onRetryAfter: (notBefore: number) => void | Promise<void>, signal?: AbortSignal): Promise<Set<string>> {
   checkCancellation(signal);
   const ids = new Set<string>();
   const identities = events.map(({event_id, session_id}) => {
@@ -77,9 +77,9 @@ export async function confirmedReceiptIDs(endpoint: string, apiKey: string, fetc
     checkCancellation(signal);
     if (controller.signal.aborted) throw new Error("receipt chunk deadline exceeded");
   };
-  const observe = (response: Response) => {
+  const observe = async (response: Response) => {
     const deadline = retryAfter(response);
-    if (deadline !== undefined) onRetryAfter(deadline);
+    if (deadline !== undefined) await onRetryAfter(deadline);
   };
   const post = (route: string, content: string) => fetcher(endpoint + route, {method:"POST", headers:{"content-type":"application/json", "x-api-key":apiKey}, body:content, signal:controller.signal});
   try {
@@ -87,14 +87,20 @@ export async function confirmedReceiptIDs(endpoint: string, apiKey: string, fetc
     try {
       checkActive();
       response = await post("/ingest", body);
-      observe(response);
+    } catch { /* Admission may have committed before the connection failed. */ }
+    if (response) {
+      // Storage errors must not be classified as ambiguous HTTP admission.
+      // Persist backpressure even if caller cancellation arrives meanwhile.
+      await observe(response);
       checkActive();
       if (response.status === 200) {
-        const counts = await readJSON(response) as {accepted?: unknown; rejected?: unknown} | null;
-        checkActive();
-        if (counts?.accepted === events.length && counts?.rejected === 0) return ids;
+        try {
+          const counts = await readJSON(response) as {accepted?: unknown; rejected?: unknown} | null;
+          checkActive();
+          if (counts?.accepted === events.length && counts?.rejected === 0) return ids;
+        } catch { /* Unreadable success requires receipt reconciliation. */ }
       }
-    } catch { /* Admission may have committed before the connection failed. */ }
+    }
     checkActive();
     if (response && response.status !== 200) {
       cancelBody(response);
@@ -107,7 +113,7 @@ export async function confirmedReceiptIDs(endpoint: string, apiKey: string, fetc
       checkActive();
       throw new RetryableReceiptError("receipt lookup transport failure");
     }
-    observe(receipt);
+    await observe(receipt);
     checkActive();
     if (receipt.status !== 200) {
       cancelBody(receipt);

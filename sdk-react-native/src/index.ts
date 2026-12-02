@@ -38,7 +38,7 @@ export type Diagnostics = {
 };
 
 type QueueOwner = { endpoint: string; tenantId: string };
-type QueueState = { owner?: QueueOwner; sessionId: string | null; events: RNEvent[]; droppedEvents: number; lastFlushAt: number | null; lastError: string | null };
+type QueueState = { receiptNotBefore?: number; owner?: QueueOwner; sessionId: string | null; events: RNEvent[]; droppedEvents: number; lastFlushAt: number | null; lastError: string | null };
 
 const emptyState = (): QueueState => ({ sessionId: null, events: [], droppedEvents: 0, lastFlushAt: null, lastError: null });
 
@@ -84,6 +84,9 @@ export class EyeReactNativeClient {
     } else {
       state.owner = this.owner;
     }
+    const hint = state.receiptNotBefore ?? 0;
+    if (!Number.isSafeInteger(hint) || hint < 0 || hint > 8640000000000000) throw new Error("invalid receipt retry deadline");
+    this.retryNotBefore = hint;
     this.state = state;
     this.loaded = true;
   }
@@ -109,6 +112,7 @@ export class EyeReactNativeClient {
     return this.withLock(async () => {
       await this.load();
       await this.persist({ ...emptyState(), owner: this.state.owner ?? this.owner });
+      this.retryNotBefore = 0;
     });
   }
 
@@ -159,7 +163,7 @@ export class EyeReactNativeClient {
         await this.persist({ ...this.state, events: [], lastFlushAt: Date.now(), lastError: null });
         return events.length;
       } catch (error) {
-        await this.persist({ ...this.state, lastError: error instanceof Error ? error.message : String(error) });
+        await this.persist({ ...this.state, ...(this.opts.receiptAwareFlush ? { receiptNotBefore: this.retryNotBefore } : {}), lastError: error instanceof Error ? error.message : String(error) });
         throw error;
       }
     });
@@ -207,8 +211,11 @@ export class EyeReactNativeClient {
       const chunk = this.state.events.slice(0, end);
       let confirmed: Set<string>;
       try {
-        confirmed = await confirmedReceiptIDs(this.opts.endpoint, this.opts.apiKey, this.opts.fetch, chunk, deadline => {
+        confirmed = await confirmedReceiptIDs(this.opts.endpoint, this.opts.apiKey, this.opts.fetch, chunk, async deadline => {
           this.retryNotBefore = Math.max(this.retryNotBefore, deadline);
+          if (this.retryNotBefore !== (this.state.receiptNotBefore ?? 0)) {
+            await this.persist({ ...this.state, receiptNotBefore: this.retryNotBefore });
+          }
         }, signal);
       } catch (error) {
         if (!(error instanceof RetryableReceiptError)) throw error;
@@ -220,6 +227,7 @@ export class EyeReactNativeClient {
       await this.persist({ ...this.state, events: [...pending, ...this.state.events.slice(end)] });
       total += confirmed.size;
       if (pending.length) await waitToRetry(new RetryableReceiptError(pending.length + " event(s) not confirmed; retained for retry"));
+      await this.pruneConfiguredQueue();
     }
     await this.persist({ ...this.state, lastFlushAt: Date.now(), lastError: null });
     return total;
