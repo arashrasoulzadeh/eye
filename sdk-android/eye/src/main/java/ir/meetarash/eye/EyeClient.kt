@@ -4,9 +4,6 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -164,33 +161,6 @@ class EyeClient(context: Context, private val options: EyeOptions) {
         return if (text.isBlank()) JSONObject() else JSONObject(text)
     }
 
-    private fun post(path: String, body: JSONObject, method: String, receipt: Boolean = false): EyeHttpResponse {
-        val connection = (URL(options.endpoint.trimEnd('/') + path).openConnection() as HttpURLConnection)
-        try {
-            connection.requestMethod = method
-            connection.connectTimeout = 10000
-            connection.readTimeout = 10000
-            connection.setRequestProperty("content-type", "application/json")
-            connection.setRequestProperty("x-api-key", options.apiKey)
-            connection.doOutput = true
-            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-            val status = connection.responseCode
-            if (receipt && status != 200) return EyeHttpResponse(status, "")
-            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val text = stream?.use { input ->
-                val out = ByteArrayOutputStream()
-                val bytes = ByteArray(4096)
-                while (true) {
-                    val count = input.read(bytes)
-                    if (count < 0) break
-                    if (out.size() + count > ReceiptReconciler.MAX_BYTES) return EyeHttpResponse(status, null)
-                    out.write(bytes, 0, count)
-                }
-                out.toString("UTF-8")
-            }.orEmpty()
-            return EyeHttpResponse(status, text)
-        } finally {
-            connection.disconnect()
-        }
-    }
+    private fun post(path: String, body: JSONObject, method: String, receipt: Boolean = false): EyeHttpResponse =
+        postEyeJson(options.endpoint, options.apiKey, path, body, method, receipt)
 }

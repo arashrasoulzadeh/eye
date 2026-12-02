@@ -25,3 +25,36 @@ Receipt-aware mode uses a new endpoint/tenant-scoped session cache key. The even
 گزینه `receiptAwareFlush = true` بررسی رسید را فعال می‌کند و رفتار پذیرش پیش‌فرض حفظ می‌شود. هر دسته حداکثر ۱۰۰ رویداد یک نشست دارد؛ در پذیرش ناقص یا مبهم فقط شناسه‌های تأییدشده حذف می‌شوند و شناسه و محتوای اصلی رویدادهای باقی‌مانده برای تلاش بعدی حفظ می‌شود. نسخه دارای callback از `flush` نتیجه را گزارش می‌کند؛ تخلیه هم‌زمان رد می‌شود. مهلت اتصال و خواندن هرکدام ده ثانیه است، نه مهلت کلی دسته یا تأخیر خودکار.
 
 در حالت بررسی رسید کلید نشست به endpoint و تنانت محدود می‌شود. صف رویداد همچنان فقط در حافظه است؛ ذخیره شناسه نشست به معنی ذخیره پایدار رویدادها نیست. حذف قدیمی‌ترین داده یا خاتمه برنامه می‌تواند باعث از دست رفتن داده شود. رسید تضمین ثبت نهایی نیست.
+
+## Optional durable Android client
+
+For restart-safe receipt-aware events, use the separate blocking `DurableEyeClient` on a background executor:
+
+```kotlin
+DurableEyeClient(context, DurableEyeOptions(
+    endpoint = "https://eye-api.example.com",
+    apiKey = tenantKey,
+    tenantId = tenantId,
+    queueKey = "analytics",
+    maxQueueBytes = 1024 * 1024,
+    maxEventAgeMs = 7L * 24 * 60 * 60 * 1000,
+)).use { eye ->
+    eye.ensureSession()
+    eye.track("screen_view", JSONObject().put("screen", "home"))
+    eye.flush()
+}
+```
+
+The queue lives in the app-private no-backup directory; it is scoped to the endpoint, tenant and queue key (not the API key). Original event identities and JSON snapshots survive reopening. The temporary file is synced and replaced before advancing in-memory state. Same-process duplicate queue paths are rejected; assign each queue to only one process. No directory-fsync, physical-disk failure or encryption guarantee is made.
+
+The count, UTF-8 event-array bytes (excluding metadata) and age defaults are 1000, 1 MiB and seven days. Oversized new events are dropped without evicting others. Expiry is enforced during operations, not a background timer. Confirmed receipts are committed per chunk; unresolved IDs remain subject to eviction. Observed transient Retry-After deadlines survive reopening. A failed flush can have partially confirmed events; use diagnostics to inspect the remaining count. The caller schedules manual/reconnect replay; no automatic retry timer or caller cancellation is provided. Network connect/read timeouts are ten seconds each, not a total chunk deadline.
+
+`clearQueue()` clears local events, cached session and diagnostics while retaining scope. `close()` releases the local reservation without erasing data. Neither erases server data or filesystem remnants. The original memory-only `EyeClient` remains unchanged. JVM contract tests cover local file persistence, not Android device storage or power-loss behavior.
+
+## صف پایدار اختیاری اندروید
+
+کلاینت جداگانه `DurableEyeClient` به‌صورت همگام کار می‌کند و باید در نخ پس‌زمینه فراخوانی شود. صف در پوشه خصوصی بدون پشتیبان برنامه قرار می‌گیرد و به endpoint، تنانت و کلید صف متصل است، نه کلید API. شناسه و محتوای JSON اصلی پس از بازکردن مجدد حفظ می‌شوند. فایل موقت همگام و سپس جایگزین می‌شود. مسیر تکراری در همان فرایند رد می‌شود؛ هر صف تنها باید یک فرایند مالک داشته باشد. تضمین رمزنگاری، fsync پوشه یا خرابی دیسک وجود ندارد.
+
+سقف پیش‌فرض تعداد، حجم UTF-8 آرایه رویداد (بدون سربار) و عمر به‌ترتیب ۱۰۰۰، ۱ میگابایت دودویی و هفت روز است. رویداد بزرگ بدون حذف سایر رویدادها کنار گذاشته می‌شود و انقضا هنگام عملیات اعمال می‌شود. رسیدهای تأییدشده برای هر دسته ثبت می‌شوند، موارد حل‌نشده برای تلاش بعدی باقی می‌مانند و مهلت Retry-After مشاهده‌شده پس از بازکردن مجدد حفظ می‌شود. برنامه باید بازپخش پس از راه‌اندازی یا اتصال مجدد را زمان‌بندی کند؛ زمان‌سنج تلاش مجدد و لغو فراخواننده وجود ندارد.
+
+`clearQueue()` داده صف، نشست و اطلاعات تشخیصی را با حفظ محدوده حذف می‌کند. `close()` فقط رزرو مسیر را آزاد می‌کند. هیچ‌یک داده سرور یا بقایای فایل را حذف نمی‌کند. کلاینت حافظه‌ای قبلی تغییر نکرده است. آزمون JVM ذخیره محلی را بررسی می‌کند، نه رفتار دستگاه واقعی یا قطع برق.
