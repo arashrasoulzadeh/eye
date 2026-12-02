@@ -31,6 +31,7 @@ func TestAssignVariant_StickyAcrossRepeatedCalls(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 
+	if err := db.Create(&model.Session{ID: "session-abc", TenantID: "t1"}).Error; err != nil { t.Fatal(err) }
 	first, err := svc.AssignVariant(exp.ID, "session-abc")
 	if err != nil {
 		t.Fatalf("assign: %v", err)
@@ -63,7 +64,9 @@ func TestAssignVariant_DifferentSessionsCanGetDifferentVariants(t *testing.T) {
 
 	seen := map[string]bool{}
 	for i := 0; i < 50; i++ {
-		v, err := svc.AssignVariant(exp.ID, "session-"+time.Now().Add(time.Duration(i)*time.Second).Format(time.RFC3339Nano))
+		sid := "session-"+time.Now().Add(time.Duration(i)*time.Second).Format(time.RFC3339Nano)
+		if err := db.Create(&model.Session{ID:sid,TenantID:"t1"}).Error; err != nil { t.Fatal(err) }
+		v, err := svc.AssignVariant(exp.ID, sid)
 		if err != nil {
 			t.Fatalf("assign: %v", err)
 		}
@@ -85,6 +88,7 @@ func TestAssignVariant_RespectsTrafficSplitProportions(t *testing.T) {
 	const n = 2000
 	for i := 0; i < n; i++ {
 		sid := "sess-" + string(rune('A'+(i%26))) + string(rune('a'+((i/26)%26))) + string(rune('0'+(i%10))) + string(rune('1'+((i*7)%9)))
+		if err := db.Where("id = ?", sid).FirstOrCreate(&model.Session{ID:sid,TenantID:"t1"}).Error; err != nil { t.Fatal(err) }
 		v, err := svc.AssignVariant(exp.ID, sid)
 		if err != nil {
 			t.Fatalf("assign: %v", err)
@@ -181,4 +185,35 @@ func TestIngest_NoExperimentTagWhenNoAssignment(t *testing.T) {
 	if stored.ExperimentID != "" || stored.Variant != "" {
 		t.Errorf("expected no experiment tag, got ExperimentID=%q Variant=%q", stored.ExperimentID, stored.Variant)
 	}
+}
+
+func TestAssignVariantRejectsForeignMissingAndErasedSessions(t *testing.T) {
+	db:=newExperimentTestDB(t)
+	svc:=&service.ExperimentService{DB:db}
+	exp,err:=svc.Create("exp","a",`["control"]`,100)
+	if err!=nil{t.Fatal(err)}
+	for _,session:=range []model.Session{{ID:"valid",TenantID:"a"},{ID:"foreign",TenantID:"b"}}{
+		if err:=db.Create(&session).Error;err!=nil{t.Fatal(err)}
+	}
+	// A legacy cross-tenant assignment must not be served even if it exists.
+	if err:=db.Create(&model.ExperimentAssignment{ExperimentID:exp.ID,SessionID:"foreign",Variant:"control"}).Error;err!=nil{t.Fatal(err)}
+	for _,sid:=range []string{"foreign","missing"}{
+		if _,err:=svc.AssignVariant(exp.ID,sid);err==nil{t.Fatalf("invalid session %s accepted",sid)}
+	}
+	if _,err:=svc.AssignVariant(exp.ID,"valid");err!=nil{t.Fatal(err)}
+	if _,err:=(&service.ComplianceService{DB:db}).EraseSession("valid");err!=nil{t.Fatal(err)}
+	if _,err:=svc.AssignVariant(exp.ID,"valid");err==nil{t.Fatal("erased session reassigned")}
+	var count int64
+	if err:=db.Model(&model.ExperimentAssignment{}).Where("session_id IN ?",[]string{"valid","missing"}).Count(&count).Error;err!=nil||count!=0{t.Fatalf("unexpected assignments: %d %v",count,err)}
+}
+
+func TestDeleteExperimentRemovesAssignments(t *testing.T) {
+	db:=newExperimentTestDB(t)
+	svc:=&service.ExperimentService{DB:db}
+	exp,err:=svc.Create("exp","a",`["control"]`,100);if err!=nil{t.Fatal(err)}
+	if err:=db.Create(&model.Session{ID:"s",TenantID:"a"}).Error;err!=nil{t.Fatal(err)}
+	if _,err:=svc.AssignVariant(exp.ID,"s");err!=nil{t.Fatal(err)}
+	if err:=svc.Delete(exp.ID);err!=nil{t.Fatal(err)}
+	var count int64
+	if err:=db.Model(&model.ExperimentAssignment{}).Where("experiment_id = ?",exp.ID).Count(&count).Error;err!=nil||count!=0{t.Fatalf("orphaned assignments: %d %v",count,err)}
 }

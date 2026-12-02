@@ -183,3 +183,36 @@ func TestPostgresDerivedErasureCoordinatesGlobalScoring(t *testing.T) {
 		if err:=db.Table(table).Where("tenant_id = ?",tenant).Count(&count).Error;err!=nil||count!=0{t.Fatalf("remaining %s: %d %v",table,count,err)}
 	}
 }
+
+func TestPostgresExperimentAssignmentCoordinatesErasure(t *testing.T) {
+	ownerURL := os.Getenv("DATABASE_URL")
+	if ownerURL == "" { t.Skip("integration database required") }
+	db, err := storage.OpenDatabase(&config.Config{DBDriver:"postgres",DatabaseURL:ownerURL})
+	if err != nil { t.Fatal(err) }
+	pool, err := db.DB()
+	if err != nil { t.Fatal(err) }
+	defer pool.Close()
+	tenant, session, experiment := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	defer func(){
+		db.Where("experiment_id = ?",experiment).Delete(&model.ExperimentAssignment{})
+		db.Where("id = ?",experiment).Delete(&model.Experiment{})
+		db.Where("id = ?",session).Delete(&model.Session{})
+	}()
+	if err:=db.Create(&model.Session{ID:session,TenantID:tenant}).Error;err!=nil{t.Fatal(err)}
+	if err:=db.Create(&model.Experiment{ID:experiment,TenantID:tenant,Variants:`["control"]`,Traffic:100,Enabled:true}).Error;err!=nil{t.Fatal(err)}
+	tx:=db.Begin()
+	if tx.Error!=nil{t.Fatal(tx.Error)}
+	defer tx.Rollback()
+	if err:=tx.Exec("SELECT pg_advisory_xact_lock(?)",int64(0x4559454552415345)).Error;err!=nil{t.Fatal(err)}
+	ctx,cancel:=context.WithTimeout(context.Background(),500*time.Millisecond)
+	_,err=(&service.ExperimentService{DB:db.WithContext(ctx)}).AssignVariant(experiment,session)
+	cancel()
+	if err==nil{t.Fatal("assignment ignored exclusive erasure lock")}
+	if err:=tx.Commit().Error;err!=nil{t.Fatal(err)}
+	svc:=&service.ExperimentService{DB:db}
+	if variant,err:=svc.AssignVariant(experiment,session);err!=nil||variant!="control"{t.Fatalf("assign: %q %v",variant,err)}
+	if _,err:=(&service.ComplianceService{DB:db}).EraseSession(session);err!=nil{t.Fatal(err)}
+	if _,err:=svc.AssignVariant(experiment,session);err==nil{t.Fatal("erased session reassigned")}
+	var count int64
+	if err:=db.Model(&model.ExperimentAssignment{}).Where("experiment_id = ?",experiment).Count(&count).Error;err!=nil||count!=0{t.Fatalf("remaining assignments: %d %v",count,err)}
+}
