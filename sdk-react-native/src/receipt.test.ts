@@ -255,3 +255,60 @@ describe("optional queue bounds and retry policy", () => {
     expect(()=>new EyeReactNativeClient({...options,maxEventAgeMs:0})).toThrow();
   });
 });
+
+describe("durable Retry-After coordination", () => {
+  it("persists admission hints before lookup and restores cooldown after malformed lookup", async () => {
+    let admissions = 0;
+    const clock = vi.spyOn(Date,"now").mockReturnValue(1000);
+    try {
+      const fetch = vi.fn(async (input:RequestInfo|URL) => {
+        const url=String(input);
+        if(url.endsWith("/sessions"))return json({ID:"s"});
+        if(url.endsWith("/ingest/receipts")){
+          expect(JSON.parse((await options.storage.getItem("queue"))!).receiptNotBefore).toBe(61000);
+          return json({});
+        }
+        admissions++;
+        return new Response("busy",{status:429,headers:{"Retry-After":"60"}});
+      });
+      const {client,options}=await setup(fetch);
+      await client.ensureSession();await client.track("a");
+      await expect(client.flush()).rejects.toThrow("invalid receipt lookup response");
+      clock.mockReturnValue(2000);
+      const reopened=new EyeReactNativeClient(options);
+      await expect(reopened.flush()).rejects.toMatchObject({name:"ReceiptRetryDeferredError",notBefore:61000});
+      expect((await reopened.diagnostics()).queuedEvents).toBe(1);
+      expect(admissions).toBe(1);
+      await reopened.clearQueue();
+      expect(JSON.parse((await options.storage.getItem("queue"))!).receiptNotBefore ?? 0).toBe(0);
+      await reopened.ensureSession();await reopened.track("b");
+      await expect(reopened.flush()).rejects.toThrow();
+      expect(admissions).toBe(2);
+    } finally {clock.mockRestore();}
+  });
+  it("retains the queue and skips lookup if persisting a new deadline fails", async () => {
+    let lookups=0,admissions=0,fail=false;
+    const fetch=vi.fn(async (input:RequestInfo|URL)=>{
+      const url=String(input);
+      if(url.endsWith("/sessions"))return json({ID:"s"});
+      if(url.endsWith("/ingest/receipts")){lookups++;return json({});}
+      admissions++;
+      fail=true;
+      return new Response("busy",{status:429,headers:{"Retry-After":"60"}});
+    });
+    const {options}=await setup(fetch);
+    const original=options.storage.setItem.bind(options.storage);
+    options.storage.setItem=async(key,value)=>{
+      if(fail)throw new Error("storage write failed");
+      return original(key,value);
+    };
+    const c=new EyeReactNativeClient(options);
+    await c.ensureSession();await c.track("a");
+    await expect(c.flush()).rejects.toThrow("storage write failed");
+    expect(lookups).toBe(0);
+    fail=false;
+    await expect(c.flush()).rejects.toMatchObject({name:"ReceiptRetryDeferredError"});
+    expect(admissions).toBe(1);
+    expect((await c.diagnostics()).queuedEvents).toBe(1);
+  });
+});
