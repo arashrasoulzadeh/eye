@@ -14,7 +14,7 @@ final class DurableEyeClientTests: XCTestCase {
         var batches: [[EyeEvent]] = []
         var sessions = 0
         let post: DurableEyeClient.Transport = { route, raw in
-            if route == "/sessions" { sessions += 1; return .init(status: 200, body: Data("{\"ID\":\"s\"}".utf8)) }
+            if route == "/sessions" { sessions += 1; return .init(status: 200, body: Data("{\"ID\":\"s\",\"Latitude\":0,\"DeviceInfo\":\"{}\"}".utf8)) }
             struct Batch: Decodable { let events: [EyeEvent] }
             if route == "/ingest/receipts" {
                 return .init(status: 200, body: try JSONSerialization.data(withJSONObject: ["admitted_event_ids": [batches[0][1].eventId]]))
@@ -41,6 +41,7 @@ final class DurableEyeClientTests: XCTestCase {
         XCTAssertEqual(try next.flush(), 2)
         let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
         XCTAssertEqual(try encoder.encode(batches[1]), try encoder.encode([batches[0][0], batches[0][2]]))
+        XCTAssertEqual(batches[1][0].payload["large"]?.value as? Int, 9007199254740993)
         XCTAssertEqual(try next.diagnostics().queuedEvents, 0)
         try next.clearQueue()
         XCTAssertNil(try next.diagnostics().sessionId)
