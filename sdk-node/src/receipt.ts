@@ -28,7 +28,18 @@ function cancelBody(response: Response) {
   void response.body?.cancel().catch(() => {});
 }
 
-export async function confirmedReceiptIDs(endpoint: string, apiKey: string, fetcher: typeof globalThis.fetch, events: Event[]): Promise<Set<string>> {
+function observeHint(response: Response, onHint?: (deadline: number) => void): void {
+  if (!transient.has(response.status)) return;
+  const raw = response.headers.get("Retry-After")?.trim();
+  if (!raw) return;
+  const now = Date.now();
+  const deadline = /^\d+$/.test(raw)
+    ? now + Math.min(Number(raw), 86400) * 1000
+    : /^[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(raw) ? Date.parse(raw) : NaN;
+  if (Number.isFinite(deadline) && deadline > now) onHint?.(deadline);
+}
+
+export async function confirmedReceiptIDs(endpoint: string, apiKey: string, fetcher: typeof globalThis.fetch, events: Event[], onHint?: (deadline: number) => void): Promise<Set<string>> {
   const ids = new Set<string>();
   const identities = events.map(event => {
     const { event_id, session_id } = event;
@@ -54,6 +65,7 @@ export async function confirmedReceiptIDs(endpoint: string, apiKey: string, fetc
     let response: Response | undefined;
     try {
       response = await post("/ingest", admission);
+      observeHint(response, onHint);
       if (response.status === 200) {
         const counts = await readJSON(response) as { accepted?: unknown; rejected?: unknown } | null;
         if (counts?.accepted === events.length && counts?.rejected === 0) return ids;
@@ -67,6 +79,7 @@ export async function confirmedReceiptIDs(endpoint: string, apiKey: string, fetc
     }
     if (controller.signal.aborted) throw new Error("receipt chunk deadline exceeded");
     const result = await post("/ingest/receipts", lookup);
+    observeHint(result, onHint);
     if (result.status !== 200) {
       cancelBody(result);
       throw new Error("receipt lookup failed: HTTP " + result.status);
