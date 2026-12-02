@@ -37,3 +37,11 @@ With `receiptAwareFlush: true`, optionally supply `receiptRetry: { maxRetries: 2
 گزینه‌های `maxQueueBytes` (اندازه UTF-8 آرایه JSON رویدادها، بدون سربار ذخیره‌سازی) و `maxEventAgeMs` حجم و عمر داده محلی را محدود می‌کنند. رویداد جدید بیش از حد بزرگ بدون حذف سایر رویدادها کنار گذاشته می‌شود. تعداد حذف‌ها در اطلاعات تشخیصی ثبت می‌شود. انقضا هنگام افزودن، تخلیه یا بررسی صف اعمال می‌شود و زمان‌سنج پس‌زمینه ندارد. نسخه‌های پشتیبان پاک نمی‌شوند.
 
 در حالت `receiptAwareFlush: true`، گزینه `receiptRetry` تلاش مجدد نمایی با تأخیر تصادفی، سقف تعداد و زمان را فعال می‌کند. مهلت Retry-After پس از بازکردن مجدد همان صف نیز رعایت می‌شود و در صورت تعویق، خطای `ReceiptRetryDeferredError` شامل `notBefore` است. برای لغو می‌توان از `flush(signal)` استفاده کرد؛ انتقال شبکه باید لغو را پشتیبانی کند. مهلت Retry-After پیش از بررسی رسید ذخیره و با `clearQueue()` پاک می‌شود؛ خطای ذخیره‌سازی تخلیه را متوقف می‌کند. بودجه زمانی تلاش مجدد، انتظار قفل ذخیره‌سازی را شامل نمی‌شود. تلاش مجدد خودکار به صورت پیش‌فرض فعال نیست.
+
+### Credentialed redirects
+
+Session, admission and receipt requests use Fetch's `redirect: "manual"` policy and treat redirect responses as failures, retaining unresolved queued events. Configure the final HTTPS API URL directly. Custom fetch implementations must honor this policy; React Native networking implementations may not support it consistently, so use a trusted transport that rejects redirects and verify it on the target platform. These tests verify the requested policy and handling, not native network enforcement.
+
+### تغییر مسیر درخواست‌های احراز هویت‌شده
+
+درخواست نشست، پذیرش و رسید از سیاست `redirect: "manual"` استفاده می‌کنند و پاسخ تغییر مسیر را خطا می‌دانند؛ داده تأییدنشده در صف باقی می‌ماند. نشانی نهایی HTTPS را مستقیم تنظیم کنید. انتقال سفارشی باید سیاست را رعایت کند؛ پیاده‌سازی شبکه React Native ممکن است آن را به‌طور کامل پشتیبانی نکند، بنابراین انتقال معتبر با رد تغییر مسیر را روی دستگاه هدف بررسی کنید. آزمون‌ها سیاست درخواست و پردازش پاسخ را می‌سنجند، نه اجرای شبکه بومی.
