@@ -22,3 +22,15 @@ Use a separate private queue file for each endpoint and tenant, with one active 
 حالت بررسی رسید با گزینه `receiptAwareFlush: true` فعال می‌شود. در پذیرش ناقص یا مبهم فقط شناسه‌های تأییدشده حذف می‌شوند و شناسه و محتوای سایر رویدادها برای تلاش بعدی حتی پس از راه‌اندازی مجدد حفظ می‌شود. هر دسته حداکثر ۱۰۰ رویداد یک نشست دارد. فراخواننده زمان تلاش بعدی را تعیین می‌کند؛ تأخیر خودکار و قرارداد لغو برای همه انتقال‌ها وجود ندارد.
 
 برای هر تنانت و endpoint فایل خصوصی جداگانه با یک نویسنده استفاده کنید. صف جدید مالکیت را ثبت می‌کند و کلید API را ذخیره نمی‌کند. صف قدیمی بدون مالکیت باید ابتدا با تنظیمات اصلی تخلیه یا پاک شود. `clearQueue()` صف، نشست و اطلاعات تشخیصی محلی را پاک می‌کند و مالکیت را تغییر نمی‌دهد. تضمین تحویل، حذف نسخه پشتیبان، محدودیت بایت و سن و رمزنگاری اضافه نشده‌اند.
+
+## Optional durable queue bounds
+
+Set `maxQueueBytes` (serialized UTF-8 event-array bytes, not file-system overhead) and `maxEventAgeMs` to limit retained events. Both are optional and the existing count-only defaults remain unchanged. Oversized new events are dropped without evicting existing fitting events. Expiry is enforced on track, diagnostics and flush (including between receipt chunks), not by a background timer.
+
+In receipt-aware mode the default HTTP transport exposes Retry-After and the client persists observed transient deadlines (delta seconds capped at 24 hours or HTTP-date). Reconciliation of the current admission may still proceed; later admissions reject with `ReceiptRetryDeferredError` and `notBeforeMs` until the deadline, including after reopening the queue. Custom transports must supply the optional `EyeResponse.retryAfter` field to enable this handling. The application schedules restart/reconnect replay and retries. The one-active-writer requirement remains; no physical disk quota, secure deletion, directory-fsync, automatic backoff or total request deadline is guaranteed.
+
+## محدودیت اختیاری صف پایدار
+
+گزینه‌های `maxQueueBytes` (اندازه UTF-8 آرایه JSON رویدادها، بدون سربار فایل) و `maxEventAgeMs` سقف اختیاری حجم و عمر هستند؛ پیش‌فرض محدودیت تعداد قبلی حفظ می‌شود. رویداد جدید بیش از حد بزرگ بدون حذف رویدادهای موجود کنار گذاشته می‌شود و شمار حذف‌ها ثبت می‌شود. انقضا هنگام افزودن، بررسی و تخلیه صف، از جمله بین دسته‌ها، اعمال می‌شود و زمان‌سنج پس‌زمینه ندارد.
+
+در حالت بررسی رسید، مهلت Retry-After مشاهده‌شده ثبت می‌شود (ثانیه با سقف ۲۴ ساعت یا تاریخ HTTP). بررسی رسید پذیرش فعلی می‌تواند ادامه یابد؛ پذیرش بعدی حتی پس از بازکردن مجدد تا مهلت ثبت‌شده به تعویق می‌افتد و خطای `ReceiptRetryDeferredError` شامل `notBeforeMs` است. انتقال سفارشی باید فیلد اختیاری `EyeResponse.retryAfter` را فراهم کند. برنامه بازپخش پس از راه‌اندازی یا اتصال مجدد و تلاش دوباره را زمان‌بندی می‌کند. هر فایل صف تنها یک نویسنده فعال دارد و تضمین حجم دیسک، پاک‌سازی امن، fsync پوشه، تأخیر خودکار یا مهلت کلی درخواست وجود ندارد.
