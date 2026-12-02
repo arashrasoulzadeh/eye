@@ -5,3 +5,13 @@ node_modules/
 web-sdk/dist/
 .vite/
 sdk-node/dist/
+
+# Local credential overrides (tracked .env/.env.e2e are development fixtures).
+.env
+.env.*
+!.env.example
+!.env.e2e
+*.pem
+*.key
+*.p12
+*.pfx

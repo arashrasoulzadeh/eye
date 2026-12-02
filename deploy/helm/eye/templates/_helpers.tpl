@@ -19,3 +19,13 @@
 {{- fail "external migration mode requires PostgreSQL" -}}
 {{- end -}}
 {{- end -}}
+
+{{- define "eye.authSecret" -}}
+{{- default (include "eye.fullname" .) .Values.server.existingAuthSecret -}}
+{{- end -}}
+
+{{- define "eye.validateAuth" -}}
+{{- if and .Values.server.existingAuthSecret (or .Values.server.adminKey .Values.server.apiKeySalt) -}}
+{{- fail "server.existingAuthSecret cannot be combined with inline adminKey or apiKeySalt" -}}
+{{- end -}}
+{{- end -}}

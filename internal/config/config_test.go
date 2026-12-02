@@ -264,3 +264,15 @@ func TestSessionPrivacyConfiguration(t *testing.T) {
 	t.Setenv("SESSION_DISABLE_IP","not-a-bool")
 	if _,err:=Load();err==nil{t.Fatal("invalid privacy configuration accepted")}
 }
+
+func TestProductionRejectsShippedSampleCredentials(t *testing.T) {
+	t.Setenv("EYE_ENV"," production ")
+	for _,key:=range []string{"","  ","dev-insecure-admin-key","dev-admin-key-1234567890","replace-with-a-long-random-admin-key"} {
+		cfg:=&Config{AdminKey:key,APIKeySalt:"actual-configured-salt"}
+		if err:=cfg.ValidateForProduction();err==nil{t.Fatal("shipped or blank admin credential accepted")}
+	}
+	for _,salt:=range []string{"","  ","dev-insecure-salt","replace-with-a-long-random-api-key-salt"} {
+		cfg:=&Config{AdminKey:"actual-configured-admin",APIKeySalt:salt}
+		if err:=cfg.ValidateForProduction();err==nil{t.Fatal("shipped or blank salt accepted")}
+	}
+}

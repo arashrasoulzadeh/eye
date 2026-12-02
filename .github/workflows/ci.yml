@@ -57,6 +57,35 @@ jobs:
           assert server["livenessProbe"]["httpGet"] == {"path": "/healthz", "port": "http"}
           PY
 
+      - name: Validate externally managed authentication secrets
+        run: |
+          set -euo pipefail
+          chart=deploy/helm/eye
+          helm template auth "$chart" --set server.existingAuthSecret=external-auth --set server.existingDatabaseSecret=external-db --set server.databaseMigrationMode=external --set server.enablePostgresRLS=true > "$RUNNER_TEMP/eye-external-auth.yaml"
+          helm template sqlite-auth "$chart" --set server.existingAuthSecret=external-auth > "$RUNNER_TEMP/eye-sqlite-auth.yaml"
+          python - <<'PY'
+          import os, yaml
+          for name in ("external-auth","sqlite-auth"):
+              with open(os.path.join(os.environ["RUNNER_TEMP"],"eye-"+name+".yaml")) as f:
+                  docs=[d for d in yaml.safe_load_all(f) if d]
+              for d in docs:
+                  if d["kind"]=="Secret":
+                      assert "ADMIN_KEY" not in d.get("stringData",{})
+                      assert "API_KEY_SALT" not in d.get("stringData",{})
+                  if d["kind"]=="Deployment" and d["metadata"]["name"].endswith(("-server","-admin")):
+                      env={e["name"]:e for e in d["spec"]["template"]["spec"]["containers"][0]["env"]}
+                      for key in ("ADMIN_KEY","API_KEY_SALT","ADMIN_API_KEY"):
+                          if key in env:
+                              ref=env[key]["valueFrom"]["secretKeyRef"]
+                              assert ref["name"]=="external-auth"
+                              assert ref["key"]==("ADMIN_KEY" if key=="ADMIN_API_KEY" else key)
+              if name=="external-auth":
+                  assert not any(d["kind"]=="Secret" for d in docs)
+          PY
+          if helm template invalid "$chart" --set server.existingAuthSecret=external-auth --set server.adminKey=inline >/dev/null 2>&1; then
+            echo "conflicting auth credentials must fail rendering"; exit 1
+          fi
+
       - name: Validate Helm database modes and gRPC
         run: |
           set -euo pipefail

@@ -199,11 +199,13 @@ func (c *Config) Addr() string { return fmt.Sprintf(":%d", c.Port) }
 // development. Callers can keep the convenient development defaults while
 // making production startup fail closed when EYE_ENV=production.
 func (c *Config) ValidateForProduction() error {
-	if strings.EqualFold(os.Getenv("EYE_ENV"), "production") {
-		if c.AdminKey == "" || c.AdminKey == "dev-insecure-admin-key" {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("EYE_ENV")), "production") {
+		switch strings.TrimSpace(c.AdminKey) {
+		case "", "dev-insecure-admin-key", "dev-admin-key-1234567890", "replace-with-a-long-random-admin-key":
 			return fmt.Errorf("admin_key must be explicitly configured in production")
 		}
-		if c.APIKeySalt == "" || c.APIKeySalt == "dev-insecure-salt" {
+		switch strings.TrimSpace(c.APIKeySalt) {
+		case "", "dev-insecure-salt", "replace-with-a-long-random-api-key-salt":
 			return fmt.Errorf("api_key_salt must be explicitly configured in production")
 		}
 	}

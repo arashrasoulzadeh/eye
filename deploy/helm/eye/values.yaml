@@ -5,6 +5,9 @@ server:
   replicas: 1
   adminKey: ""
   apiKeySalt: ""
+  # Existing same-namespace Secret containing ADMIN_KEY and API_KEY_SALT.
+  # Do not combine with inline adminKey/apiKeySalt.
+  existingAuthSecret: ""
   # A nonempty URL or existingDatabaseSecret selects PostgreSQL.
   databaseURL: ""
   ingestDatabaseURL: ""
