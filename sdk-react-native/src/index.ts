@@ -1,4 +1,8 @@
-import { confirmedReceiptIDs } from "./receipt";
+import { confirmedReceiptIDs, checkCancellation, ReceiptRetryDeferredError, RetryableReceiptError } from "./receipt";
+export { ReceiptRetryDeferredError } from "./receipt";
+import { boundQueue, utf8Size } from "./queue-limits";
+import { normalizeRetryPolicy, retryWait, type ReceiptRetryPolicy } from "./retry-policy";
+export type { ReceiptRetryPolicy } from "./retry-policy";
 
 export type Storage = { getItem(key: string): Promise<string | null>; setItem(key: string, value: string): Promise<void> };
 export type RNEvent = {
@@ -19,6 +23,9 @@ export type ReactNativeOptions = {
   maxQueueSize?: number;
   fetch?: typeof globalThis.fetch;
   receiptAwareFlush?: boolean;
+  maxQueueBytes?: number;
+  maxEventAgeMs?: number;
+  receiptRetry?: ReceiptRetryPolicy;
 };
 
 export type Diagnostics = {
@@ -38,14 +45,19 @@ const emptyState = (): QueueState => ({ sessionId: null, events: [], droppedEven
 const eventId = () => typeof globalThis.crypto?.randomUUID === "function" ? globalThis.crypto.randomUUID() : Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
 
 export class EyeReactNativeClient {
-  private readonly opts: Required<Pick<ReactNativeOptions, "endpoint" | "apiKey" | "tenantId" | "storage" | "storageKey" | "maxQueueSize">> & { fetch: typeof globalThis.fetch; receiptAwareFlush: boolean };
+  private readonly opts: Required<Pick<ReactNativeOptions, "endpoint" | "apiKey" | "tenantId" | "storage" | "storageKey" | "maxQueueSize">> & { fetch: typeof globalThis.fetch; receiptAwareFlush: boolean; maxQueueBytes?: number; maxEventAgeMs?: number };
   private state: QueueState = emptyState();
   private loaded = false;
   private lock: Promise<void> = Promise.resolve();
+  private retryNotBefore = 0;
+  private readonly retryPolicy?: Required<ReceiptRetryPolicy>;
 
   constructor(options: ReactNativeOptions) {
     if (!Number.isSafeInteger(options.maxQueueSize ?? 10000) || (options.maxQueueSize ?? 10000) < 1) throw new Error("maxQueueSize must be a positive integer");
-    this.opts = { receiptAwareFlush: options.receiptAwareFlush ?? false, endpoint: options.endpoint.replace(/\/$/, ""), apiKey: options.apiKey, tenantId: options.tenantId, storage: options.storage, storageKey: options.storageKey ?? "eye_react_native_queue", maxQueueSize: options.maxQueueSize ?? 10000, fetch: options.fetch ?? globalThis.fetch };
+    if (options.maxQueueBytes !== undefined && (!Number.isSafeInteger(options.maxQueueBytes) || options.maxQueueBytes < 2)) throw new Error("maxQueueBytes must be an integer of at least 2");
+    if (options.maxEventAgeMs !== undefined && (!Number.isSafeInteger(options.maxEventAgeMs) || options.maxEventAgeMs < 1)) throw new Error("maxEventAgeMs must be a positive integer");
+    this.retryPolicy = normalizeRetryPolicy(options.receiptRetry);
+    this.opts = { maxQueueBytes: options.maxQueueBytes, maxEventAgeMs: options.maxEventAgeMs, receiptAwareFlush: options.receiptAwareFlush ?? false, endpoint: options.endpoint.replace(/\/$/, ""), apiKey: options.apiKey, tenantId: options.tenantId, storage: options.storage, storageKey: options.storageKey ?? "eye_react_native_queue", maxQueueSize: options.maxQueueSize ?? 10000, fetch: options.fetch ?? globalThis.fetch };
   }
 
   private async withLock<T>(work: () => Promise<T>): Promise<T> {
@@ -82,6 +94,17 @@ export class EyeReactNativeClient {
     this.state = next;
   }
 
+  private bounded(events: RNEvent[]): RNEvent[] {
+    return boundQueue(events, this.opts.maxQueueSize, this.opts.maxQueueBytes, this.opts.maxEventAgeMs);
+  }
+
+  private async pruneConfiguredQueue(): Promise<void> {
+    if (this.opts.maxQueueBytes === undefined && this.opts.maxEventAgeMs === undefined) return;
+    const events = this.bounded(this.state.events);
+    const dropped = this.state.events.length - events.length;
+    if (dropped) await this.persist({ ...this.state, events, droppedEvents: this.state.droppedEvents + dropped });
+  }
+
   async clearQueue(): Promise<void> {
     return this.withLock(async () => {
       await this.load();
@@ -106,7 +129,7 @@ export class EyeReactNativeClient {
   async track(eventName: string, payload: Record<string, unknown> = {}, dims: Record<string, unknown> = {}): Promise<void> {
     if (!eventName.trim()) throw new Error("event name is required");
     // Snapshot synchronously before waiting on a previous operation.
-    if (this.opts.receiptAwareFlush) {
+    if (this.opts.receiptAwareFlush || this.opts.maxQueueBytes !== undefined) {
       payload = JSON.parse(JSON.stringify(payload));
       dims = JSON.parse(JSON.stringify(dims));
     }
@@ -114,18 +137,22 @@ export class EyeReactNativeClient {
       await this.load();
       if (!this.state.sessionId) throw new Error("call ensureSession first");
       const event: RNEvent = { event_id: eventId(), session_id: this.state.sessionId, event_name: eventName, client_ts: Date.now(), payload, dims };
-      const events = [...this.state.events, event];
-      const dropped = Math.max(0, events.length - this.opts.maxQueueSize);
-      await this.persist({ ...this.state, events: events.slice(dropped), droppedEvents: this.state.droppedEvents + dropped });
+      const fits = this.opts.maxQueueBytes === undefined || utf8Size(JSON.stringify(event)) + 2 <= this.opts.maxQueueBytes;
+      const events = this.bounded(fits ? [...this.state.events, event] : this.state.events);
+      const dropped = this.state.events.length + 1 - events.length;
+      await this.persist({ ...this.state, events, droppedEvents: this.state.droppedEvents + dropped });
     });
   }
 
-  async flush(): Promise<number> {
+  async flush(signal?: AbortSignal): Promise<number> {
+    if (this.opts.receiptAwareFlush) checkCancellation(signal);
     return this.withLock(async () => {
       await this.load();
+      if (this.opts.receiptAwareFlush) checkCancellation(signal);
+      await this.pruneConfiguredQueue();
       if (!this.state.events.length) return 0;
       try {
-        if (this.opts.receiptAwareFlush) return await this.flushReceipts();
+        if (this.opts.receiptAwareFlush) return await this.flushWithBudget(signal);
         const events = [...this.state.events];
         const response = await this.opts.fetch(this.opts.endpoint + "/ingest", { method: "POST", headers: { "content-type": "application/json", "x-api-key": this.opts.apiKey }, body: JSON.stringify({ events }) });
         if (!response.ok) throw new Error("ingest failed: HTTP " + response.status);
@@ -138,24 +165,67 @@ export class EyeReactNativeClient {
     });
   }
 
-  private async flushReceipts(): Promise<number> {
-    let total = 0;
+  private async flushWithBudget(signal?: AbortSignal): Promise<number> {
+    if (!this.retryPolicy) return this.flushReceipts(signal);
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) abort();
+    const deadline = Date.now() + this.retryPolicy.maxElapsedMs;
+    const timer = setTimeout(abort, this.retryPolicy.maxElapsedMs);
+    try {
+      return await this.flushReceipts(controller.signal, deadline);
+    } catch (error) {
+      if (controller.signal.aborted && !signal?.aborted) throw new Error("receipt flush retry budget exceeded");
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+    }
+  }
+
+  private async flushReceipts(signal?: AbortSignal, deadline = Infinity): Promise<number> {
+    let total = 0, retries = 0;
+    const waitToRetry = async (error: RetryableReceiptError) => {
+      checkCancellation(signal);
+      const policy = this.retryPolicy;
+      if (!policy || retries >= policy.maxRetries) throw error;
+      const now = Date.now();
+      if (this.retryNotBefore >= deadline) throw new ReceiptRetryDeferredError(this.retryNotBefore);
+      const ceiling = Math.min(policy.maxDelayMs, policy.baseDelayMs * 2 ** retries);
+      const delay = Math.max(1, Math.floor(Math.random() * ceiling), this.retryNotBefore - now);
+      if (now + delay >= deadline) throw error;
+      retries++;
+      await retryWait(delay, signal);
+    };
     while (this.state.events.length) {
+      checkCancellation(signal);
+      if (Date.now() < this.retryNotBefore) throw new ReceiptRetryDeferredError(this.retryNotBefore);
       const session = this.state.events[0].session_id;
       let end = 1;
       while (end < this.state.events.length && end < 100 && this.state.events[end].session_id === session) end++;
       const chunk = this.state.events.slice(0, end);
-      const confirmed = await confirmedReceiptIDs(this.opts.endpoint, this.opts.apiKey, this.opts.fetch, chunk);
+      let confirmed: Set<string>;
+      try {
+        confirmed = await confirmedReceiptIDs(this.opts.endpoint, this.opts.apiKey, this.opts.fetch, chunk, deadline => {
+          this.retryNotBefore = Math.max(this.retryNotBefore, deadline);
+        }, signal);
+      } catch (error) {
+        if (!(error instanceof RetryableReceiptError)) throw error;
+        await waitToRetry(error);
+        continue;
+      }
+      checkCancellation(signal);
       const pending = chunk.filter(event => !confirmed.has(event.event_id));
       await this.persist({ ...this.state, events: [...pending, ...this.state.events.slice(end)] });
       total += confirmed.size;
-      if (pending.length) throw new Error(pending.length + " event(s) not confirmed; retained for retry");
+      if (pending.length) await waitToRetry(new RetryableReceiptError(pending.length + " event(s) not confirmed; retained for retry"));
     }
     await this.persist({ ...this.state, lastFlushAt: Date.now(), lastError: null });
     return total;
   }
 
-  async diagnostics(): Promise<Diagnostics> { return this.withLock(async () => { await this.load(); return { tenantId: this.opts.tenantId, sessionId: this.state.sessionId, queuedEvents: this.state.events.length, droppedEvents: this.state.droppedEvents, lastFlushAt: this.state.lastFlushAt, lastError: this.state.lastError }; }); }
+  async diagnostics(): Promise<Diagnostics> { return this.withLock(async () => { await this.load(); await this.pruneConfiguredQueue(); return { tenantId: this.opts.tenantId, sessionId: this.state.sessionId, queuedEvents: this.state.events.length, droppedEvents: this.state.droppedEvents, lastFlushAt: this.state.lastFlushAt, lastError: this.state.lastError }; }); }
 }
 
 export default EyeReactNativeClient;

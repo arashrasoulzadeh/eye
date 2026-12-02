@@ -132,3 +132,126 @@ describe("React Native receipt-aware durable replay", () => {
     expect((await client.diagnostics()).queuedEvents).toBe(0);
   });
 });
+
+describe("optional queue bounds and retry policy", () => {
+  const policy = {maxRetries:2,baseDelayMs:1,maxDelayMs:2,maxElapsedMs:1000};
+  it("preserves fitting queued events when a new event exceeds the byte quota", async () => {
+    const {options} = await setup(async()=>json({ID:"s"}));
+    const c = new EyeReactNativeClient({...options,maxQueueBytes:600});
+    await c.ensureSession(); await c.track("small");
+    await c.track("large",{value:"界".repeat(1000)});
+    expect(await c.diagnostics()).toMatchObject({queuedEvents:1,droppedEvents:1});
+    const reopened = new EyeReactNativeClient({...options,maxQueueBytes:600});
+    expect(await reopened.diagnostics()).toMatchObject({queuedEvents:1,droppedEvents:1});
+    const state = JSON.parse((await options.storage.getItem("queue"))!);
+    expect(state.events[0].event_name).toBe("small");
+  });
+  it("evicts expired persisted events before admission", async () => {
+    const fetch = vi.fn(async()=>json({ID:"s"}));
+    const {options} = await setup(fetch);
+    const clock = vi.spyOn(Date,"now").mockReturnValue(1000);
+    try {
+      const c = new EyeReactNativeClient({...options,maxEventAgeMs:100});
+      await c.ensureSession(); await c.track("old");
+      clock.mockReturnValue(1100);
+      const reopened = new EyeReactNativeClient({...options,maxEventAgeMs:100});
+      expect(await reopened.flush()).toBe(0);
+      expect(await reopened.diagnostics()).toMatchObject({queuedEvents:0,droppedEvents:1});
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally { clock.mockRestore(); }
+  });
+  it("persists partial confirmation and retries only unresolved events", async () => {
+    const sent: RNEvent[][] = [];
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/sessions")) return json({ID:"s"});
+      if (url.endsWith("/ingest/receipts")) return json({admitted_event_ids:[sent[0][1].event_id]});
+      sent.push(events(init));
+      return sent.length === 1 ? json({accepted:1,rejected:2}) : json({accepted:events(init).length,rejected:0});
+    });
+    const {options} = await setup(fetch);
+    const c = new EyeReactNativeClient({...options,receiptRetry:policy});
+    await c.ensureSession();
+    for (const name of ["a","b","c"]) await c.track(name);
+    expect(await c.flush()).toBe(3);
+    expect(sent[1]).toEqual([sent[0][0],sent[0][2]]);
+    expect((await c.diagnostics()).queuedEvents).toBe(0);
+  });
+  it("bounds transient admission and lookup attempts", async () => {
+    let admissions = 0, lookups = 0;
+    const fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/sessions")) return json({ID:"s"});
+      if (url.endsWith("/ingest/receipts")) lookups++; else admissions++;
+      return json({},503);
+    });
+    const {options} = await setup(fetch);
+    const c = new EyeReactNativeClient({...options,receiptRetry:policy});
+    await c.ensureSession(); await c.track("a");
+    await expect(c.flush()).rejects.toThrow("HTTP 503");
+    expect([admissions,lookups]).toEqual([3,3]);
+    expect((await c.diagnostics()).queuedEvents).toBe(1);
+  });
+  it("defers a long Retry-After across subsequent flushes", async () => {
+    let admissions = 0;
+    const fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/sessions")) return json({ID:"s"});
+      if (url.endsWith("/ingest/receipts")) return json({admitted_event_ids:[]});
+      admissions++;
+      return new Response("busy",{status:429,headers:{"Retry-After":"60"}});
+    });
+    const {options} = await setup(fetch);
+    const c = new EyeReactNativeClient({...options,receiptRetry:policy});
+    await c.ensureSession(); await c.track("a");
+    await expect(c.flush()).rejects.toMatchObject({name:"ReceiptRetryDeferredError"});
+    await expect(c.flush()).rejects.toMatchObject({name:"ReceiptRetryDeferredError"});
+    expect(admissions).toBe(1);
+    expect((await c.diagnostics()).queuedEvents).toBe(1);
+  });
+  it("cancels retry sleep without another request", async () => {
+    let admissions = 0;
+    const controller = new AbortController();
+    const random = vi.spyOn(Math,"random").mockReturnValue(0.99);
+    try {
+      const fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/sessions")) return json({ID:"s"});
+        if (url.endsWith("/ingest/receipts")) {
+          setTimeout(()=>controller.abort(),5);
+          return json({admitted_event_ids:[]});
+        }
+        admissions++;
+        return json({},503);
+      });
+      const {options} = await setup(fetch);
+      const c = new EyeReactNativeClient({...options,receiptRetry:{...policy,baseDelayMs:500,maxDelayMs:500}});
+      await c.ensureSession(); await c.track("a");
+      await expect(c.flush(controller.signal)).rejects.toThrow("cancelled");
+      expect(admissions).toBe(1);
+      expect((await c.diagnostics()).queuedEvents).toBe(1);
+    } finally { random.mockRestore(); }
+  });
+  it("requests cancellation of stalled transport at the total flush deadline", async () => {
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      if (String(input).endsWith("/sessions")) return json({ID:"s"});
+      return new Promise((_,reject)=>{
+        if (init?.signal?.aborted) reject(new Error("aborted"));
+        else init?.signal?.addEventListener("abort",()=>reject(new Error("aborted")),{once:true});
+      });
+    });
+    const {options} = await setup(fetch);
+    const c = new EyeReactNativeClient({...options,receiptRetry:{...policy,maxElapsedMs:30}});
+    await c.ensureSession(); await c.track("a");
+    await expect(c.flush()).rejects.toThrow("retry budget exceeded");
+    expect((await c.diagnostics()).queuedEvents).toBe(1);
+  });
+  it("validates optional bounds and retry settings", async () => {
+    const {options} = await setup(async()=>json({ID:"s"}));
+    for (const receiptRetry of [{maxRetries:-1},{baseDelayMs:0},{maxDelayMs:1,baseDelayMs:2},{maxElapsedMs:Infinity}]) {
+      expect(()=>new EyeReactNativeClient({...options,receiptRetry})).toThrow();
+    }
+    expect(()=>new EyeReactNativeClient({...options,maxQueueBytes:1})).toThrow();
+    expect(()=>new EyeReactNativeClient({...options,maxEventAgeMs:0})).toThrow();
+  });
+});

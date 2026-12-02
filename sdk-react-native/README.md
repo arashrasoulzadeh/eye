@@ -25,3 +25,15 @@ One client/writer must own each storage key. New queues record endpoint and tena
 حالت بررسی رسید با `receiptAwareFlush: true` فعال می‌شود. در پذیرش ناقص یا مبهم فقط شناسه‌های تأییدشده حذف می‌شوند و شناسه و محتوای سایر رویدادها پس از راه‌اندازی مجدد حفظ می‌شود. هر دسته حداکثر ۱۰۰ رویداد یک نشست دارد. تلاش بعدی را فراخواننده زمان‌بندی می‌کند. مهلت لغو ده ثانیه به پشتیبانی fetch بومی وابسته است. پاسخ رسید قبل از تجزیه به ۶۴ کیلوبایت محدود می‌شود، اما برخی محیط‌های بومی ابتدا پاسخ را در حافظه بارگذاری می‌کنند.
 
 برای هر تنانت و endpoint از کلید ذخیره‌سازی جداگانه با یک نویسنده استفاده کنید. صف جدید مالکیت را ثبت می‌کند و کلید API را ذخیره نمی‌کند. صف قدیمی بدون مالکیت باید ابتدا با تنظیمات اصلی تخلیه یا پاک شود. `clearQueue()` صف، نشست و اطلاعات تشخیصی محلی را پاک می‌کند و مالکیت را تغییر نمی‌دهد. تضمین تحویل، حذف نسخه پشتیبان، محدودیت بایت و سن و رمزنگاری اضافه نشده‌اند.
+
+## Optional queue and retry limits
+
+Configure `maxQueueBytes` (UTF-8 bytes of the JSON events array, not storage overhead) and `maxEventAgeMs` to bound local data. Oversized new events are dropped without evicting other events; expiry and quota drops are included in diagnostics. Bounds apply when enqueueing and before flush/diagnostics; expiry is not a background timer. Old data in backups is not erased.
+
+With `receiptAwareFlush: true`, optionally supply `receiptRetry: { maxRetries: 2, baseDelayMs: 250, maxDelayMs: 5000, maxElapsedMs: 30000 }`. This enables capped exponential jitter for transient failures and unresolved events, with a total retry count and elapsed budget per active flush. The SDK respects server Retry-After deadlines across successive flushes within the same client, throwing `ReceiptRetryDeferredError` with `notBefore` when deferred. A caller may use `flush(signal)` with an AbortSignal; cancellation relies on the transport honoring it. Deadlines do not survive restart or include time waiting for the storage lock. No automatic retries are enabled by default.
+
+## محدودیت اختیاری صف و تلاش مجدد
+
+گزینه‌های `maxQueueBytes` (اندازه UTF-8 آرایه JSON رویدادها، بدون سربار ذخیره‌سازی) و `maxEventAgeMs` حجم و عمر داده محلی را محدود می‌کنند. رویداد جدید بیش از حد بزرگ بدون حذف سایر رویدادها کنار گذاشته می‌شود. تعداد حذف‌ها در اطلاعات تشخیصی ثبت می‌شود. انقضا هنگام افزودن، تخلیه یا بررسی صف اعمال می‌شود و زمان‌سنج پس‌زمینه ندارد. نسخه‌های پشتیبان پاک نمی‌شوند.
+
+در حالت `receiptAwareFlush: true`، گزینه `receiptRetry` تلاش مجدد نمایی با تأخیر تصادفی، سقف تعداد و زمان را فعال می‌کند. مهلت Retry-After در همان نمونه کلاینت رعایت می‌شود و در صورت تعویق، خطای `ReceiptRetryDeferredError` شامل `notBefore` است. برای لغو می‌توان از `flush(signal)` استفاده کرد؛ انتقال شبکه باید لغو را پشتیبانی کند. مهلت پس از راه‌اندازی مجدد حفظ نمی‌شود و زمان انتظار قفل ذخیره‌سازی را شامل نمی‌شود. تلاش مجدد خودکار به صورت پیش‌فرض فعال نیست.
