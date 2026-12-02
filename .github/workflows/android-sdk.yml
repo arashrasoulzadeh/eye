@@ -1,0 +1,39 @@
+name: Android SDK CI
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "sdk-android/**"
+      - ".github/workflows/android-sdk.yml"
+  push:
+    branches: [main]
+    paths:
+      - "sdk-android/**"
+      - ".github/workflows/android-sdk.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  android-sdk:
+    name: Android SDK Tests and Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk-android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      # Override the action's obsolete default "tools platform-tools".
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle --no-daemon :eye:testDebugUnitTest :eye:assembleDebug
