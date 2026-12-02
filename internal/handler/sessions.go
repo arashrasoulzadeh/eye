@@ -21,6 +21,9 @@ type SessionsHandler struct {
 	DB               *gorm.DB
 	SetTenantContext func(*gorm.DB, string) error
 	GeoIP            *service.GeoIPService
+	DisableIP        bool
+	DisableUserAgent bool
+	DisableDeviceInfo bool
 }
 
 // clientIP prefers the leftmost X-Forwarded-For entry (the original client,
@@ -67,9 +70,13 @@ func (h *SessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			IP:         clientIP(r),
 			DeviceInfo: string(deviceJSON),
 		}
-		if h.GeoIP != nil {
+		if h.DisableIP {
+			s.IP = ""
+		} else if h.GeoIP != nil {
 			h.GeoIP.Enrich(s)
 		}
+		if h.DisableUserAgent { s.UserAgent = "" }
+		if h.DisableDeviceInfo { s.DeviceInfo = "{}" }
 		err := h.DB.Transaction(func(tx *gorm.DB) error {
 			if h.SetTenantContext != nil {
 				if err := h.SetTenantContext(tx, b.TenantID); err != nil {
@@ -163,14 +170,22 @@ func (h *SessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		updates := map[string]any{"LastSeen": time.Now()}
-		if b.Device != nil {
+		if h.DisableDeviceInfo {
+			updates["DeviceInfo"] = "{}"
+		} else if b.Device != nil {
 			deviceJSON, _ := json.Marshal(b.Device)
 			updates["DeviceInfo"] = string(deviceJSON)
 		}
-		if b.IP != "" {
+		if h.DisableIP {
+			updates["IP"] = ""
+			updates["Country"], updates["Region"], updates["City"] = "", "", ""
+			updates["Latitude"], updates["Longitude"], updates["Timezone"] = 0.0, 0.0, ""
+		} else if b.IP != "" {
 			updates["IP"] = b.IP
 		}
-		if b.UserAgent != "" {
+		if h.DisableUserAgent {
+			updates["UserAgent"] = ""
+		} else if b.UserAgent != "" {
 			updates["UserAgent"] = b.UserAgent
 		}
 		if err := h.DB.Model(&s).Updates(updates).Error; err != nil {
