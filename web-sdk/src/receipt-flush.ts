@@ -64,7 +64,7 @@ function waitForRetry(delay: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-async function flushReceiptAttempt(endpoint: string, apiKey: string, events: Event[], signal: AbortSignal): Promise<AttemptResult> {
+async function flushReceiptAttempt(endpoint: string, apiKey: string, events: Event[], signal: AbortSignal, onHint?: (notBefore: number) => void): Promise<AttemptResult> {
   const requested = new Set<string>();
   const identities = events.map(e => {
     if (!e.sessionId || !e.eventId || encoder.encode(e.sessionId).length > MAX_ID_BYTES ||
@@ -90,6 +90,7 @@ async function flushReceiptAttempt(endpoint: string, apiKey: string, events: Eve
   try {
     response = await post("/ingest", body);
     notBefore = parseReceiptRetryAfter(response.headers.get("Retry-After"), Date.now());
+    if (transientStatus(response.status) && notBefore > Date.now()) onHint?.(notBefore);
     if (response.status === 200) {
       const counts = await readJSON(response);
       if (counts?.accepted === events.length && counts?.rejected === 0) return {pending:[]};
@@ -109,7 +110,9 @@ async function flushReceiptAttempt(endpoint: string, apiKey: string, events: Eve
   } catch {
     return {pending:events,error:new Error("[eye] receipt lookup transport failure"),retryable:true,notBefore};
   }
-  notBefore = Math.max(notBefore,parseReceiptRetryAfter(lookup.headers.get("Retry-After"),Date.now()));
+  const lookupHint = parseReceiptRetryAfter(lookup.headers.get("Retry-After"),Date.now());
+  if (transientStatus(lookup.status) && lookupHint > Date.now()) onHint?.(lookupHint);
+  notBefore = Math.max(notBefore,lookupHint);
   if (lookup.status !== 200) {
     void lookup.body?.cancel().catch(() => {});
     return {pending:events,error:new Error(`[eye] receipt lookup failed: HTTP ${lookup.status}`),retryable:transientStatus(lookup.status),notBefore};
@@ -127,7 +130,7 @@ async function flushReceiptAttempt(endpoint: string, apiKey: string, events: Eve
   return {pending,retryable:pending.length>0,notBefore};
 }
 
-export async function flushReceiptChunk(endpoint: string, apiKey: string, events: Event[], maxAttempts = 1, callerSignal?: AbortSignal): Promise<ChunkResult> {
+export async function flushReceiptChunk(endpoint: string, apiKey: string, events: Event[], maxAttempts = 1, callerSignal?: AbortSignal, onHint?: (notBefore: number) => void): Promise<ChunkResult> {
   const controller = new AbortController();
   const cancel = () => controller.abort();
   if (callerSignal?.aborted) cancel();
@@ -138,7 +141,7 @@ export async function flushReceiptChunk(endpoint: string, apiKey: string, events
   try {
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       if (controller.signal.aborted) throw new Error("[eye] flush cancelled or deadline exceeded");
-      const result = await flushReceiptAttempt(endpoint,apiKey,pending,controller.signal);
+      const result = await flushReceiptAttempt(endpoint,apiKey,pending,controller.signal,onHint);
       pending = result.pending;
       if (!pending.length || !result.retryable || attempt === maxAttempts) return result;
       const delay = Math.max(receiptBackoff(attempt),(result.notBefore ?? 0)-Date.now());

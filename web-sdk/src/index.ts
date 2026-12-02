@@ -1,5 +1,13 @@
 import { flushReceiptChunk } from "./receipt-flush";
 
+/** A valid server advisory temporarily defers admission; events remain buffered. */
+export class ReceiptRetryDeferredError extends Error {
+  constructor(public readonly notBefore: number) {
+    super(`[eye] receipt admission deferred until ${new Date(notBefore).toISOString()}`);
+    this.name = "ReceiptRetryDeferredError";
+  }
+}
+
 export type Event = {
   eventId: string;
   eventName: string;
@@ -102,6 +110,7 @@ export class EyeClient {
   private debug: boolean;
   private readonly receiptAwareFlush: boolean;
   private readonly receiptMaxAttempts: number;
+  private receiptNotBefore = 0;
   private activeReceiptFlush?: { endpoint: string; apiKey: string; signal?: AbortSignal; promise: Promise<void> };
 
   constructor(opts: EyeClientOptions) {
@@ -206,7 +215,8 @@ export class EyeClient {
     if (this.buffer.length >= this.maxBufferSize) this.buffer.shift();
     this.buffer.push(ev);
 
-    if (this.batchSize > 0 && this.buffer.length >= this.batchSize) {
+    if (this.batchSize > 0 && this.buffer.length >= this.batchSize &&
+      (!this.receiptAwareFlush || Date.now() >= this.receiptNotBefore)) {
       this.flush().catch(() => {
         // best-effort background flush; buffered events remain for the next attempt
       });
@@ -226,6 +236,9 @@ export class EyeClient {
     if (!endpoint || !this.buffer.length) {
       if (this.debug) console.info("[eye] flush skipped", { endpoint, bufferLength: this.buffer.length });
       return;
+    }
+    if (this.receiptAwareFlush && Date.now() < this.receiptNotBefore) {
+      throw new ReceiptRetryDeferredError(this.receiptNotBefore);
     }
     const events = this.buffer.splice(0);
     if (this.receiptAwareFlush) {
@@ -265,12 +278,18 @@ export class EyeClient {
   private async flushWithReceipts(events: Event[], endpoint: string, apiKey: string, signal?: AbortSignal): Promise<void> {
     let offset = 0;
     while (offset < events.length) {
+      if (Date.now() < this.receiptNotBefore) {
+        this.requeue(events.slice(offset));
+        throw new ReceiptRetryDeferredError(this.receiptNotBefore);
+      }
       let end = offset + 1;
       while (end < events.length && end - offset < 100 && events[end].sessionId === events[offset].sessionId) end++;
       const chunk = events.slice(offset, end);
       let result: Awaited<ReturnType<typeof flushReceiptChunk>>;
       try {
-        result = await flushReceiptChunk(endpoint, apiKey, chunk, this.receiptMaxAttempts, signal);
+        result = await flushReceiptChunk(endpoint, apiKey, chunk, this.receiptMaxAttempts, signal, notBefore => {
+          this.receiptNotBefore = Math.max(this.receiptNotBefore, notBefore);
+        });
       } catch (error) {
         this.requeue(events.slice(offset));
         throw error;
