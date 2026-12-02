@@ -93,6 +93,12 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 	client := &http.Client{Timeout: 3*time.Second}
 	defer client.CloseIdleConnections()
 
+	drainFloor := os.Getenv("EYE_TEST_FAILOVER_DRAIN_MIN")
+	switch drainFloor {
+	case "": drainFloor = "50"
+	case "50", "500":
+	default: t.Fatal("expected failover drain floor 50 or 500")
+	}
 	start := func(label string) replica {
 		t.Helper()
 		name := "eye-replica-"+suffix+"-"+label
@@ -115,7 +121,7 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 			"-e", "DATABASE_URL="+runtimeURL, "-e", "INGEST_DATABASE_URL="+ingestURL,
 			"-e", "ADMIN_KEY="+admin, "-e", "API_KEY_SALT="+salt, "-e", "PORT=8080",
 			"-e", "SNAPSHOT_DIR=/tmp/eye-snapshots", "-e", "MODEL_REGISTRY_DIR=/tmp/eye-models",
-			"-e", "INGEST_DRAIN_MIN_EVENTS=50", image)
+			"-e", "INGEST_DRAIN_MIN_EVENTS="+drainFloor, image)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -482,6 +488,15 @@ backend query_nodes
 		return status == http.StatusServiceUnavailable && backend == ""
 	})
 	if _, err := docker(ctx, "start", b.name); err != nil { t.Fatal(err) }
+	// Docker may allocate different published host ports on restart.
+	// HAProxy resolves the container name internally, but direct metrics
+	// scrapes must use the current host mapping, not the pre-restart port.
+	bHTTP, err := docker(ctx, "port", b.name, "8080/tcp")
+	if err != nil { t.Fatal(err) }
+	bGRPC, err := docker(ctx, "port", b.name, "50052/tcp")
+	if err != nil { t.Fatal(err) }
+	b.http, b.grpc = "http://" + bHTTP, bGRPC
+	wait("restarted backend directly ready", func() bool { return ready(b) && grpcReady(b) })
 	wait("original backend rejoins load balancer", func() bool {
 		status, backend := probe()
 		return status == http.StatusOK && backend == "b"
@@ -542,6 +557,7 @@ backend query_nodes
 	var batchLatencies []time.Duration
 	var transientResponses int
 	var transportFailures int
+	var partialResponses, zeroAcceptedResponses, reportedRejections int
 	// All requests for a given batch reuse the exact same encoded body,
 	// regardless of transport loss, HTTP errors or partial admission.
 	// Rejected counts alone cannot distinguish duplicates from missing
@@ -585,6 +601,10 @@ backend query_nodes
 						if counts.Accepted < 0 || counts.Rejected < 0 || counts.Accepted+counts.Rejected != batchSize {
 							return fmt.Errorf("invalid admission counts: %+v", counts)
 						}
+						retryMu.Lock()
+						reportedRejections += counts.Rejected
+						if counts.Accepted == 0 { zeroAcceptedResponses++ } else if counts.Accepted < batchSize { partialResponses++ }
+						retryMu.Unlock()
 						if counts.Accepted == batchSize { return nil }
 					case res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500:
 						retryMu.Lock(); transientResponses++; retryMu.Unlock()
@@ -633,6 +653,35 @@ backend query_nodes
 		}
 	}()
 	defer stopSampler()
+	// Scrape the surviving process directly before and after the workload.
+	// The killed replica loses its in-memory counters; never subtract or
+	// combine counters across restarts. These are survivor-only attempts.
+	sampledAttempts := func() float64 {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.http+"/metrics/prometheus", nil)
+		if err != nil { t.Fatal(err) }
+		res, err := client.Do(req)
+		if err != nil { t.Fatal(err) }
+		defer res.Body.Close()
+		raw, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))
+		if err != nil || res.StatusCode != http.StatusOK { t.Fatalf("metrics scrape: %d %v", res.StatusCode, err) }
+		// CounterVec does not emit a series until its label is first used.
+		if !strings.Contains(string(raw), "# TYPE ingest_events_total counter") {
+			t.Fatal("ingestion metrics missing from survivor scrape")
+		}
+		const prefix = `ingest_events_total{status="sampled"} `
+		for _, line := range strings.Split(string(raw), "\n") {
+			if strings.HasPrefix(line, prefix) {
+				fields := strings.Fields(strings.TrimPrefix(line, prefix))
+				if len(fields) == 0 { t.Fatal("empty sampled metric") }
+				v, err := strconv.ParseFloat(fields[0], 64)
+				if err != nil { t.Fatal(err) }
+				return v
+			}
+		}
+		return 0
+	}
+	sampledBefore := sampledAttempts()
 	startedAt := time.Now()
 	for worker := 0; worker < producers; worker++ {
 		workers.Add(1)
@@ -711,6 +760,8 @@ backend query_nodes
 	if len(batchLatencies) != producers*rounds { t.Fatal("missing batch latency samples") }
 	sort.Slice(batchLatencies, func(i,j int) bool { return batchLatencies[i] < batchLatencies[j] })
 	p95 := batchLatencies[(95*len(batchLatencies)+99)/100-1]
+	sampledDelta := sampledAttempts()-sampledBefore
+	if sampledDelta < 0 { t.Fatal("survivor sampling counter reset") }
 	if count(&model.IngestReceipt{}) != finalEvents {
 		t.Fatal("unexpected final receipt count")
 	}
@@ -749,6 +800,6 @@ backend query_nodes
 		Scan(&summary).Error; err != nil || summary.EventCount != finalEvents || summary.StorageBytes != 4*finalEvents {
 		t.Fatalf("load quota summary: %+v %v", summary, err)
 	}
-	t.Logf("INGEST_LOAD_FAILOVER producers=%d rounds=%d batch=%d offered_events_per_second=%.0f events=%d persisted=%d receipts=%d pending=0 retries=%d transport_failures=%d transient_http=%d admission_ms=%d confirmed_batch_p95_ms=%d actual_confirmed_events_per_second=%.1f sampled_peak_pending=%d sampled_oldest_pending_ms=%d pending_at_admission_end=%d backlog_samples=%d route_recovery_ms=%d drain_tail_ms=%d total_ms=%d",
-		producers, rounds, batchSize, offered, loadEvents, finalEvents, finalEvents, retryCount, transportFailures, transientResponses, admitElapsed.Milliseconds(), p95.Milliseconds(), float64(loadEvents)/admitElapsed.Seconds(), stats.peak, stats.oldest, atAdmission.depth, stats.samples, routeRecovery.Milliseconds(), (drainElapsed-admitElapsed).Milliseconds(), drainElapsed.Milliseconds())
+	t.Logf("INGEST_LOAD_FAILOVER producers=%d rounds=%d batch=%d offered_events_per_second=%.0f drain_floor=%s events=%d persisted=%d receipts=%d pending=0 retries=%d transport_failures=%d transient_http=%d partial_responses=%d zero_accepted_responses=%d reported_rejections=%d survivor_sampled_attempts=%.0f admission_ms=%d confirmed_batch_p95_ms=%d actual_confirmed_events_per_second=%.1f sampled_peak_pending=%d sampled_oldest_pending_ms=%d pending_at_admission_end=%d backlog_samples=%d route_recovery_ms=%d drain_tail_ms=%d total_ms=%d",
+		producers, rounds, batchSize, offered, drainFloor, loadEvents, finalEvents, finalEvents, retryCount, transportFailures, transientResponses, partialResponses, zeroAcceptedResponses, reportedRejections, sampledDelta, admitElapsed.Milliseconds(), p95.Milliseconds(), float64(loadEvents)/admitElapsed.Seconds(), stats.peak, stats.oldest, atAdmission.depth, stats.samples, routeRecovery.Milliseconds(), (drainElapsed-admitElapsed).Milliseconds(), drainElapsed.Milliseconds())
 }
