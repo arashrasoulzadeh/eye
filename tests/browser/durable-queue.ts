@@ -16,6 +16,7 @@ async function run() {
   let lookup = false;
   const originalFetch = window.fetch;
   window.fetch = async (input, init) => {
+    assert(init?.redirect === "manual", "credentialed request must not follow redirects");
     const url = String(input);
     if (url.endsWith("/sessions")) return Response.json({ID:"session"});
     const events = JSON.parse(String(init?.body)).events;
