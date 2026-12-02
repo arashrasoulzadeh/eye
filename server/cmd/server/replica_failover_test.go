@@ -569,6 +569,12 @@ backend query_nodes
 	default: t.Fatal("expected failover interval 100, 125 or 250 ms")
 	}
 	offered := float64(producers*batchSize) / interval.Seconds()
+	retryMode := os.Getenv("EYE_TEST_FAILOVER_RETRY_MODE")
+	switch retryMode {
+	case "": retryMode = "full_db"
+	case "full_db", "full_http", "selective_http":
+	default: t.Fatal("expected failover retry mode full_db, full_http or selective_http")
+	}
 	// The default free tier permits only five events/s per replica. Use the
 	// existing enterprise tier (500/s) for the disposable load tenant so
 	// admission throttling does not dominate the recovery experiment.
@@ -596,11 +602,13 @@ backend query_nodes
 	var transientResponses int
 	var transportFailures int
 	var partialResponses, zeroAcceptedResponses, reportedRejections int
-	// All requests for a given batch reuse the exact same encoded body,
-	// regardless of transport loss, HTTP errors or partial admission.
-	// Rejected counts alone cannot distinguish duplicates from missing
-	// events after an ambiguous acknowledgement. Verify receipt identity
-	// before considering a partially accepted batch complete.
+	var ingestRequests, ingestEventAttempts, knownAdmittedAttempts, ingestBodyBytes int64
+	var receiptRequests, receiptTransientFailures, receiptBodyBytes, receiptResponseBytes int64
+	// The historical full_db profile uses the integration database as an
+	// oracle. Both new HTTP profiles use the tenant-facing receipt API.
+	// Never infer identities from aggregate accepted/rejected counts.
+	// Selective retries keep every original ID and event body unchanged.
+	// All counters describe application attempts, not TCP wire bytes.
 	postBatch := func(worker, round int) error {
 		events := make([]map[string]any, 0, batchSize)
 		ids := make([]string, 0, batchSize)
@@ -610,7 +618,14 @@ backend query_nodes
 			events = append(events, e)
 			ids = append(ids, e["event_id"].(string))
 		}
-		body, err := json.Marshal(map[string]any{"events": events})
+		known := make(map[string]bool, batchSize)
+		requested := make(map[string]bool, batchSize)
+		items := make([]map[string]string, 0, batchSize)
+		for _, id := range ids {
+			requested[id] = true
+			items = append(items, map[string]string{"session_id": session.ID, "event_id": id})
+		}
+		lookupBody, err := json.Marshal(map[string]any{"events":items})
 		if err != nil { return err }
 		deadline, cancel := context.WithTimeout(loadCtx, 15*time.Second)
 		defer cancel()
@@ -620,10 +635,26 @@ backend query_nodes
 				retryCount++
 				retryMu.Unlock()
 			}
+			sendEvents := make([]map[string]any, 0, batchSize)
+			alreadyKnown := 0
+			for i, e := range events {
+				if known[ids[i]] && retryMode == "selective_http" { continue }
+				if known[ids[i]] { alreadyKnown++ }
+				sendEvents = append(sendEvents,e)
+			}
+			if len(sendEvents) == 0 { return nil }
+			body, err := json.Marshal(map[string]any{"events":sendEvents})
+			if err != nil { return err }
 			req, err := http.NewRequestWithContext(deadline, http.MethodPost, lb.http+"/ingest/stream", bytes.NewReader(body))
 			if err != nil { return err }
 			req.Header.Set("x-api-key", key)
 			req.Header.Set("Content-Type", "application/json")
+			retryMu.Lock()
+			ingestRequests++
+			ingestEventAttempts += int64(len(sendEvents))
+			knownAdmittedAttempts += int64(alreadyKnown)
+			ingestBodyBytes += int64(len(body))
+			retryMu.Unlock()
 			res, err := client.Do(req)
 			if err != nil {
 				retryMu.Lock(); transportFailures++; retryMu.Unlock()
@@ -636,14 +667,14 @@ backend query_nodes
 					case res.StatusCode == http.StatusOK:
 						var counts struct{ Accepted, Rejected int }
 						if err := json.Unmarshal(raw, &counts); err != nil { return err }
-						if counts.Accepted < 0 || counts.Rejected < 0 || counts.Accepted+counts.Rejected != batchSize {
+						if counts.Accepted < 0 || counts.Rejected < 0 || counts.Accepted+counts.Rejected != len(sendEvents) {
 							return fmt.Errorf("invalid admission counts: %+v", counts)
 						}
 						retryMu.Lock()
 						reportedRejections += counts.Rejected
-						if counts.Accepted == 0 { zeroAcceptedResponses++ } else if counts.Accepted < batchSize { partialResponses++ }
+						if counts.Accepted == 0 { zeroAcceptedResponses++ } else if counts.Accepted < len(sendEvents) { partialResponses++ }
 						retryMu.Unlock()
-						if counts.Accepted == batchSize { return nil }
+						if counts.Accepted == len(sendEvents) { return nil }
 					case res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500:
 						retryMu.Lock(); transientResponses++; retryMu.Unlock()
 						// Retry only transient responses; never silently accept them.
@@ -653,9 +684,50 @@ backend query_nodes
 				}
 			}
 			var received int64
-			if err := runtime.WithContext(deadline).Model(&model.IngestReceipt{}).
-				Where("tenant_id = ? AND event_id IN ?", tenant.ID, ids).Count(&received).Error; err == nil && received == batchSize {
-				return nil
+			if retryMode == "full_db" {
+				if err := runtime.WithContext(deadline).Model(&model.IngestReceipt{}).
+					Where("tenant_id = ? AND event_id IN ?", tenant.ID, ids).Count(&received).Error; err == nil && received == batchSize {
+					return nil
+				}
+			} else {
+				// Both HTTP profiles query the same original ID set after an
+				// incomplete/ambiguous response, including transient failures.
+				lookup, err := http.NewRequestWithContext(deadline, http.MethodPost, lb.http+"/ingest/receipts", bytes.NewReader(lookupBody))
+				if err != nil { return err }
+				lookup.Header.Set("x-api-key",key)
+				lookup.Header.Set("Content-Type","application/json")
+				retryMu.Lock()
+				receiptRequests++
+				receiptBodyBytes += int64(len(lookupBody))
+				retryMu.Unlock()
+				r, err := client.Do(lookup)
+				if err == nil {
+					raw, readErr := io.ReadAll(io.LimitReader(r.Body,1<<20))
+					_ = r.Body.Close()
+					retryMu.Lock(); receiptResponseBytes += int64(len(raw)); retryMu.Unlock()
+					if readErr == nil && r.StatusCode == http.StatusOK {
+						var result struct { AdmittedEventIDs []string `json:"admitted_event_ids"` }
+						if err := json.Unmarshal(raw,&result); err != nil { return err }
+						if result.AdmittedEventIDs == nil { return fmt.Errorf("missing receipt lookup list") }
+						seen := make(map[string]bool,len(result.AdmittedEventIDs))
+						for _, id := range result.AdmittedEventIDs {
+							if !requested[id] || seen[id] { return fmt.Errorf("unexpected/duplicate receipt %q",id) }
+							seen[id] = true
+							known[id] = true
+						}
+					} else if readErr == nil && r.StatusCode != http.StatusTooManyRequests && r.StatusCode < 500 {
+						return fmt.Errorf("unexpected receipt lookup status %d: %s",r.StatusCode,raw)
+					} else {
+						retryMu.Lock(); receiptTransientFailures++; retryMu.Unlock()
+					}
+				} else {
+					retryMu.Lock(); receiptTransientFailures++; retryMu.Unlock()
+				}
+				// A failed lookup never clears previously confirmed IDs or
+				// counts as an empty successful result. Retention/erasure
+				// are excluded from this short disposable test workload.
+				received = int64(len(known))
+				if received == batchSize { return nil }
 			}
 			select {
 			case <-deadline.Done():
@@ -838,6 +910,12 @@ backend query_nodes
 		Scan(&summary).Error; err != nil || summary.EventCount != int64(finalEvents) || summary.StorageBytes != 4*int64(finalEvents) {
 		t.Fatalf("load quota summary: %+v %v", summary, err)
 	}
-	t.Logf("INGEST_LOAD_FAILOVER producers=%d rounds=%d batch=%d offered_events_per_second=%.0f drain_floor=%s adaptive_max=%s events=%d persisted=%d receipts=%d pending=0 retries=%d transport_failures=%d transient_http=%d partial_responses=%d zero_accepted_responses=%d reported_rejections=%d survivor_sampled_attempts=%.0f admission_ms=%d confirmed_batch_p95_ms=%d actual_confirmed_events_per_second=%.1f sampled_peak_pending=%d sampled_oldest_pending_ms=%d pending_at_admission_end=%d backlog_samples=%d route_recovery_ms=%d drain_tail_ms=%d total_ms=%d",
-		producers, rounds, batchSize, offered, drainFloor, adaptiveMax, loadEvents, finalEvents, finalEvents, retryCount, transportFailures, transientResponses, partialResponses, zeroAcceptedResponses, reportedRejections, sampledDelta, admitElapsed.Milliseconds(), p95.Milliseconds(), float64(loadEvents)/admitElapsed.Seconds(), stats.peak, stats.oldest, atAdmission.depth, stats.samples, routeRecovery.Milliseconds(), (drainElapsed-admitElapsed).Milliseconds(), drainElapsed.Milliseconds())
+	if retryMode == "selective_http" && knownAdmittedAttempts != 0 {
+		t.Fatal("selective retry resent a confirmed ID")
+	}
+	if ingestEventAttempts < int64(loadEvents) { t.Fatal("missing ingestion attempts") }
+	t.Logf("INGEST_RETRY_PROFILE mode=%s offered_events_per_second=%.0f rounds=%d drain_floor=%s adaptive_max=%s ingest_requests=%d ingest_event_attempts=%d extra_event_attempts=%d known_admitted_attempts=%d ingest_body_bytes=%d receipt_requests=%d receipt_transient_failures=%d receipt_body_bytes=%d receipt_response_bytes=%d request_body_bytes=%d confirmed_events_per_second=%.1f confirmed_batch_p95_ms=%d",
+		retryMode, offered, rounds, drainFloor, adaptiveMax, ingestRequests, ingestEventAttempts, ingestEventAttempts-int64(loadEvents), knownAdmittedAttempts, ingestBodyBytes, receiptRequests, receiptTransientFailures, receiptBodyBytes, receiptResponseBytes, ingestBodyBytes+receiptBodyBytes, float64(loadEvents)/admitElapsed.Seconds(), p95.Milliseconds())
+	t.Logf("INGEST_LOAD_FAILOVER producers=%d rounds=%d batch=%d offered_events_per_second=%.0f drain_floor=%s adaptive_max=%s retry_mode=%s events=%d persisted=%d receipts=%d pending=0 retries=%d transport_failures=%d transient_http=%d partial_responses=%d zero_accepted_responses=%d reported_rejections=%d survivor_sampled_attempts=%.0f admission_ms=%d confirmed_batch_p95_ms=%d actual_confirmed_events_per_second=%.1f sampled_peak_pending=%d sampled_oldest_pending_ms=%d pending_at_admission_end=%d backlog_samples=%d route_recovery_ms=%d drain_tail_ms=%d total_ms=%d",
+		producers, rounds, batchSize, offered, drainFloor, adaptiveMax, retryMode, loadEvents, finalEvents, finalEvents, retryCount, transportFailures, transientResponses, partialResponses, zeroAcceptedResponses, reportedRejections, sampledDelta, admitElapsed.Milliseconds(), p95.Milliseconds(), float64(loadEvents)/admitElapsed.Seconds(), stats.peak, stats.oldest, atAdmission.depth, stats.samples, routeRecovery.Milliseconds(), (drainElapsed-admitElapsed).Milliseconds(), drainElapsed.Milliseconds())
 }
