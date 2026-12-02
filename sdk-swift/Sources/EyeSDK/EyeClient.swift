@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// A Swift port of web-sdk's `EyeClient`: session persistence (via a
 /// pluggable key-value store, `UserDefaults` by default on iOS), a bounded
@@ -30,20 +33,30 @@ public struct AnyCodable: Codable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.singleValueContainer()
-        if let v = try? c.decode(String.self) { value = v }
-        else if let v = try? c.decode(Int.self) { value = v }
-        else if let v = try? c.decode(Double.self) { value = v }
+        if c.decodeNil() { value = NSNull() }
         else if let v = try? c.decode(Bool.self) { value = v }
-        else { value = NSNull() }
+        else if let v = try? c.decode(String.self) { value = v }
+        else if let v = try? c.decode(Int.self) { value = v }
+        else if let v = try? c.decode(UInt64.self) { value = v }
+        else if let v = try? c.decode(Double.self) { value = v }
+        else if let v = try? c.decode([String: AnyCodable].self) { value = v.mapValues { $0.value } }
+        else if let v = try? c.decode([AnyCodable].self) { value = v.map { $0.value } }
+        else { throw DecodingError.dataCorruptedError(in: c, debugDescription: "Invalid JSON value") }
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.singleValueContainer()
         switch value {
         case let v as String: try c.encode(v)
-        case let v as Int: try c.encode(v)
-        case let v as Double: try c.encode(v)
         case let v as Bool: try c.encode(v)
+        case let v as Int: try c.encode(v)
+        case let v as UInt64: try c.encode(v)
+        case let v as Double: try c.encode(v)
+        case let v as [String: AnyCodable]: try c.encode(v)
+        case let v as [AnyCodable]: try c.encode(v)
+        case let v as [String: Any]: try c.encode(v.mapValues { AnyCodable($0) })
+        case let v as [Any]: try c.encode(v.map { AnyCodable($0) })
+        case is NSNull: try c.encodeNil()
         default: try c.encodeNil()
         }
     }
@@ -74,6 +87,7 @@ public final class EyeClient {
         public var maxBufferSize: Int = 1000
         public var batchSize: Int = 20
         public var flushIntervalSeconds: Double = 5.0
+        public var receiptAwareFlush: Bool = false
 
         public init(endpoint: String, apiKey: String, tenantId: String) {
             self.endpoint = endpoint
@@ -88,6 +102,7 @@ public final class EyeClient {
     private let queue = DispatchQueue(label: "eyesdk.client")
 
     private var buffer: [EyeEvent] = []
+    private var receiptActive = false
     private var sessionId: String?
     private var timer: Timer?
 
@@ -125,6 +140,8 @@ public final class EyeClient {
         case noSession
         case http(Int)
         case invalidResponse
+        case flushInProgress
+        case unconfirmed(Int)
     }
 
     /// Creates a session via POST /sessions if none is cached, persisting
@@ -179,7 +196,7 @@ public final class EyeClient {
         var ok = true
         queue.sync {
             guard let sid = sessionId else { ok = false; return }
-            let ev = EyeEvent(
+            var ev = EyeEvent(
                 eventId: UUID().uuidString,
                 sessionId: sid,
                 eventName: name,
@@ -187,6 +204,12 @@ public final class EyeClient {
                 payload: payload,
                 dims: dims
             )
+            if opts.receiptAwareFlush {
+                guard let raw = try? JSONEncoder().encode(ev),
+                      let snapshot = try? JSONDecoder().decode(EyeEvent.self, from: raw) else { ok = false; return }
+                ev = snapshot
+            }
+            guard opts.maxBufferSize > 0 else { ok = false; return }
             if buffer.count >= opts.maxBufferSize {
                 buffer.removeFirst()
             }
@@ -203,6 +226,10 @@ public final class EyeClient {
     /// POSTs all buffered events to /ingest and clears the buffer on
     /// success; re-queues them (trimmed to maxBufferSize) on failure.
     public func flush(completion: @escaping (Result<Void, Error>) -> Void) {
+        if opts.receiptAwareFlush {
+            flushReceiptAware(completion: completion)
+            return
+        }
         let events: [EyeEvent] = queue.sync {
             let e = buffer
             buffer = []
@@ -239,6 +266,124 @@ public final class EyeClient {
                 return
             }
             completion(.success(()))
+        }.resume()
+    }
+
+
+    private func flushReceiptAware(completion: @escaping (Result<Void, Error>) -> Void) {
+        let events: [EyeEvent]? = queue.sync {
+            if receiptActive { return nil }
+            let detached = buffer
+            buffer = []
+            if !detached.isEmpty { receiptActive = true }
+            return detached
+        }
+        guard let events = events else { completion(.failure(EyeError.flushInProgress)); return }
+        guard !events.isEmpty else { completion(.success(())); return }
+        flushReceiptChunks(events, offset: 0, completion: completion)
+    }
+
+    private func finishReceipt(_ pending: [EyeEvent], error: Error?, completion: @escaping (Result<Void, Error>) -> Void) {
+        queue.sync {
+            buffer = Array((pending + buffer).suffix(max(0, opts.maxBufferSize)))
+            receiptActive = false
+        }
+        if let error = error { completion(.failure(error)) }
+        else { completion(.success(())) }
+    }
+
+    private func flushReceiptChunks(_ events: [EyeEvent], offset: Int, completion: @escaping (Result<Void, Error>) -> Void) {
+        if offset == events.count {
+            finishReceipt([], error: nil, completion: completion)
+            return
+        }
+        var end = offset + 1
+        while end < events.count && end - offset < 100 && events[end].sessionId == events[offset].sessionId { end += 1 }
+        let nextOffset = end
+        let chunk = Array(events[offset..<end])
+        receiptAttempt(chunk) { result in
+            switch result {
+            case .failure(let error):
+                self.finishReceipt(Array(events[offset...]), error: error, completion: completion)
+            case .success(let confirmed):
+                let pending = chunk.filter { !confirmed.contains($0.eventId) }
+                if pending.isEmpty {
+                    self.flushReceiptChunks(events, offset: nextOffset, completion: completion)
+                } else {
+                    self.finishReceipt(pending + Array(events[nextOffset...]), error: EyeError.unconfirmed(pending.count), completion: completion)
+                }
+            }
+        }
+    }
+
+    private struct ReceiptIdentity: Encodable {
+        let session_id: String
+        let event_id: String
+    }
+
+    private func receiptAttempt(_ events: [EyeEvent], completion: @escaping (Result<Set<String>, Error>) -> Void) {
+        let ids = Set(events.map { $0.eventId })
+        guard ids.count == events.count, events.allSatisfy({
+            !$0.eventId.isEmpty && !$0.sessionId.isEmpty && $0.eventId.utf8.count <= 1024 && $0.sessionId.utf8.count <= 1024
+        }), let admission = try? JSONEncoder().encode(["events": events]),
+              let lookup = try? JSONEncoder().encode(["events": events.map { ReceiptIdentity(session_id: $0.sessionId, event_id: $0.eventId) }]),
+              lookup.count <= 64 * 1024 else {
+            completion(.failure(EyeError.invalidResponse))
+            return
+        }
+        let transient: Set<Int> = [408, 429, 500, 502, 503, 504]
+        receiptPost("/ingest", body: admission) { status, data, error in
+            struct Counts: Decodable { let accepted: Int; let rejected: Int }
+            if status == 200, error == nil, let data = data,
+               let counts = try? JSONDecoder().decode(Counts.self, from: data),
+               counts.accepted == events.count, counts.rejected == 0 {
+                completion(.success(ids))
+                return
+            }
+            if let status = status, status != 200, !transient.contains(status) {
+                completion(.failure(EyeError.http(status)))
+                return
+            }
+            self.receiptPost("/ingest/receipts", body: lookup) { status, data, error in
+                if let error = error { completion(.failure(error)); return }
+                guard status == 200, let data = data else {
+                    completion(.failure(EyeError.http(status ?? -1)))
+                    return
+                }
+                struct Receipts: Decodable { let admitted_event_ids: [String] }
+                guard let receipts = try? JSONDecoder().decode(Receipts.self, from: data) else {
+                    completion(.failure(EyeError.invalidResponse))
+                    return
+                }
+                let confirmed = Set(receipts.admitted_event_ids)
+                guard confirmed.count == receipts.admitted_event_ids.count, confirmed.isSubset(of: ids) else {
+                    completion(.failure(EyeError.invalidResponse))
+                    return
+                }
+                completion(.success(confirmed))
+            }
+        }
+    }
+
+    private func receiptPost(_ path: String, body: Data, completion: @escaping (Int?, Data?, Error?) -> Void) {
+        guard let url = URL(string: opts.endpoint + path) else {
+            completion(nil, nil, EyeError.invalidResponse)
+            return
+        }
+        var req = URLRequest(url: url, timeoutInterval: 10)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "content-type")
+        req.setValue(opts.apiKey, forHTTPHeaderField: "x-api-key")
+        req.httpBody = body
+        session.dataTask(with: req) { data, response, error in
+            let status = (response as? HTTPURLResponse)?.statusCode
+            if let error = error { completion(status, nil, error); return }
+            // URLSession data tasks buffer bytes before this validation.
+            guard let data = data, data.count <= 64 * 1024 else {
+                completion(status, nil, EyeError.invalidResponse)
+                return
+            }
+            completion(status, data, nil)
         }.resume()
     }
 

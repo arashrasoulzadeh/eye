@@ -1,0 +1,41 @@
+name: Swift SDK CI
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "sdk-swift/**"
+      - ".github/workflows/swift-sdk.yml"
+  push:
+    branches: [main]
+    paths:
+      - "sdk-swift/**"
+      - ".github/workflows/swift-sdk.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  swift-sdk:
+    name: Swift SDK Tests
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: sdk-swift
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test
+
+  swift-linux:
+    name: Swift SDK Linux Tests
+    runs-on: ubuntu-latest
+    container: swift:5.10-jammy
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: sdk-swift
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift --version
+      - run: swift test

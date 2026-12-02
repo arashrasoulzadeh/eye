@@ -1,4 +1,7 @@
 import XCTest
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 @testable import EyeSDK
 
 final class MockStore: KeyValueStore {
@@ -133,6 +136,107 @@ final class EyeClientTests: XCTestCase {
         wait(for: [exp], timeout: 2.0)
         XCTAssertEqual(client.bufferCount, 0)
     }
+    func testReceiptSelectiveRetryPreservesNestedContent() throws {
+        var sent: [[EyeEvent]] = []
+        MockURLProtocol.handler = { req in
+            guard let raw = req.httpBody_mockable else { return (400, Data()) }
+            if req.url!.path == "/ingest/receipts" {
+                let body = try! JSONSerialization.jsonObject(with: raw) as! [String: Any]
+                let ids = (body["events"] as! [[String: String]]).map { $0["event_id"]! }
+                XCTAssertEqual(ids, sent[0].map { $0.eventId })
+                return (200, try! JSONSerialization.data(withJSONObject: ["admitted_event_ids": [sent[0][1].eventId]]))
+            }
+            struct Batch: Decodable { let events: [EyeEvent] }
+            sent.append(try! JSONDecoder().decode(Batch.self, from: raw).events)
+            return (200, try! JSONSerialization.data(withJSONObject: sent.count == 1
+                ? ["accepted": 1, "rejected": 2] : ["accepted": sent.last!.count, "rejected": 0]))
+        }
+        var opts = EyeClient.Options(endpoint: "https://example.invalid", apiKey: "k", tenantId: "t")
+        opts.receiptAwareFlush = true
+        opts.batchSize = 0
+        opts.flushIntervalSeconds = 0
+        let client = EyeClient(options: opts, store: MockStore(), urlSession: mockSession())
+        client.setSessionId("s")
+        XCTAssertTrue(client.track(name: "a", payload: ["nested": AnyCodable(["value": ["original"]])]))
+        XCTAssertTrue(client.track(name: "b"))
+        XCTAssertTrue(client.track(name: "c"))
+        let first = expectation(description: "partial")
+        client.flush { result in
+            if case .success = result { XCTFail("expected partial failure") }
+            first.fulfill()
+        }
+        wait(for: [first], timeout: 3)
+        XCTAssertEqual(client.bufferCount, 2)
+        let second = expectation(description: "retry")
+        client.flush { result in
+            if case .failure(let error) = result { XCTFail("retry failed: \(error)") }
+            second.fulfill()
+        }
+        wait(for: [second], timeout: 3)
+        XCTAssertEqual(client.bufferCount, 0)
+        XCTAssertEqual(sent[1].map { $0.eventId }, [sent[0][0].eventId, sent[0][2].eventId])
+        let encode = JSONEncoder()
+        encode.outputFormatting = .sortedKeys
+        XCTAssertEqual(try encode.encode(sent[1][0]), try encode.encode(sent[0][0]))
+        let nested = try JSONSerialization.jsonObject(with: encode.encode(sent[0][0])) as! [String: Any]
+        XCTAssertEqual(((nested["payload"] as! [String: Any])["nested"] as! [String: Any])["value"] as? [String], ["original"])
+    }
+
+    func testReceiptInvalidMembershipRetainsEntireBatch() {
+        for lookup in ["{}", "{\"admitted_event_ids\":null}", "{\"admitted_event_ids\":[\"foreign\"]}"] {
+            MockURLProtocol.handler = { req in
+                req.url!.path == "/ingest/receipts" ? (200, Data(lookup.utf8)) : (503, Data())
+            }
+            var opts = EyeClient.Options(endpoint: "https://example.invalid", apiKey: "k", tenantId: "t")
+            opts.receiptAwareFlush = true
+            opts.batchSize = 0
+            opts.flushIntervalSeconds = 0
+            let client = EyeClient(options: opts, store: MockStore(), urlSession: mockSession())
+            client.setSessionId("s")
+            client.track(name: "a")
+            let done = expectation(description: "invalid receipt")
+            client.flush { result in
+                if case .success = result { XCTFail("invalid receipt accepted") }
+                done.fulfill()
+            }
+            wait(for: [done], timeout: 3)
+            XCTAssertEqual(client.bufferCount, 1)
+        }
+    }
+
+    func testReceiptFlushDoesNotOverlapAndRetainsNewArrival() {
+        let started = expectation(description: "request started")
+        let finished = expectation(description: "first flush finished")
+        let release = DispatchSemaphore(value: 0)
+        MockURLProtocol.handler = { _ in
+            started.fulfill()
+            _ = release.wait(timeout: .now() + 5)
+            return (200, Data("{\"accepted\":1,\"rejected\":0}".utf8))
+        }
+        var opts = EyeClient.Options(endpoint: "https://example.invalid", apiKey: "k", tenantId: "t")
+        opts.receiptAwareFlush = true
+        opts.batchSize = 0
+        opts.flushIntervalSeconds = 0
+        let client = EyeClient(options: opts, store: MockStore(), urlSession: mockSession())
+        client.setSessionId("s")
+        client.track(name: "first")
+        client.flush { result in
+            if case .failure(let error) = result { XCTFail("first flush: \(error)") }
+            finished.fulfill()
+        }
+        wait(for: [started], timeout: 3)
+        client.track(name: "second")
+        let overlap = expectation(description: "overlap rejected")
+        client.flush { result in
+            if case .success = result { XCTFail("overlapping flush accepted") }
+            overlap.fulfill()
+        }
+        wait(for: [overlap], timeout: 1)
+        release.signal()
+        wait(for: [finished], timeout: 3)
+        XCTAssertEqual(client.bufferCount, 1)
+    }
+
 }
 
 private extension URLRequest {
