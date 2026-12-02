@@ -16,6 +16,9 @@ server:
   ingestDrainMinEvents: 0
   ingestDrainAdaptiveMaxEvents: 0
   enablePostgresRLS: false
+  sessionDisableIP: false
+  sessionDisableUserAgent: false
+  sessionDisableDeviceInfo: false
   deadLetterNotifyURL: ""
 dependencies:
   postgres:
