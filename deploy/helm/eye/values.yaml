@@ -5,7 +5,12 @@ server:
   replicas: 1
   adminKey: ""
   apiKeySalt: ""
+  # A nonempty URL or existingDatabaseSecret selects PostgreSQL.
   databaseURL: ""
+  ingestDatabaseURL: ""
+  # Existing same-namespace Secret with DATABASE_URL and optional INGEST_DATABASE_URL.
+  # Do not combine with inline database URLs or the bundled database.
+  existingDatabaseSecret: ""
   databaseMigrationMode: startup
   materializedQuotaUsage: false
   ingestDrainMinEvents: 0

@@ -57,6 +57,56 @@ jobs:
           assert server["livenessProbe"]["httpGet"] == {"path": "/healthz", "port": "http"}
           PY
 
+      - name: Validate Helm database modes and gRPC
+        run: |
+          set -euo pipefail
+          chart=deploy/helm/eye
+          args=(--set server.adminKey=ci-admin --set server.apiKeySalt=ci-salt)
+          helm template sqlite "$chart" "${args[@]}" > "$RUNNER_TEMP/eye-sqlite.yaml"
+          helm template external "$chart" "${args[@]}" \
+            --set server.databaseURL=postgres://runtime:ci@db:5432/eye \
+            --set server.ingestDatabaseURL=postgres://ingest:ci@db:5432/eye \
+            --set server.databaseMigrationMode=external \
+            --set server.enablePostgresRLS=true \
+            --set server.replicas=2 > "$RUNNER_TEMP/eye-external.yaml"
+          helm template secret "$chart" "${args[@]}" \
+            --set server.existingDatabaseSecret=eye-database-credentials \
+            --set server.databaseMigrationMode=external \
+            --set server.enablePostgresRLS=true > "$RUNNER_TEMP/eye-secret.yaml"
+          python - <<'PY'
+          import os
+          import yaml
+          for mode in ("sqlite", "external", "secret"):
+              with open(os.path.join(os.environ["RUNNER_TEMP"], f"eye-{mode}.yaml")) as f:
+                  docs = [d for d in yaml.safe_load_all(f) if d]
+              name = f"{mode}-eye-server"
+              deployment = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == name)
+              service = next(d for d in docs if d["kind"] == "Service" and d["metadata"]["name"] == name)
+              secret = next(d for d in docs if d["kind"] == "Secret" and d["metadata"]["name"] == f"{mode}-eye")
+              server = deployment["spec"]["template"]["spec"]["containers"][0]
+              env = {e["name"]: e for e in server["env"]}
+              assert env["DB_DRIVER"]["value"] == ("sqlite" if mode == "sqlite" else "postgres")
+              assert {"name": "grpc", "containerPort": 50052} in server["ports"]
+              assert {"name": "grpc", "port": 50052, "targetPort": "grpc"} in service["spec"]["ports"]
+              for key in ("DATABASE_URL", "INGEST_DATABASE_URL"):
+                  ref = env[key]["valueFrom"]["secretKeyRef"]
+                  assert ref["key"] == key
+                  assert ref["name"] == ("eye-database-credentials" if mode == "secret" else f"{mode}-eye")
+              if mode == "external":
+                  assert deployment["spec"]["replicas"] == 2
+                  assert secret["stringData"]["DATABASE_URL"] == "postgres://runtime:ci@db:5432/eye"
+                  assert secret["stringData"]["INGEST_DATABASE_URL"] == "postgres://ingest:ci@db:5432/eye"
+              if mode == "secret":
+                  assert "DATABASE_URL" not in secret["stringData"]
+                  assert "INGEST_DATABASE_URL" not in secret["stringData"]
+          PY
+          if helm template invalid "$chart" "${args[@]}" --set server.existingDatabaseSecret=external-db --set server.databaseURL=postgres://db >/dev/null 2>&1; then
+            echo "conflicting database credentials must fail rendering"; exit 1
+          fi
+          if helm template invalid "$chart" "${args[@]}" --set server.ingestDatabaseURL=postgres://ingest@db >/dev/null 2>&1; then
+            echo "scoped ingestion without external RLS PostgreSQL must fail rendering"; exit 1
+          fi
+
   go-test:
     name: Go Tests
     runs-on: ubuntu-latest

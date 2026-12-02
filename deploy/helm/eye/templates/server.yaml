@@ -1,3 +1,4 @@
+{{- include "eye.validateDatabase" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -13,18 +14,18 @@ spec:
       containers:
         - name: server
           image: {{ .Values.image.server }}
-          ports: [{ name: http, containerPort: 8080 }]
+          ports: [{ name: http, containerPort: 8080 }, { name: grpc, containerPort: 50052 }]
           env:
             - name: ADMIN_KEY
               valueFrom: { secretKeyRef: { name: {{ include "eye.fullname" . }}, key: ADMIN_KEY } }
             - name: API_KEY_SALT
               valueFrom: { secretKeyRef: { name: {{ include "eye.fullname" . }}, key: API_KEY_SALT } }
             - name: DATABASE_URL
-              valueFrom: { secretKeyRef: { name: {{ include "eye.fullname" . }}, key: DATABASE_URL } }
+              valueFrom: { secretKeyRef: { name: {{ include "eye.databaseSecret" . | quote }}, key: DATABASE_URL } }
             - name: INGEST_DATABASE_URL
-              valueFrom: { secretKeyRef: { name: {{ include "eye.fullname" . }}, key: INGEST_DATABASE_URL, optional: true } }
+              valueFrom: { secretKeyRef: { name: {{ include "eye.databaseSecret" . | quote }}, key: INGEST_DATABASE_URL, optional: true } }
             - name: DB_DRIVER
-              value: {{ if .Values.dependencies.postgres.enabled }}"postgres"{{ else }}"sqlite"{{ end }}
+              value: {{ include "eye.databaseDriver" . | quote }}
             - name: DB_MIGRATION_MODE
               value: {{ .Values.server.databaseMigrationMode | quote }}
             - name: INGEST_DRAIN_MIN_EVENTS
@@ -53,4 +54,4 @@ kind: Service
 metadata: { name: {{ include "eye.fullname" . }}-server }
 spec:
   selector: { app: {{ include "eye.fullname" . }}-server }
-  ports: [{ name: http, port: 8080, targetPort: http }]
+  ports: [{ name: http, port: 8080, targetPort: http }, { name: grpc, port: 50052, targetPort: grpc }]
