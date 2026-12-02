@@ -1,3 +1,3 @@
-from .client import EyeClient, Diagnostics
+from .client import EyeClient, Diagnostics, ReceiptRetryDeferredError
 
-__all__ = ["EyeClient", "Diagnostics"]
+__all__ = ["EyeClient", "Diagnostics", "ReceiptRetryDeferredError"]
