@@ -13,6 +13,8 @@ export type DurableEyeClientOptions = {
   maxQueueBytes?: number;
   maxEventAgeMs?: number;
   receiptMaxAttempts?: number;
+  /** Set false to omit client runtime metadata; server request metadata is unaffected. Default true. */
+  collectDeviceInfo?: boolean;
 };
 type State = { version: 1; sessionId: string | null; events: Event[]; droppedEvents: number; notBefore: number };
 const empty = (): State => ({version:1,sessionId:null,events:[],droppedEvents:0,notBefore:0});
@@ -36,6 +38,7 @@ export class DurableEyeClient {
   private readonly maxBytes: number;
   private readonly maxAge: number;
   private readonly attempts: number;
+  private readonly includeDeviceInfo: boolean;
 
   constructor(options: DurableEyeClientOptions) {
     const url = new URL(options.endpoint, typeof location === "undefined" ? undefined : location.href);
@@ -45,6 +48,7 @@ export class DurableEyeClient {
     if (!options.tenantId?.trim() || !options.apiKey?.trim() || (options.queueKey !== undefined && !options.queueKey.trim()))
       throw new Error("[eye] tenantId, apiKey and queueKey must be nonempty");
     this.tenantId = options.tenantId;
+    this.includeDeviceInfo = options.collectDeviceInfo ?? true;
     this.apiKey = options.apiKey;
     // Do not store API keys. Rotation must not change the durable queue key.
     this.key = JSON.stringify([this.endpoint,this.tenantId,options.queueKey ?? "default"]);
@@ -94,7 +98,7 @@ export class DurableEyeClient {
       if(state.sessionId&&!options?.forceNew)return state.sessionId;
       const response=await fetch(this.endpoint+"/sessions",{
         method:"POST",redirect:"manual",headers:{"content-type":"application/json","x-api-key":this.apiKey},
-        body:JSON.stringify({tenant_id:this.tenantId,device:{runtime:"browser-durable"}}),
+        body:JSON.stringify({tenant_id:this.tenantId,device:this.includeDeviceInfo?{runtime:"browser-durable"}:{}}),
       });
       if(!response.ok)throw new Error("[eye] session creation failed: HTTP "+response.status);
       const data=await response.json();
