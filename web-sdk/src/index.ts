@@ -27,6 +27,8 @@ export type EyeClientOptions = {
   /** Admission attempts per receipt-aware chunk; default 1, clamped to 1–5. */
   receiptMaxAttempts?: number;
   storageKey?: string;
+  /** Set false to omit client-side device metadata; server request metadata is unaffected. Default true. */
+  collectDeviceInfo?: boolean;
   /** Bounded ring buffer cap; oldest events are dropped once exceeded. */
   maxBufferSize?: number;
   /** Auto-flush once the buffer reaches this many events. 0 disables it. */
@@ -111,6 +113,7 @@ export class EyeClient {
   private apiKey?: string;
   private timer?: ReturnType<typeof setInterval>;
   private debug: boolean;
+  private readonly includeDeviceInfo: boolean;
   private readonly receiptAwareFlush: boolean;
   private readonly receiptMaxAttempts: number;
   private receiptNotBefore = 0;
@@ -126,6 +129,7 @@ export class EyeClient {
     this.endpoint = opts.endpoint;
     this.apiKey = opts.apiKey;
     this.debug = opts.debug ?? false;
+    this.includeDeviceInfo = opts.collectDeviceInfo ?? true;
     this.receiptAwareFlush = opts.receiptAwareFlush ?? false;
     const attempts = opts.receiptMaxAttempts ?? 1;
     this.receiptMaxAttempts = Number.isFinite(attempts) ? Math.min(5, Math.max(1, Math.trunc(attempts))) : 1;
@@ -185,7 +189,7 @@ export class EyeClient {
       method: "POST",
       redirect: "manual",
       headers: { "content-type": "application/json", "x-api-key": apiKey },
-      body: JSON.stringify({ tenant_id: this.tenantId, device: collectDeviceInfo() }),
+      body: JSON.stringify({ tenant_id: this.tenantId, device: this.includeDeviceInfo ? collectDeviceInfo() : {} }),
     });
     if (!res.ok) throw new Error("[eye] session creation failed: HTTP " + res.status);
     const data = await res.json();
