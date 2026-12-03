@@ -132,7 +132,9 @@ class EyeGlobal {
 
     const auto = resolveAutoTrack(opts.autoTrack);
     client.ensureSession(endpoint!, opts.apiKey, { forceNew: opts.forceNewSession })
-      .then(() => this.setupAutoTrack(auto, debug, opts.idleTimeoutMs ?? 30000))
+      .then(() => {
+        if (this.client === client) this.setupAutoTrack(auto, debug, opts.idleTimeoutMs ?? 30000);
+      })
       .catch((err) => {
         if (debug) console.error("[eye] ensureSession failed", err);
       });
@@ -194,9 +196,11 @@ class EyeGlobal {
 
   private setupAutoTrack(auto: Required<AutoTrackOptions>, debug: boolean, idleTimeoutMs: number) {
     if (typeof window === "undefined" || typeof document === "undefined") return;
+    const owner = this.client;
     const safeTrack = (name: string, props?: Record<string, any>) => {
+      if (!owner || this.client !== owner) return;
       try {
-        this.client?.track(name, this.withIdentity(props));
+        owner.track(name, this.withIdentity(props));
       } catch (err) {
         if (debug) console.warn(`[eye] auto-track "${name}" failed`, err);
       }
