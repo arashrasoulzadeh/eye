@@ -163,6 +163,9 @@ export class EyeClient {
       }
       return this.activeSession.promise;
     }
+    if (this.endpoint && endpoint !== this.endpoint) {
+      throw new Error("[eye] session creation targets a different collector");
+    }
     if (opts?.forceNew) {
       this.sessionId = null;
       persistSession(this.storageKey, null);
@@ -258,6 +261,9 @@ export class EyeClient {
       }
       if (signal && signal !== this.activeFlush.signal) throw new Error("[eye] flush already active with different cancellation signal");
       return this.activeFlush.promise;
+    }
+    if (this.endpoint && endpoint !== this.endpoint) {
+      throw new Error("[eye] flush targets a different collector");
     }
     if (!endpoint || !this.buffer.length) {
       if (this.debug) console.info("[eye] flush skipped", { endpoint, bufferLength: this.buffer.length });
