@@ -119,7 +119,7 @@ export class EyeClient {
 
   constructor(opts: EyeClientOptions) {
     this.tenantId = opts.tenantId;
-    this.storageKey = opts.storageKey ?? DEFAULTS.storageKey;
+    this.storageKey = opts.storageKey ?? (opts.endpoint ? DEFAULTS.storageKey + ":v2:" + JSON.stringify([opts.tenantId, opts.endpoint]) : DEFAULTS.storageKey);
     this.maxBufferSize = opts.maxBufferSize ?? DEFAULTS.maxBufferSize;
     this.batchSize = opts.batchSize ?? DEFAULTS.batchSize;
     this.flushIntervalMs = opts.flushIntervalMs ?? DEFAULTS.flushIntervalMs;
