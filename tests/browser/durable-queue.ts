@@ -41,6 +41,20 @@ async function run() {
     assert(await invalidClient.ensureSession() === "session","valid retry after malformed session");
     await invalidClient.clearQueue();
 
+    const privateClient = new DurableEyeClient({...opts,queueKey:crypto.randomUUID(),collectDeviceInfo:false});
+    let privateRequest: unknown;
+    try {
+      window.fetch = async (_input, init) => {
+        privateRequest = JSON.parse(String(init?.body));
+        return Response.json({ID:"private-session"});
+      };
+      assert(await privateClient.ensureSession() === "private-session","private session creation");
+      assert(JSON.stringify(privateRequest) === JSON.stringify({tenant_id:opts.tenantId,device:{}}),"device metadata opt-out");
+    } finally {
+      window.fetch = normalFetch;
+      await privateClient.clearQueue();
+    }
+
     const client = new DurableEyeClient(opts);
     await client.ensureSession();
     const payload = {nested:{value:"original"}};
