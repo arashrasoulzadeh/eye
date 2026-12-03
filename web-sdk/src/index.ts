@@ -114,6 +114,7 @@ export class EyeClient {
   private readonly receiptAwareFlush: boolean;
   private readonly receiptMaxAttempts: number;
   private receiptNotBefore = 0;
+  private activeSession?: { endpoint: string; apiKey: string; promise: Promise<string> };
   private activeFlush?: { endpoint: string; apiKey: string; signal?: AbortSignal; promise: Promise<void> };
 
   constructor(opts: EyeClientOptions) {
@@ -156,11 +157,27 @@ export class EyeClient {
    * always create a fresh one (e.g. a "start a new session" test control).
    */
   async ensureSession(endpoint: string, apiKey: string, opts?: { forceNew?: boolean }) {
+    if (this.activeSession) {
+      if (opts?.forceNew || endpoint !== this.activeSession.endpoint || apiKey !== this.activeSession.apiKey) {
+        throw new Error("[eye] session creation already active");
+      }
+      return this.activeSession.promise;
+    }
     if (opts?.forceNew) {
       this.sessionId = null;
       persistSession(this.storageKey, null);
     }
     if (this.sessionId) return this.sessionId;
+    const promise = this.createSession(endpoint, apiKey);
+    this.activeSession = {endpoint, apiKey, promise};
+    try {
+      return await promise;
+    } finally {
+      this.activeSession = undefined;
+    }
+  }
+
+  private async createSession(endpoint: string, apiKey: string): Promise<string> {
     const res = await fetch(endpoint + "/sessions", {
       method: "POST",
       redirect: "manual",
