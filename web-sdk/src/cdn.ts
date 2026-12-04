@@ -1,3 +1,4 @@
+import { searchQuery } from "./search-privacy";
 import { EyeClient, type EyeClientOptions } from "./index";
 
 /**
@@ -36,7 +37,7 @@ export type AutoTrackOptions = {
   print?: boolean;
   /** Fires "dead_click" for a click on a non-interactive element that causes no DOM change within 500ms. Default: true. */
   deadClicks?: boolean;
-  /** Fires "search" when a [type=search] or [role=search] input's form is submitted, with the query. Default: true. */
+  /** Fires "search" for explicit search inputs without sensitive autocomplete purposes. Default: true. */
   search?: boolean;
   /** Fires "element_viewed" the first time an element tagged data-eye-view scrolls into view. Default: true. */
   elementVisibility?: boolean;
@@ -368,8 +369,9 @@ class EyeGlobal {
     if (auto.search) {
       const onSubmit = (e: SubmitEvent) => {
         const form = e.target as HTMLFormElement;
-        const input = form.querySelector<HTMLInputElement>('input[type="search"], [role="search"] input, input[name*="search" i], input[name*="q" i]');
-        if (input) safeTrack("search", { query: input.value.slice(0, 200) });
+        const input = form.querySelector<HTMLInputElement>('input[type="search"]');
+        const query = searchQuery(input);
+        if (query !== undefined) safeTrack("search", { query });
       };
       document.addEventListener("submit", onSubmit, true);
       this.teardown.push(() => document.removeEventListener("submit", onSubmit, true));
