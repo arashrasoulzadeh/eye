@@ -23,7 +23,7 @@ export type AutoTrackOptions = {
   outboundLinks?: boolean;
   /** Fires "js_error" on uncaught errors and unhandled promise rejections. Default: true. */
   jsErrors?: boolean;
-  /** Fires "copy" with the (truncated) copied text when the user copies from the page. Default: true. */
+  /** Fires "copy" with the (truncated) copied text when the user copies from the page. Explicit opt-in; default: false. */
   copyText?: boolean;
   /** Fires "video_play"/"video_pause"/"video_ended" for <video> elements on the page. Default: true. */
   video?: boolean;
@@ -37,7 +37,7 @@ export type AutoTrackOptions = {
   print?: boolean;
   /** Fires "dead_click" for a click on a non-interactive element that causes no DOM change within 500ms. Default: true. */
   deadClicks?: boolean;
-  /** Fires "search" for explicit search inputs without sensitive autocomplete purposes. Default: true. */
+  /** Fires "search" for explicit search inputs without sensitive autocomplete purposes. Explicit opt-in; default: false. */
   search?: boolean;
   /** Fires "element_viewed" the first time an element tagged data-eye-view scrolls into view. Default: true. */
   elementVisibility?: boolean;
@@ -56,14 +56,14 @@ const AUTO_TRACK_DEFAULTS: Required<AutoTrackOptions> = {
   rageClicks: true,
   outboundLinks: true,
   jsErrors: true,
-  copyText: true,
+  copyText: false,
   video: true,
   fileDownloads: true,
   fieldChanges: true,
   tabFocus: true,
   print: true,
   deadClicks: true,
-  search: true,
+  search: false,
   elementVisibility: true,
   idle: true,
   connectivity: true,
@@ -78,7 +78,7 @@ export type EyeInitOptions = Omit<EyeClientOptions, "tenantId"> & {
   apiKey: string;
   endpoint?: string;
   /**
-   * Automatic event tracking, on by default. Pass `false` to disable all of
+   * Automatic event tracking, on by default except raw clipboard and search text. Pass `false` to disable all of
    * it, or an object to toggle individual events (see AutoTrackOptions).
    */
   autoTrack?: boolean | AutoTrackOptions;
@@ -88,7 +88,7 @@ export type EyeInitOptions = Omit<EyeClientOptions, "tenantId"> & {
   forceNewSession?: boolean;
 };
 
-function resolveAutoTrack(opt: boolean | AutoTrackOptions | undefined): Required<AutoTrackOptions> {
+export function resolveAutoTrack(opt: boolean | AutoTrackOptions | undefined): Required<AutoTrackOptions> {
   if (opt === false) {
     return Object.fromEntries(Object.keys(AUTO_TRACK_DEFAULTS).map((k) => [k, false])) as Required<AutoTrackOptions>;
   }
