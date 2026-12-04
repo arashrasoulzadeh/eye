@@ -49,3 +49,8 @@ Session, admission and receipt requests use Fetch's `redirect: "manual"` policy 
 ### تغییر مسیر درخواست‌های احراز هویت‌شده
 
 درخواست نشست، پذیرش و رسید از سیاست `redirect: "manual"` استفاده می‌کنند و پاسخ تغییر مسیر را خطا می‌دانند؛ داده تأییدنشده در صف باقی می‌ماند. نشانی نهایی HTTPS را مستقیم تنظیم کنید. انتقال سفارشی باید سیاست را رعایت کند؛ پیاده‌سازی شبکه React Native ممکن است آن را به‌طور کامل پشتیبانی نکند، بنابراین انتقال معتبر با رد تغییر مسیر را روی دستگاه هدف بررسی کنید. آزمون‌ها سیاست درخواست و پردازش پاسخ را می‌سنجند، نه اجرای شبکه بومی.
+
+
+### Automatic durable queue replay
+
+Call `const stop = client.startAutoReplay(5000, error => console.error(error));` to replay persisted events immediately and retry periodically. Use `receiptAwareFlush: true` for receipt-aware reconciliation. Call `stop()` during shutdown; an active flush may finish. The timer does not keep Node running by itself. Use one client per queue file; replay does not create sessions or provide cross-process locking.
