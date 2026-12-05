@@ -62,7 +62,15 @@ func (h *QueryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	list, err := h.Svc.FilterContext(r.Context(), f, limit, offset)
+	filter := h.Svc.FilterContext
+	if q.Get("fresh") == "true" {
+		if f.TenantID == "" || f.SessionID == "" || limit > 500 {
+			http.Error(w, "fresh history requires tenant and session scope and limit <= 500", http.StatusBadRequest)
+			return
+		}
+		filter = h.Svc.FilterFreshContext
+	}
+	list, err := filter(r.Context(), f, limit, offset)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
