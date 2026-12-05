@@ -439,7 +439,7 @@ func main() {
 		logger.Error("grpc listen failed", "err", err)
 		os.Exit(1)
 	}
-	gs := grpc.NewServer()
+	gs := grpc.NewServer(grpc.StreamInterceptor(handler.AdminGRPCStreamAuth(db, cfg.AdminKey)))
 	eyev1.RegisterCollectorServer(gs, &service.QueryStreamServer{Svc: qs, PageSize: 100, Hub: liveCounters})
 	healthSrv := health.NewServer()
 	healthSrv.SetServingStatus("eye.v1.Collector", healthpb.HealthCheckResponse_SERVING)

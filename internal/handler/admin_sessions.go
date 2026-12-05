@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -27,22 +28,24 @@ func adminSessionID() string {
 	return hex.EncodeToString(b)
 }
 
+// authenticateAdmin shares the credential policy for HTTP and gRPC read
+// endpoints. A zero session identifies successful shared-key authentication.
+func authenticateAdmin(ctx context.Context, db *gorm.DB, legacyKey, key, token string) (model.AdminSession, bool) {
+	var session model.AdminSession
+	if secureKeyEqual(legacyKey,key) { return session,true }
+	token = strings.TrimSpace(token)
+	if token == "" || db == nil { return session,false }
+	hash := sha256.Sum256([]byte(token))
+	err := db.WithContext(ctx).Where("token_hash = ? AND revoked_at = 0 AND expires_at > ?", hex.EncodeToString(hash[:]), time.Now().Unix()).First(&session).Error
+	return session,err == nil
+}
+
 // AdminSessionAuth accepts a durable revocable session, with the configured
 // shared key retained as a migration fallback for existing deployments.
 func AdminSessionAuth(db *gorm.DB, legacyKey string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if secureKeyEqual(legacyKey, r.Header.Get("x-admin-key")) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		token := strings.TrimSpace(r.Header.Get("x-admin-session"))
-		if token == "" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		hash := sha256.Sum256([]byte(token))
-		var session model.AdminSession
-		if err := db.Where("token_hash = ? AND revoked_at = 0 AND expires_at > ?", hex.EncodeToString(hash[:]), time.Now().Unix()).First(&session).Error; err != nil {
+		session,ok:=authenticateAdmin(r.Context(),db,legacyKey,r.Header.Get("x-admin-key"),r.Header.Get("x-admin-session"))
+		if !ok {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}

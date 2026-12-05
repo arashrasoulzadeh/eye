@@ -25,6 +25,8 @@ import (
 	"github.com/arashrasoulzadeh/eye/internal/service"
 	"github.com/google/uuid"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
@@ -355,6 +357,7 @@ backend query_nodes
 		defer conn.Close()
 		c, stop := context.WithTimeout(ctx, 5*time.Second)
 		defer stop()
+		c = metadata.AppendToOutgoingContext(c,"x-admin-key",admin)
 		if after != nil {
 			c = metadata.AppendToOutgoingContext(c, service.QueryResumeTimestampKey, strconv.FormatInt(after.GetClientTs(), 10), service.QueryResumeEventIDKey, after.GetEventId())
 		}
@@ -517,6 +520,22 @@ backend query_nodes
 	}
 	var liveCheckpoint string
 	if testLive {
+		// The production binary must enforce the same admin-only read
+		// boundary as REST, not the public ingestion-key policy.
+		conn,err:=grpc.NewClient(a.grpc,grpc.WithTransportCredentials(insecure.NewCredentials()))
+		if err!=nil { t.Fatal(err) }
+		defer conn.Close()
+		for _,pairs:=range [][]string{nil,{"x-api-key",key},{"x-admin-key","invalid"}} {
+			unauth,stop:=context.WithTimeout(metadata.AppendToOutgoingContext(ctx,pairs...),3*time.Second)
+			collector:=eyev1.NewCollectorClient(conn)
+			stream,err:=collector.QueryStream(unauth,&eyev1.QueryStreamRequest{TenantId:tenant.ID})
+			if err==nil { _,err=stream.Recv() }
+			if grpcstatus.Code(err)!=codes.Unauthenticated { stop();t.Fatalf("unauthorized gRPC query: %v",err) }
+			counter,err:=collector.LiveCounters(unauth,&eyev1.LiveCountersRequest{TenantId:tenant.ID})
+			if err==nil { _,err=counter.Recv() }
+			stop()
+			if grpcstatus.Code(err)!=codes.Unauthenticated { t.Fatalf("unauthorized gRPC counter: %v",err) }
+		}
 		res,scanner:=openLive(a,livePath,"durable-events-v1","")
 		frame:=nextLive(scanner)
 		res.Body.Close()

@@ -142,6 +142,9 @@ x-admin-key: <admin_key>
 ```
 
 ### gRPC QueryStream
+
+The database-backed server requires `x-admin-key` or a valid `x-admin-session` gRPC metadata credential for both `QueryStream` and `LiveCounters`. Tenant ingestion keys do not authorize analytics reads. Missing, invalid, duplicated or revoked credentials return `UNAUTHENTICATED`. Admin sessions expire at their stored expiry and are revalidated before sending each response. Use TLS or a trusted private transport; never include admin credentials in browser SDKs. Health probes remain unauthenticated. Existing clients must attach an admin credential before upgrading.
+
 ```protobuf
 rpc QueryStream (QueryStreamRequest) returns (stream QueryStreamResponse);
 
