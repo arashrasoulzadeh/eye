@@ -79,7 +79,7 @@ func TestAdminSessionIdentityCannotBeForgedOrReused(t *testing.T) {
 	}
 	if w:=request(read,named,"","owner@example.test",204);w.Header().Get("identity")!=user.Email { t.Fatal("spoofed session identity") }
 	request(privileged,named,"","owner@example.test",403)
-	request(privileged,legacy,"","owner@example.test",403)
+	request(read,legacy,"","owner@example.test",401)
 	request(read,orphan,"","",401)
 	if w:=request(read,anonymous,"","owner@example.test",204);w.Header().Get("identity")!="" { t.Fatal("anonymous session accepted client identity") }
 	if w:=request(read,"","shared","owner@example.test",204);w.Header().Get("identity")!="" { t.Fatal("shared key accepted client identity") }
