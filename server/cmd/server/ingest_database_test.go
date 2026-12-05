@@ -439,10 +439,22 @@ func TestPostgresMaterializedMonthlyUsage(t *testing.T) {
 	verify(a,now,1,4)
 	if err:=runtime.Model(&model.Event{}).Where("event_id = ?",raw.EventID).Update("payload","éé").Error;err!=nil { t.Fatal(err) }
 	verify(a,now,1,6)
-	// Move a historical row across both tenant and month.
-	prior:=month.Add(-time.Hour)
-	if err:=runtime.Model(&model.Event{}).Where("event_id = ?",raw.EventID).Updates(map[string]any{"tenant_id":b,"ingest_ts":prior}).Error;err!=nil { t.Fatal(err) }
+	// Verify UPDATE accounting when the tenant changes without moving
+	// the row between TimescaleDB chunks.
+	if err:=runtime.Model(&model.Event{}).Where("event_id = ?",raw.EventID).Updates(map[string]any{"tenant_id":b,"session_id":b}).Error;err!=nil { t.Fatal(err) }
 	verify(a,now,0,0)
+	verify(b,now,2,10)
+	// TimescaleDB does not support arbitrary UPDATEs of the partitioning
+	// timestamp across chunk boundaries. Exercise a transactional historical
+	// relocation via DELETE + INSERT instead; both monthly ledgers must
+	// reconcile with the actual retained rows.
+	prior:=month.Add(-time.Hour)
+	raw.TenantID,raw.SessionID,raw.IngestTS,raw.Payload=b,b,prior,"éé"
+	if err:=runtime.Transaction(func(tx *gorm.DB)error{
+		if err:=tx.Where("event_id = ?",raw.EventID).Delete(&model.Event{}).Error;err!=nil { return err }
+		return tx.Create(raw).Error
+	});err!=nil { t.Fatal(err) }
+	verify(b,now,1,4)
 	verify(b,prior,1,6)
 	if err:=runtime.Where("event_id = ?",raw.EventID).Delete(&model.Event{}).Error;err!=nil { t.Fatal(err) }
 	verify(b,prior,0,0)
