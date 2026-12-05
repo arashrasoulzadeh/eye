@@ -146,3 +146,24 @@ func TestSessionsHandlerPrivacyControlsOnCreateAndUpdate(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionDevicePIIRedactedOnCreateAndUpdate(t *testing.T) {
+	db:=newEventsTestDB(t)
+	h:=&handler.SessionsHandler{DB:db,PIIFields:[]string{"private_field"},DetectPII:true}
+	body:=`{"tenant_id":"t1","device":{"platform":"test","private_field":"custom-secret","nested":{" email ":"private-email"}}}`
+	rec:=httptest.NewRecorder()
+	h.ServeHTTP(rec,httptest.NewRequest(http.MethodPost,"/sessions",strings.NewReader(body)))
+	if rec.Code!=200 { t.Fatalf("create: %d",rec.Code) }
+	var s model.Session
+	if err:=json.NewDecoder(rec.Body).Decode(&s);err!=nil { t.Fatal(err) }
+	for _,method:=range []string{"GET","PATCH"} {
+		var stored model.Session
+		if method=="PATCH" {
+			rec=httptest.NewRecorder()
+			h.ServeHTTP(rec,httptest.NewRequest(http.MethodPatch,"/sessions?session_id="+s.ID,strings.NewReader(body)))
+			if rec.Code!=200 { t.Fatalf("patch: %d",rec.Code) }
+		}
+		if err:=db.First(&stored,"id = ?",s.ID).Error;err!=nil { t.Fatal(err) }
+		if strings.Contains(stored.DeviceInfo,"custom-secret")||strings.Contains(stored.DeviceInfo,"private-email")||!strings.Contains(stored.DeviceInfo,"platform")||strings.Count(stored.DeviceInfo,"[REDACTED]")!=2 { t.Fatal("device redaction failed") }
+	}
+}

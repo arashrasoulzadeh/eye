@@ -139,12 +139,8 @@ func (s *IngestService) prepareIngest(tenantID string, events []map[string]any) 
 			rejected++
 			continue
 		}
-		piiFields := s.PIIFields
-		if s.DetectPII {
-			piiFields = append(append([]string{}, piiFields...), DetectPIIFields(e["payload"])...)
-		}
-		payload, _ := json.Marshal(RedactPII(e["payload"], piiFields))
-		dims, _ := json.Marshal(e["dims"])
+		payload, _ := json.Marshal(ApplyPIIPolicy(e["payload"],s.PIIFields,s.DetectPII))
+		dims, _ := json.Marshal(ApplyPIIPolicy(e["dims"],s.PIIFields,s.DetectPII))
 		userID := eventUserID(e)
 		source, _ := e["source"].(string)
 		if source == "" {
@@ -178,11 +174,7 @@ func (s *IngestService) prepareIngest(tenantID string, events []map[string]any) 
 					rejected++
 					continue
 				}
-				piiFields := s.PIIFields
-				if s.DetectPII {
-					piiFields = append(append([]string{}, piiFields...), DetectPIIFields(payloadMap)...)
-				}
-				redactedPayload, _ := RedactPII(payloadMap, piiFields).(map[string]any)
+				redactedPayload, _ := ApplyPIIPolicy(payloadMap,s.PIIFields,s.DetectPII).(map[string]any)
 				if errs, validationErr := ValidateEventAgainstSchema(redactedPayload, &schema); validationErr != nil || len(errs) > 0 {
 					rejected++
 					continue
