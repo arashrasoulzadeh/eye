@@ -54,6 +54,15 @@ print("age" if encrypted else "plain")
 PY
 )"
 
+reconcile=false
+: "${DRILL_REQUIRE_RECONCILIATION:=false}"
+[[ "$DRILL_REQUIRE_RECONCILIATION" == true || "$DRILL_REQUIRE_RECONCILIATION" == false ]] || { echo "Invalid reconciliation requirement" >&2; exit 1; }
+if [[ "$DRILL_REQUIRE_RECONCILIATION" == true || -e "$BACKUP_FILE.manifest.age" ]]; then
+  [[ "$backup_format" == age ]] || { echo "Reconciled backup must be encrypted" >&2; exit 1; }
+  python3 "$(dirname -- "${BASH_SOURCE[0]}")/snapshot-reconcile.py" preflight "$BACKUP_FILE"
+  reconcile=true
+fi
+
 name="$(python3 -c 'import uuid; print("eye_drill_" + uuid.uuid4().hex)')"
 target="$(python3 - "$name" <<'PY'
 import os, sys
@@ -110,5 +119,8 @@ SELECT json_build_object(
   'pending_quota_bytes', (SELECT coalesce(sum(quota_bytes),0) FROM public.pending_stream_events)
 );
 SQL
+if [[ "$reconcile" == true ]]; then
+  RECONCILE_TARGET_URL="$target" python3 "$(dirname -- "${BASH_SOURCE[0]}")/snapshot-reconcile.py" verify "$BACKUP_FILE"
+fi
 echo "restore_elapsed_seconds=$SECONDS"
 echo "restore drill passed"
