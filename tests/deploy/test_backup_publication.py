@@ -1,5 +1,6 @@
 import hashlib
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -18,11 +19,13 @@ class BackupPublication(unittest.TestCase):
         self.bin.mkdir()
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
                         DATABASE_URL='postgres://fixture.invalid/eye', BACKUP_DIR=str(self.backups),
-                        BACKUP_RETENTION_DAYS='14', BACKUP_S3_URI='', UPLOAD_LOG=str(self.root / 'uploads'))
+                        BACKUP_RETENTION_DAYS='14', BACKUP_S3_URI='', BACKUP_REQUIRE_ENCRYPTION='false',
+                        BACKUP_REQUIRE_REMOTE='false', BACKUP_AGE_RECIPIENT_FILE='', UPLOAD_LOG=str(self.root / 'uploads'))
         self.stub('pg_dump', '''#!/usr/bin/env python3
 import os, pathlib, sys
-p = pathlib.Path(next(a.split('=', 1)[1] for a in sys.argv if a.startswith('--file=')))
-p.write_bytes(b'dump fixture')
+paths = [a.split('=', 1)[1] for a in sys.argv if a.startswith('--file=')]
+if paths: pathlib.Path(paths[0]).write_bytes(b'dump fixture')
+else: sys.stdout.buffer.write(b'dump fixture')
 if os.environ.get('FAIL_DUMP') == '1': sys.exit(1)
 ''')
         self.stub('date', '#!/bin/sh\nprintf "20260101T000000Z\\n"\n')
@@ -90,6 +93,39 @@ if os.environ.get('FAIL_UPLOAD') == '1' and sys.argv[-1].endswith('.sha256'): sy
         dumps = list(self.backups.glob('*.dump'))
         self.assertEqual(len(dumps), 1)
         self.check_pair(dumps[0])
+        self.assertEqual(len(list(self.backups.iterdir())), 2)
+
+    def test_required_encryption_or_remote_destination_fail_closed(self):
+        for overrides in (
+            dict(BACKUP_REQUIRE_ENCRYPTION='true'),
+            dict(BACKUP_REQUIRE_REMOTE='true'),
+            dict(BACKUP_REQUIRE_ENCRYPTION='not-a-bool'),
+            dict(BACKUP_REQUIRE_REMOTE='not-a-bool'),
+            dict(BACKUP_AGE_RECIPIENT_FILE=str(self.root / 'missing')),
+        ):
+            self.assertNotEqual(self.run_backup(**overrides).returncode, 0)
+            self.assertFalse(self.backups.exists())
+
+    @unittest.skipUnless(shutil.which('age') and shutil.which('age-keygen'), 'real age CLI required')
+    def test_encrypted_backup_contains_only_ciphertext_and_uploads_pair(self):
+        identity = self.root / 'identity'
+        recipients = self.root / 'recipients'
+        subprocess.run(['age-keygen', '-o', str(identity)], check=True, capture_output=True)
+        recipients.write_text(subprocess.check_output(['age-keygen', '-y', str(identity)], text=True))
+        result = self.run_backup(BACKUP_AGE_RECIPIENT_FILE=str(recipients),
+                                 BACKUP_REQUIRE_ENCRYPTION='true', BACKUP_REQUIRE_REMOTE='true',
+                                 BACKUP_S3_URI='s3://fixture/backup')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        dump = Path(result.stdout.strip())
+        self.assertTrue(dump.name.endswith('.dump.age'))
+        self.check_pair(dump)
+        self.assertNotIn(b'dump fixture', dump.read_bytes())
+        self.assertEqual(subprocess.check_output(['age', '-d', '-i', str(identity), str(dump)]), b'dump fixture')
+        self.assertEqual(len(list(self.backups.iterdir())), 2)
+        self.assertEqual((self.root / 'uploads').read_text().splitlines(),
+                         ['s3://fixture/backup/' + dump.name, 's3://fixture/backup/' + dump.name + '.sha256'])
+        failed = self.run_backup(BACKUP_AGE_RECIPIENT_FILE=str(recipients), BACKUP_REQUIRE_ENCRYPTION='true', FAIL_DUMP='1')
+        self.assertNotEqual(failed.returncode, 0)
         self.assertEqual(len(list(self.backups.iterdir())), 2)
 
     def test_invalid_retention_fails_before_dump(self):
