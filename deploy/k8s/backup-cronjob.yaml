@@ -31,6 +31,7 @@ spec:
                 - { name: BACKUP_DIR, value: /backup }
                 - { name: BACKUP_REQUIRE_ENCRYPTION, value: "true" }
                 - { name: BACKUP_REQUIRE_REMOTE, value: "true" }
+                - { name: BACKUP_REQUIRE_RECONCILIATION, value: "true" }
                 - { name: BACKUP_AGE_RECIPIENT_FILE, value: /etc/eye-backup/recipients.txt }
               volumeMounts:
                 - { name: backup, mountPath: /backup }
