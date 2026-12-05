@@ -371,3 +371,7 @@ For the `LiveCounters` RPC, send `eye-live-counter-mode: committed` in addition 
 ### PII redaction before persistence
 
 `PII_FIELDS` (comma-separated JSON field names) and `PII_DETECTION` (key-name heuristic) apply recursively to event payloads, dimensions, and session device metadata on creation and update. Matching is case-insensitive and ignores surrounding whitespace. Matching values become `[REDACTED]` before durable admission, content hashing, quota accounting, aggregation, or persistence. A configured policy can change grouping and deduplication semantics; deploy consistently across writers. This does not scan arbitrary string values, anonymize top-level identifiers or event names, or retroactively remove previously stored values. Use the existing session metadata suppression controls and erasure APIs as appropriate. Redaction is not a guarantee of anonymization.
+
+### Administrator invitations
+
+Invitation acceptance is single-use and atomic across replicas. Changing the email, role or status of an invited administrator invalidates the previous token. An update that leaves the account invited issues a replacement when its identity or authorization changes, or the existing invitation has expired or is missing; the response includes `invitation_token` only when a new token is issued. Changing status away from invited clears the token. Treat invitation responses as sensitive and deliver replacements securely. Invitations do not bypass the configured identity provider or authorize tenant-scoped access.
