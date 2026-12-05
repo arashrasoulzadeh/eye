@@ -23,12 +23,25 @@ func randomAuditID() string {
 type auditRecordingResponseWriter struct {
 	http.ResponseWriter
 	status int
+	wroteFinal bool
 }
 
 func (w *auditRecordingResponseWriter) WriteHeader(code int) {
-	w.status = code
+	if w.wroteFinal {return}
+	// Informational responses are not the final HTTP status.
+	if code>=200||code==http.StatusSwitchingProtocols {
+		w.status=code
+		w.wroteFinal=true
+	}
 	w.ResponseWriter.WriteHeader(code)
 }
+
+func (w *auditRecordingResponseWriter) Write(data []byte) (int,error) {
+	if !w.wroteFinal {w.WriteHeader(http.StatusOK)}
+	return w.ResponseWriter.Write(data)
+}
+
+func (w *auditRecordingResponseWriter) Unwrap() http.ResponseWriter {return w.ResponseWriter}
 
 // Audit wraps next so every non-GET request that reaches it is recorded to
 // the AuditLog table after the handler completes. It must be placed INSIDE
@@ -36,15 +49,18 @@ func (w *auditRecordingResponseWriter) WriteHeader(code int) {
 // authentication never reaches this middleware and is never logged as an
 // action — only requests that actually passed admin auth are audited.
 //
-// This project has a single shared admin API key with no per-user
-// identity, so ActorKey is always the fixed label "admin": there is no way
-// to tell which human used the key, and this middleware does not pretend
-// otherwise.
+// Named sessions carry an authenticated immutable account ID. The legacy
+// shared key and anonymous sessions remain the unattributed "admin" actor.
+// Never infer attribution from an untrusted request header or credential.
 func Audit(db *gorm.DB, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
 			next.ServeHTTP(w, r)
 			return
+		}
+		actor:="admin"
+		if principal,ok:=r.Context().Value(adminPrincipalKey{}).(adminPrincipal);ok&&principal.UserID!="" {
+			actor="user:"+principal.UserID
 		}
 		rw := &auditRecordingResponseWriter{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rw, r)
@@ -53,7 +69,7 @@ func Audit(db *gorm.DB, next http.Handler) http.Handler {
 			ID:         randomAuditID(),
 			Action:     r.Method,
 			Resource:   r.URL.Path,
-			ActorKey:   "admin",
+			ActorKey:   actor,
 			StatusCode: rw.status,
 			CreatedAt:  time.Now().Unix(),
 		}
