@@ -81,13 +81,19 @@ Future<void> main() async {
     }));
     await concurrent.ensureSession();
     await concurrent.track('first');
-    final flushing = concurrent.flush();
-    await started.future;
+    final stopReplay = concurrent.startAutoReplay(interval: const Duration(hours: 1));
+    try {
+      await started.future.timeout(const Duration(seconds: 5));
+    } catch (_) {
+      release.complete();
+      stopReplay();
+      rethrow;
+    }
     final nextTrack = concurrent.track('second');
     final nextFlush = concurrent.flush();
     release.complete();
-    check(await flushing == 1, 'first flush count');
     await nextTrack;
+    stopReplay();
     check(await nextFlush == 1, 'second flush count');
     check(jsonEncode(names) == '["first","second"]', 'overlap reordered events');
     check((await concurrent.diagnostics()).queuedEvents == 0, 'pending data');
