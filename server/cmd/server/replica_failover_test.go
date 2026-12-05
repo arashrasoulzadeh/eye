@@ -517,6 +517,19 @@ backend query_nodes
 			if test.session { got=frame.sessionCount }
 			if got==nil || *got!=want { t.Fatalf("live snapshot %s %s: %+v want=%d",r.name,test.mode,frame,want) }
 		}
+		conn,err:=grpc.NewClient(r.grpc,grpc.WithTransportCredentials(insecure.NewCredentials()))
+		if err!=nil { t.Fatal(err) }
+		defer conn.Close()
+		countCtx,stop:=context.WithTimeout(metadata.AppendToOutgoingContext(ctx,
+			"x-admin-key",admin,service.LiveCounterModeKey,service.LiveCounterCommittedMode),5*time.Second)
+		defer stop()
+		stream,err:=eyev1.NewCollectorClient(conn).LiveCounters(countCtx,&eyev1.LiveCountersRequest{TenantId:tenant.ID})
+		if err!=nil { t.Fatal(err) }
+		header,err:=stream.Header()
+		ack:=header.Get(service.LiveCounterAckKey)
+		if err!=nil || len(ack)!=1 || ack[0]!=service.LiveCounterCommittedAck { t.Fatalf("committed gRPC counter acknowledgement: %v %v",header,err) }
+		response,err:=stream.Recv()
+		if err!=nil || response.GetCount()!=want { t.Fatalf("committed gRPC count on %s: %v %v want=%d",r.name,response,err,want) }
 	}
 	var liveCheckpoint string
 	if testLive {
@@ -717,7 +730,7 @@ backend query_nodes
 		erasedStream.Body.Close()
 		assertSnapshots(replacement,0)
 		if count(&model.Event{})!=0 || count(&model.IngestReceipt{})!=0 || count(&model.Session{})!=0 { t.Fatal("session erasure left raw data or receipt identities") }
-		t.Log("LIVE_DURABLE_FAILOVER cross_replica_replay=true proxy_reconnect=true sequence_order=true committed_snapshots=true erasure_reset=true")
+		t.Log("LIVE_DURABLE_FAILOVER cross_replica_replay=true proxy_reconnect=true sequence_order=true committed_snapshots=true grpc_committed_counts=true erasure_reset=true")
 		t.Logf("REDUNDANT_PROXY_FAILOVER terminated_stream=true explicit_reconnect=true replacement_discovered=true persisted=5 receipts=5 elapsed_ms=%d",recovery.Milliseconds())
 		return
 	}

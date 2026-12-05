@@ -2,6 +2,7 @@ package service
 
 import (
 	"strconv"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -26,10 +27,11 @@ type QueryStreamServer struct {
 	// from this same registered server instance — a process can only
 	// register one implementation of the Collector service per gRPC server.
 	Hub *LiveCounterHub
+	LiveCounterPollInterval time.Duration
 }
 
 func (s *QueryStreamServer) LiveCounters(req *eyev1.LiveCountersRequest, stream eyev1.Collector_LiveCountersServer) error {
-	return liveCounters(s.Hub, req, stream)
+	return liveCounters(s.Hub, s.Svc, s.LiveCounterPollInterval, req, stream)
 }
 
 // Query resume metadata uses an exclusive (client_ts, event_id) checkpoint.
