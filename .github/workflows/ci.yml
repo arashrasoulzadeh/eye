@@ -40,8 +40,8 @@ jobs:
             --set server.adminKey=ci-admin \
             --set server.apiKeySalt=ci-salt \
             --set server.replicas=2 \
-            --set dependencies.postgres.enabled=true \
-            --set dependencies.postgres.password=ci-postgres \
+            --set server.existingDatabaseSecret=ci-db \
+            --set server.enablePostgresRLS=true \
             --set server.databaseMigrationMode=external > "$RUNNER_TEMP/eye-helm.yaml"
           python -m pip install PyYAML
           python - <<'PY'
@@ -56,6 +56,9 @@ jobs:
           assert server["readinessProbe"]["timeoutSeconds"] >= 3
           assert server["livenessProbe"]["httpGet"] == {"path": "/healthz", "port": "http"}
           PY
+
+      - name: Validate safe Helm replica rollouts
+        run: python -m unittest discover -s tests/deploy -p test_helm_rollouts.py -v
 
       - name: Validate externally managed authentication secrets
         run: |

@@ -1,0 +1,10 @@
+{{- if gt (int .Values.server.replicas) 1 }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "eye.fullname" . }}-server
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: { app: {{ include "eye.fullname" . }}-server }
+{{- end }}
