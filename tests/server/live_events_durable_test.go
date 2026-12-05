@@ -29,7 +29,7 @@ func TestDurableLiveEventReplayAcrossWorkers(t *testing.T) {
 		if err != nil { t.Fatal(err) }
 		t.Cleanup(func(){ _ = pool.Close() })
 	}
-	if err := writer.AutoMigrate(&model.Event{}, &model.Session{}, &model.PendingStreamEvent{}, &model.IngestReceipt{}, &model.EventBucket{}, &model.AggregateCount{}); err != nil { t.Fatal(err) }
+	if err := writer.AutoMigrate(&model.Event{}, &model.Session{}, &model.PendingStreamEvent{}, &model.IngestReceipt{}, &model.EventBucket{}, &model.AggregateCount{}, &model.LiveCacheRevision{}); err != nil { t.Fatal(err) }
 	for _, s := range []model.Session{{ID:"a",TenantID:"tenant-a",EventCount:5},{ID:"b",TenantID:"tenant-b"}} {
 		if err := writer.Create(&s).Error; err != nil { t.Fatal(err) }
 	}
@@ -98,4 +98,42 @@ func TestDurableLiveEventReplayAcrossWorkers(t *testing.T) {
 	gap, missed := open(baseline.ID)
 	defer gap.Body.Close()
 	if f:=next(missed);f.Kind!="reset-required" || len(f.Events)!=0 { t.Fatalf("expected explicit gap: %+v",f) }
+	gap.Body.Close()
+
+	// An erasure that affects already delivered events must invalidate the
+	// previous checkpoint even when the remaining sequence is contiguous.
+	active, activeFrames := open(page.ID)
+	defer active.Body.Close()
+	if f:=next(activeFrames); f.ID!=page.ID || f.Kind!="" { t.Fatalf("resume baseline: %+v", f) }
+	if err:=writer.Transaction(func(tx *gorm.DB) error {
+		if err:=tx.Where("event_id = ?", "a-2").Delete(&model.Event{}).Error;err!=nil { return err }
+		return tx.Create(&model.LiveCacheRevision{ID:1, Revision:"erasure-1"}).Error
+	});err!=nil { t.Fatal(err) }
+	if f:=next(activeFrames); f.Kind!="reset-required" { t.Fatalf("connected erasure: %+v",f) }
+	active.Body.Close()
+	afterErasure, afterFrames := open(page.ID)
+	defer afterErasure.Body.Close()
+	if f:=next(afterFrames); f.Kind!="reset-required" { t.Fatalf("disconnected erasure: %+v",f) }
+	afterErasure.Body.Close()
+
+	fresh, freshFrames := open("")
+	defer fresh.Body.Close()
+	freshBaseline:=next(freshFrames)
+	if freshBaseline.ID=="" || freshBaseline.ID==page.ID || freshBaseline.Kind!="" { t.Fatalf("new baseline: %+v",freshBaseline) }
+	fresh.Body.Close()
+
+	// A previously scoped checkpoint for a deleted session must deliver a
+	// reset rather than an opaque HTTP error that leaves browser state stale.
+	if err:=writer.Where("id = ?", "a").Delete(&model.Session{}).Error;err!=nil { t.Fatal(err) }
+	deleted, deletedFrames := open(freshBaseline.ID)
+	defer deleted.Body.Close()
+	if f:=next(deletedFrames); f.Kind!="reset-required" || len(f.Events)!=0 { t.Fatalf("deleted session: %+v",f) }
+	deleted.Body.Close()
+
+	req,err:=http.NewRequest("GET",server.URL+"?mode=durable&tenant_id=tenant-a&session_id=a",nil)
+	if err!=nil { t.Fatal(err) }
+	res,err=client.Do(req)
+	if err!=nil { t.Fatal(err) }
+	defer res.Body.Close()
+	if res.StatusCode!=http.StatusNotFound { t.Fatalf("fresh deleted session status: %d",res.StatusCode) }
 }
