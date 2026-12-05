@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import timezone
 from email.utils import parsedate_to_datetime
 from http.client import HTTPException
+import asyncio
 import json
 import sqlite3
 import time
@@ -339,5 +340,36 @@ class EyeClient:
         self._prune_configured()
         return Diagnostics(self.tenant_id, self._meta("session_id"), self.db.execute("SELECT COUNT(*) FROM eye_events").fetchone()[0], int(self._meta("dropped_events") or "0"), int(self._meta("last_flush_at")) if self._meta("last_flush_at") else None, self._meta("last_error") or None, int(self._meta("receipt_not_before_ms") or "0") or None)
 
+    def start_auto_replay(self, interval_ms: int = 5000, on_error=None) -> asyncio.Task:
+        """Replay immediately and periodically on the owning asyncio thread.
+
+        Cancel and await the returned task before closing the client.
+        Flush uses synchronous I/O and can block the event loop.
+        """
+        if type(interval_ms) is not int or not 1000 <= interval_ms <= 3600000:
+            raise ValueError("replay interval must be between 1000 and 3600000 ms")
+        loop = asyncio.get_running_loop()
+        existing = getattr(self, "_replay_task", None)
+        if existing is not None and not existing.done():
+            raise RuntimeError("automatic replay already running")
+
+        async def replay():
+            while True:
+                try:
+                    self.flush()
+                except Exception as error:
+                    if on_error is not None:
+                        try:
+                            on_error(error)
+                        except Exception:
+                            pass
+                await asyncio.sleep(interval_ms / 1000)
+
+        self._replay_task = loop.create_task(replay())
+        return self._replay_task
+
     def close(self) -> None:
+        task = getattr(self, "_replay_task", None)
+        if task is not None and not task.done():
+            task.cancel()
         self.db.close()
