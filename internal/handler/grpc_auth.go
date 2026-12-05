@@ -48,12 +48,13 @@ func AdminGRPCStreamAuth(db *gorm.DB, legacyKey string) grpc.StreamServerInterce
 		var key,token string
 		if len(keys)==1 { key=keys[0] }
 		if len(tokens)==1 { token=tokens[0] }
+		if token!="" { key="" }
 		ctx,cancel:=context.WithTimeout(stream.Context(),adminGRPCAuthTimeout)
 		session,ok:=authenticateAdmin(ctx,db,legacyKey,key,token)
 		cancel()
 		if !ok { return status.Error(codes.Unauthenticated,"admin authentication required") }
 		if session.ID=="" { return next(srv,stream) }
-		sessionCtx,stop:=context.WithDeadline(stream.Context(),time.Unix(session.ExpiresAt,0))
+		sessionCtx,stop:=watchAdminSession(stream.Context(),db,token,session)
 		defer stop()
 		return next(srv,&adminSessionStream{ServerStream:stream,ctx:sessionCtx,db:db,token:token,sessionID:session.ID})
 	}
