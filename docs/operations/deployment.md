@@ -161,3 +161,7 @@ Named OIDC sign-in now requires a verified email claim and successful backend se
 ### Ingestion privacy policy
 
 Compose passes `PII_FIELDS` (comma-separated names) and `PII_DETECTION` to the server. Helm uses `server.piiFields` and `server.piiDetection`; supply comma-separated names as a YAML string rather than an unescaped Helm `--set` list. Raw Kubernetes server manifests expose the same settings and all three session metadata suppression flags. Defaults retain legacy behavior. To suppress canonical user identity, include `user_id` or `userId`; both aliases are redacted before storage. Apply the same settings to every writer, and use an explicit erasure procedure for older data. This policy is suppression, not cryptographic pseudonymization.
+
+### Administrative audit attribution
+
+Authenticated named session mutations record `actor_key=user:<immutable account ID>`; email changes do not change attribution. Shared-key and anonymous sessions remain `admin`, and caller-supplied identity headers cannot assign an audit actor. Earlier records are not backfilled. Audit insertion remains best effort after the response, not a tamper-proof or transactionally coupled compliance log.

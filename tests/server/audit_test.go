@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -92,4 +93,45 @@ func TestAuditMiddlewareDoesNotLogFailedAuth(t *testing.T) {
 	if count != 0 {
 		t.Fatalf("expected a failed-auth request not to be audit-logged, got %d entries", count)
 	}
+}
+
+func TestAuditUsesAuthenticatedImmutableAccountIdentity(t *testing.T) {
+	writer,reader:=adminLifecycleDB(t)
+	if err:=writer.AutoMigrate(&model.AuditLog{});err!=nil {t.Fatal(err)}
+	user:=model.AdminUser{ID:"actor-id",Email:"actor@example.test",Role:"owner",Status:"active"}
+	if err:=writer.Create(&user).Error;err!=nil {t.Fatal(err)}
+	token:=makeAdminSession(t,writer,"named-audit",user.ID,user.Email,time.Now().Add(time.Hour).Unix())
+	anonymous:=makeAdminSession(t,writer,"anonymous-audit","","",time.Now().Add(time.Hour).Unix())
+	inner:=http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		w.WriteHeader(201)
+		w.WriteHeader(500) // net/http sends only the first final status
+	})
+	chain:=handler.AdminWorkspaceAuth(reader,"shared",handler.Audit(reader,inner))
+	for _,tc:=range []struct{token,key,actor string}{
+		{token,"shared","user:actor-id"},
+		{anonymous,"shared","admin"},
+		{"","shared","admin"},
+	} {
+		if err:=writer.Where("1 = 1").Delete(&model.AuditLog{}).Error;err!=nil {t.Fatal(err)}
+		req:=httptest.NewRequest("POST","/tenants",nil)
+		req.Header.Set("x-admin-key",tc.key)
+		req.Header.Set("x-admin-email","forged@example.test")
+		req.Header.Set("x-admin-user-id","forged-id")
+		if tc.token!="" {req.Header.Set("x-admin-session",tc.token)}
+		w:=httptest.NewRecorder()
+		chain.ServeHTTP(w,req)
+		if w.Code!=201 {t.Fatalf("status %d",w.Code)}
+		var entries []model.AuditLog
+		if err:=writer.Find(&entries).Error;err!=nil {t.Fatal(err)}
+		if len(entries)!=1||entries[0].ActorKey!=tc.actor||entries[0].StatusCode!=201 {t.Fatalf("audit actor/status mismatch: %+v",entries)}
+	}
+	// The actor key must remain stable when the display email changes.
+	if err:=writer.Model(&user).Update("email","changed@example.test").Error;err!=nil {t.Fatal(err)}
+	req:=httptest.NewRequest("POST","/tenants",nil)
+	req.Header.Set("x-admin-session",token)
+	w:=httptest.NewRecorder()
+	chain.ServeHTTP(w,req)
+	if w.Code!=201 {t.Fatal("renamed identity authentication failed")}
+	var count int64
+	if err:=writer.Model(&model.AuditLog{}).Where("actor_key = ?","user:actor-id").Count(&count).Error;err!=nil||count!=1 {t.Fatalf("stable actor attribution count %d %v",count,err)}
 }
