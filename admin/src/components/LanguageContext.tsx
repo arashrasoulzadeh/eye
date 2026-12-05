@@ -7,6 +7,11 @@ type LanguageContextValue = { language: Language; setLanguage: (language: Langua
 const LanguageContext = createContext<LanguageContextValue | null>(null);
 const STORAGE_KEY = "eye.admin.language";
 const TRANSLATIONS: Record<string, string> = {
+  "Connecting to durable events": "در حال اتصال به جریان پایدار رویدادها",
+  "Reconciling event history": "در حال همگام‌سازی تاریخچه رویدادها",
+  "Durable event stream live": "جریان پایدار رویدادها فعال است",
+  "Event stream disconnected; reconnecting": "جریان رویدادها قطع شده؛ در حال اتصال مجدد",
+  "Event checkpoint expired; reloading history": "نشانگر رویداد منقضی شده؛ در حال بارگیری مجدد تاریخچه",
   "Committed event count": "تعداد رویدادهای ثبت‌شده",
   "Counter live": "زنده",
   "Counter disconnected": "قطع اتصال",
