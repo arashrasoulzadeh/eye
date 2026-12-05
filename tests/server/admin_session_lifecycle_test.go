@@ -1,0 +1,150 @@
+package test
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/arashrasoulzadeh/eye/internal/handler"
+	"github.com/arashrasoulzadeh/eye/internal/model"
+	"github.com/arashrasoulzadeh/eye/internal/service"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+)
+
+func adminLifecycleDB(t *testing.T) (*gorm.DB,*gorm.DB) {
+	t.Helper()
+	path:=filepath.Join(t.TempDir(),"admin.db")
+	writer,err:=gorm.Open(sqlite.Open(path),&gorm.Config{})
+	if err!=nil { t.Fatal(err) }
+	reader,err:=gorm.Open(sqlite.Open(path),&gorm.Config{})
+	if err!=nil { t.Fatal(err) }
+	for _,db:=range []*gorm.DB{writer,reader} {
+		pool,err:=db.DB()
+		if err!=nil { t.Fatal(err) }
+		pool.SetMaxOpenConns(1)
+		t.Cleanup(func(){ _=pool.Close() })
+	}
+	if err:=writer.AutoMigrate(&model.AdminUser{},&model.AdminSession{});err!=nil { t.Fatal(err) }
+	return writer,reader
+}
+
+func makeAdminSession(t *testing.T, db *gorm.DB, id,user,email string,expires int64) string {
+	t.Helper()
+	token:="fixture-token-"+id
+	hash:=sha256.Sum256([]byte(token))
+	session:=model.AdminSession{ID:id,UserID:user,Email:email,TokenHash:hex.EncodeToString(hash[:]),ExpiresAt:expires}
+	if err:=db.Create(&session).Error;err!=nil { t.Fatal(err) }
+	return token
+}
+
+func TestAdminSessionIdentityCannotBeForgedOrReused(t *testing.T) {
+	writer,reader:=adminLifecycleDB(t)
+	user:=model.AdminUser{ID:"viewer-id",Email:"viewer@example.test",Status:"active",Role:"viewer"}
+	if err:=writer.Create(&user).Error;err!=nil { t.Fatal(err) }
+	if err:=writer.Create(&model.AdminUser{ID:"owner-id",Email:"owner@example.test",Status:"active",Role:"owner"}).Error;err!=nil { t.Fatal(err) }
+	expires:=time.Now().Add(time.Hour).Unix()
+	named:=makeAdminSession(t,writer,"named",user.ID,user.Email,expires)
+	anonymous:=makeAdminSession(t,writer,"anonymous","","",expires)
+	legacy:=makeAdminSession(t,writer,"legacy","",user.Email,expires)
+	orphan:=makeAdminSession(t,writer,"orphan","missing","",expires)
+	resolve:=func(email string)(string,bool) {
+		var u model.AdminUser
+		err:=reader.Where("email = ? AND status = ?",email,"active").First(&u).Error
+		return u.Role,err==nil
+	}
+	read:=handler.AdminSessionAuth(reader,"shared",http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		w.Header().Set("identity",r.Header.Get("x-admin-email"))
+		w.WriteHeader(204)
+	}))
+	privileged:=handler.AdminSessionRoleAuth(reader,"shared",resolve,[]string{"owner"},http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){w.WriteHeader(204)}))
+	request:=func(h http.Handler,token,key,email string,want int) *httptest.ResponseRecorder {
+		t.Helper()
+		r:=httptest.NewRequest("GET","/query",nil)
+		if token!="" { r.Header.Set("x-admin-session",token) }
+		if key!="" { r.Header.Set("x-admin-key",key) }
+		if email!="" { r.Header.Set("x-admin-email",email) }
+		w:=httptest.NewRecorder()
+		h.ServeHTTP(w,r)
+		if w.Code!=want { t.Fatalf("status %d want %d",w.Code,want) }
+		return w
+	}
+	if w:=request(read,named,"","owner@example.test",204);w.Header().Get("identity")!=user.Email { t.Fatal("spoofed session identity") }
+	request(privileged,named,"","owner@example.test",403)
+	request(privileged,legacy,"","owner@example.test",403)
+	request(read,orphan,"","",401)
+	if w:=request(read,anonymous,"","owner@example.test",204);w.Header().Get("identity")!="" { t.Fatal("anonymous session accepted client identity") }
+	if w:=request(read,"","shared","owner@example.test",204);w.Header().Get("identity")!="" { t.Fatal("shared key accepted client identity") }
+	request(privileged,anonymous,"","",204)
+	request(privileged,"","shared","",204)
+	if err:=writer.Model(&user).Update("email","changed@example.test").Error;err!=nil { t.Fatal(err) }
+	if w:=request(read,named,"","",204);w.Header().Get("identity")!="changed@example.test" { t.Fatal("did not resolve current account") }
+	request(read,legacy,"","",401)
+	if err:=writer.Model(&user).Update("status","suspended").Error;err!=nil { t.Fatal(err) }
+	request(read,named,"","",401)
+	if err:=writer.Model(&user).Update("status","active").Error;err!=nil { t.Fatal(err) }
+	if err:=writer.Delete(&user).Error;err!=nil { t.Fatal(err) }
+	request(read,named,"","",401)
+}
+
+func TestAdminSSEStopsOnRemoteRevocationAndExpiry(t *testing.T) {
+	writer,reader:=adminLifecycleDB(t)
+	hub:=service.NewLiveCounterHub()
+	hub.Increment("tenant-a")
+	h:=handler.AdminSessionAuth(reader,"shared",&handler.LiveCountersHandler{Hub:hub})
+	srv:=httptest.NewServer(h)
+	defer srv.Close()
+	client:=&http.Client{Timeout:8*time.Second}
+	for _,action:=range []string{"revoke","suspend","expire"} {
+		t.Run(action,func(t *testing.T){
+			user:=model.AdminUser{ID:action,Email:action+"@example.test",Role:"admin",Status:"active"}
+			if err:=writer.Create(&user).Error;err!=nil { t.Fatal(err) }
+			expiry:=time.Now().Add(time.Hour).Unix()
+			if action=="expire" { expiry=time.Now().Add(3*time.Second).Unix() }
+			token:=makeAdminSession(t,writer,"session-"+action,user.ID,user.Email,expiry)
+			req,err:=http.NewRequestWithContext(context.Background(),"GET",srv.URL+"/live-counters?tenant_id=tenant-a",nil)
+			if err!=nil { t.Fatal(err) }
+			req.Header.Set("x-admin-session",token)
+			resp,err:=client.Do(req)
+			if err!=nil { t.Fatal(err) }
+			defer resp.Body.Close()
+			if resp.StatusCode!=200 { t.Fatalf("stream status %d",resp.StatusCode) }
+			scanner:=bufio.NewScanner(resp.Body)
+			if !scanner.Scan() || !strings.HasPrefix(scanner.Text(),"data: ") { t.Fatalf("initial stream frame: %s",scanner.Text()) }
+			switch action {
+			case "revoke":
+				if err:=handler.RevokeAdminSession(writer,token);err!=nil { t.Fatal(err) }
+			case "suspend":
+				if err:=writer.Model(&user).Update("status","suspended").Error;err!=nil { t.Fatal(err) }
+			case "expire":
+				time.Sleep(time.Until(time.Unix(expiry,0))+50*time.Millisecond)
+			}
+			// A notification after invalidation must never leak the next count,
+			// even before the idle revocation poll has fired.
+			hub.Increment("tenant-a")
+			for scanner.Scan() {
+				if strings.HasPrefix(scanner.Text(),"data: ") { t.Fatalf("invalidated stream emitted %s",scanner.Text()) }
+			}
+			if err:=scanner.Err();err!=nil { t.Fatalf("stream failed to close promptly: %v",err) }
+		})
+	}
+	// Idle streams must close even when the hub produces no updates.
+	token:=makeAdminSession(t,writer,"idle","","",time.Now().Add(time.Hour).Unix())
+	r,_:=http.NewRequest("GET",fmt.Sprintf("%s/live-counters?tenant_id=tenant-a",srv.URL),nil)
+	r.Header.Set("x-admin-session",token)
+	res,err:=client.Do(r)
+	if err!=nil { t.Fatal(err) }
+	defer res.Body.Close()
+	if err:=handler.RevokeAdminSession(writer,token);err!=nil { t.Fatal(err) }
+	scanner:=bufio.NewScanner(res.Body)
+	for scanner.Scan() {}
+	if err:=scanner.Err();err!=nil { t.Fatalf("idle revoked stream remained open: %v",err) }
+}
