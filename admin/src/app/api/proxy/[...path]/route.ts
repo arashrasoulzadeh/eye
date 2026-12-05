@@ -9,7 +9,7 @@ async function forward(req: NextRequest, path: string[]) {
   const key = jar.get("admin_key")?.value;
   const session = jar.get("admin_session")?.value;
   const email = jar.get("admin_email")?.value;
-  if (!key && !session) {
+  if ((!key && !session) || (email && !session)) {
     return NextResponse.json({ error: "not authenticated" }, { status: 401 });
   }
 
@@ -17,7 +17,7 @@ async function forward(req: NextRequest, path: string[]) {
   const url = `${BACKEND}/${path.join("/")}${search}`;
   const init: RequestInit = {
     method: req.method,
-    headers: { ...(key && !session ? { "x-admin-key": key } : {}), ...(session ? { "x-admin-session": session } : {}), ...(email ? { "x-admin-email": email } : {}), "content-type": "application/json" },
+    headers: { ...(key && !session ? { "x-admin-key": key } : {}), ...(session ? { "x-admin-session": session } : {}), "content-type": "application/json" },
   };
   if (req.method !== "GET" && req.method !== "DELETE" && req.method !== "HEAD") {
     init.body = await req.text();

@@ -52,6 +52,7 @@ func (h *LiveSessionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer unsubscribe()
 
 	send := func(sess *model.Session) bool {
+		if !liveAdminAllowed(r.Context()) { return false }
 		b, _ := json.Marshal(map[string]any{
 			"event_count": sess.EventCount,
 			"last_seen":   sess.LastSeen,
@@ -142,6 +143,7 @@ func (h *LiveSessionHandler) serveCommitted(w http.ResponseWriter, r *http.Reque
 
 	controller := http.NewResponseController(w)
 	write := func(message string) bool {
+		if !liveAdminAllowed(ctx) { return false }
 		err := controller.SetWriteDeadline(time.Now().Add(5*time.Second))
 		if err != nil && !errors.Is(err, http.ErrNotSupported) {
 			return false

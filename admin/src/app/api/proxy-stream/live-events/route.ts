@@ -7,7 +7,7 @@ export async function GET(req: NextRequest) {
   const jar = await cookies();
   const key = jar.get("admin_key")?.value;
   const session = jar.get("admin_session")?.value;
-  if (!key && !session) {
+  if ((!key && !session) || (jar.get("admin_email")?.value && !session)) {
     return NextResponse.json({ error: "not authenticated" }, { status: 401 });
   }
   const durable = req.nextUrl.searchParams.get("mode") === "durable";

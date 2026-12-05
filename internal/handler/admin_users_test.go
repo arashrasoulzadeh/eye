@@ -18,7 +18,7 @@ func TestAdminUsersHandlerCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.AdminUser{}); err != nil {
+	if err := db.AutoMigrate(&model.AdminUser{},&model.AdminSession{}); err != nil {
 		t.Fatal(err)
 	}
 	h := &AdminUsersHandler{DB: db}

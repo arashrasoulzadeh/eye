@@ -53,6 +53,7 @@ func (h *LiveEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	from, _ := strconv.ParseInt(r.URL.Query().Get("from_ts"), 10, 64)
 	to, _ := strconv.ParseInt(r.URL.Query().Get("to_ts"), 10, 64)
 	send := func(events []*model.Event) bool {
+		if !liveAdminAllowed(r.Context()) { return false }
 		rows := make([]model.Event, 0, len(events))
 		for _, event := range events {
 			if event != nil && (tenant == "" || event.TenantID == tenant) && (from == 0 || event.ClientTS >= from) && (to == 0 || event.ClientTS <= to) {
