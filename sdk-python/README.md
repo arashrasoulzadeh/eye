@@ -48,3 +48,8 @@ Session, admission and receipt requests do not follow redirects. Configure the f
 ### تغییر مسیر HTTP
 
 درخواست‌های نشست، پذیرش و رسید تغییر مسیر را دنبال نمی‌کنند. نشانی نهایی API با طرح HTTPS را مستقیم تنظیم کنید. خطای تغییر مسیر داده تأییدنشده را حذف نمی‌کند. SDK از opener مستقل urllib با مهلت سوکت ده ثانیه استفاده می‌کند و سیاست سراسری تغییر مسیر را عوض نمی‌کند.
+
+
+### Automatic replay in asyncio applications
+
+Inside a running event loop, call `task = client.start_auto_replay(5000, on_error=print)` to flush persisted events immediately and retry periodically. Enable `receipt_aware_flush=True` for selective receipt reconciliation. Cancel and await the task (handling `asyncio.CancelledError`) before closing the client. The loop uses the client's owning thread to preserve SQLite thread affinity; synchronous HTTP calls can block the event loop. This is not a background-thread or multi-process delivery guarantee. Use a single client per queue.
