@@ -47,6 +47,7 @@ func (h *LiveCountersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	defer unsubscribe()
 
 	send := func(count int64) bool {
+		if !liveAdminAllowed(r.Context()) { return false }
 		b, _ := json.Marshal(map[string]int64{"count": count})
 		if _, err := fmt.Fprintf(w, "data: %s\n\n", b); err != nil {
 			return false
@@ -102,6 +103,7 @@ func (h *LiveCountersHandler) serveCommittedCount(w http.ResponseWriter, r *http
 	w.Header().Set("X-Eye-Live-Mode", "committed-count-v1")
 	controller := http.NewResponseController(w)
 	write := func(message string) bool {
+		if !liveAdminAllowed(ctx) { return false }
 		err := controller.SetWriteDeadline(time.Now().Add(5*time.Second))
 		if err != nil && !errors.Is(err, http.ErrNotSupported) { return false }
 		if _, err := fmt.Fprint(w, message); err != nil { return false }
