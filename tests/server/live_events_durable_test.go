@@ -44,9 +44,9 @@ func TestDurableLiveEventReplayAcrossWorkers(t *testing.T) {
 	server := httptest.NewServer(&handler.LiveEventsHandler{DB:reader, PollInterval:20*time.Millisecond})
 	defer server.Close()
 	client := &http.Client{Timeout:5*time.Second}
-	open := func(cursor string) (*http.Response,*bufio.Scanner) {
+	openWithFilter := func(cursor, filter string) (*http.Response,*bufio.Scanner) {
 		t.Helper()
-		req, err := http.NewRequest("GET",server.URL+"?mode=durable&tenant_id=tenant-a&session_id=a",nil)
+		req, err := http.NewRequest("GET",server.URL+"?mode=durable&tenant_id=tenant-a&session_id=a"+filter,nil)
 		if err != nil { t.Fatal(err) }
 		if cursor != "" { req.Header.Set("Last-Event-ID",cursor) }
 		res,err := client.Do(req)
@@ -56,6 +56,7 @@ func TestDurableLiveEventReplayAcrossWorkers(t *testing.T) {
 		t.Cleanup(func(){ _ = res.Body.Close() })
 		return res,bufio.NewScanner(res.Body)
 	}
+	open := func(cursor string) (*http.Response,*bufio.Scanner) { return openWithFilter(cursor,"") }
 	type frame struct { ID,Kind,Reason string; Events []model.Event }
 	next := func(scanner *bufio.Scanner) frame {
 		t.Helper()
@@ -88,6 +89,10 @@ func TestDurableLiveEventReplayAcrossWorkers(t *testing.T) {
 	defer legacy.Body.Close()
 	if f:=next(legacyFrames);f.Kind!="reset-required" || f.Reason!="checkpoint_unavailable" { t.Fatalf("legacy checkpoint: %+v",f) }
 	legacy.Body.Close()
+	filtered, filteredInitial := openWithFilter("","&from_ts=1500")
+	defer filtered.Body.Close()
+	filteredBaseline:=next(filteredInitial)
+	filtered.Body.Close()
 
 	// Backdated client timestamps and unrelated tenants cannot change
 	// durable publication order or cause missed notifications.
@@ -102,6 +107,21 @@ func TestDurableLiveEventReplayAcrossWorkers(t *testing.T) {
 	if err:=reader.Where("tenant_id = ?", "tenant-a").Order("live_sequence").Find(&rows).Error;err!=nil { t.Fatal(err) }
 	if len(rows)!=2 || rows[0].LiveSequence!=6 || rows[1].LiveSequence!=7 { t.Fatalf("persisted sequence: %+v",rows) }
 	res.Body.Close()
+	filteredReplay,filteredFrames:=openWithFilter(filteredBaseline.ID,"&from_ts=1500")
+	defer filteredReplay.Body.Close()
+	filteredPage:=next(filteredFrames)
+	if len(filteredPage.Events)!=1 || filteredPage.Events[0].EventID!="a-1" || filteredPage.ID==filteredBaseline.ID { t.Fatalf("filtered replay: %+v",filteredPage) }
+	filteredReplay.Body.Close()
+	for _, suffix := range []string{"&from_ts=1000","&to_ts=2000","&tenant_id=tenant-b"} {
+		req,err:=http.NewRequest("GET",server.URL+"?mode=durable&tenant_id=tenant-a&session_id=a"+suffix,nil)
+		if err!=nil { t.Fatal(err) }
+		if suffix=="&tenant_id=tenant-b" { req.URL.RawQuery="mode=durable&tenant_id=tenant-b&session_id=a&from_ts=1500" }
+		req.Header.Set("Last-Event-ID",filteredPage.ID)
+		response,err:=client.Do(req)
+		if err!=nil { t.Fatal(err) }
+		response.Body.Close()
+		if response.StatusCode!=http.StatusBadRequest { t.Fatalf("changed checkpoint scope %s: %d",suffix,response.StatusCode) }
+	}
 
 	// Expired or erased events must never be silently skipped on resume.
 	if err:=writer.Where("event_id = ?", "a-1").Delete(&model.Event{}).Error;err!=nil { t.Fatal(err) }
