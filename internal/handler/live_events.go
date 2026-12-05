@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"time"
+
+	"gorm.io/gorm"
 
 	"github.com/arashrasoulzadeh/eye/internal/model"
 	"github.com/arashrasoulzadeh/eye/internal/service"
@@ -16,6 +19,8 @@ import (
 // subsequent ingested event for that session, until the client disconnects.
 type LiveEventsHandler struct {
 	Hub          *service.LiveSessionHub
+	DB           *gorm.DB
+	PollInterval time.Duration
 	Intelligence *service.UserIntelligenceService
 }
 
@@ -23,6 +28,11 @@ func (h *LiveEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	sessionID := r.URL.Query().Get("session_id")
 	if sessionID == "" {
 		http.Error(w, "session_id is required", http.StatusBadRequest)
+		return
+	}
+
+	if r.URL.Query().Get("mode") == "durable" {
+		h.serveDurableEvents(w,r,sessionID)
 		return
 	}
 
