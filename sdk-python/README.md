@@ -17,13 +17,13 @@ finally:
 
 Use a dedicated queue path in an existing private directory for each endpoint and tenant, with one active writer. New queues record endpoint and tenant but do not store the API key. A nonempty older queue lacking ownership metadata is rejected in receipt-aware mode; drain it with its original configuration or explicitly clear it before opting in. Do not copy a queue between tenants.
 
-The opt-in path uses at most 100 events from one session per admission, recognizes exact accepted/rejected counts, and looks up receipts after partial or ambiguous admission. Only confirmed IDs are deleted. An unresolved batch raises an error and remains in SQLite for a later flush, including after process restart. Use caller-controlled retry scheduling; the SDK currently has per-request socket timeouts but not automatic backoff or a total flush deadline. Receipt membership is not proof of materialization or payload equality. Queue count limits may evict oldest data. No delivery guarantee, byte/age quota, encryption, or multi-process locking is added.
+The opt-in path uses at most 100 events from one session per admission, recognizes exact accepted/rejected counts, and looks up receipts after partial or ambiguous admission. Only confirmed IDs are deleted. An unresolved batch raises an error and remains in SQLite for a later flush, including after process restart. Use caller-controlled scheduling or opt into `start_auto_replay`; the SDK has per-request socket timeouts but not a total flush deadline. Receipt membership is not proof of materialization or payload equality. Queue count limits may evict oldest data. Optional byte/age limits are described below. There is no delivery guarantee, storage encryption, or multi-process locking.
 
 `client.clear_queue()` deletes queued events, the cached session, and diagnostics from the local database while retaining queue ownership. It does not erase server-side data, filesystem remnants or backups.
 
 ## فارسی
 
-رفتار پیش‌فرض تخلیه صف SQLite تغییر نکرده است. برای سروری که مسیر `POST /ingest/receipts` دارد، گزینه `receipt_aware_flush=True` را فعال کنید. هر درخواست حداکثر ۱۰۰ رویداد یک نشست دارد؛ فقط شناسه‌های تأییدشده حذف می‌شوند. در پذیرش ناقص یا مبهم، رسید بررسی می‌شود و رویدادهای باقی‌مانده حتی پس از راه‌اندازی مجدد برای تخلیه بعدی حفظ می‌شوند. در صورت خطا، فراخواننده زمان تلاش بعدی را تعیین می‌کند؛ تأخیر خودکار و مهلت کلی تخلیه هنوز وجود ندارد. رسید تضمین ثبت نهایی یا برابری محتوا نیست.
+رفتار پیش‌فرض تخلیه صف SQLite تغییر نکرده است. برای سروری که مسیر `POST /ingest/receipts` دارد، گزینه `receipt_aware_flush=True` را فعال کنید. هر درخواست حداکثر ۱۰۰ رویداد یک نشست دارد؛ فقط شناسه‌های تأییدشده حذف می‌شوند. در پذیرش ناقص یا مبهم، رسید بررسی می‌شود و رویدادهای باقی‌مانده حتی پس از راه‌اندازی مجدد برای تخلیه بعدی حفظ می‌شوند. در صورت خطا، فراخواننده زمان تلاش بعدی را تعیین می‌کند؛ مهلت کلی تخلیه وجود ندارد؛ بازپخش اختیاری در بخش پایانی توضیح داده شده است. رسید تضمین ثبت نهایی یا برابری محتوا نیست.
 
 برای هر تنانت و endpoint از مسیر خصوصی جداگانه با یک نویسنده فعال استفاده کنید. صف جدید به تنانت و endpoint متصل است و کلید API را ذخیره نمی‌کند. صف قدیمیِ دارای داده بدون اطلاعات مالکیت باید ابتدا با تنظیمات اصلی تخلیه یا صریحاً پاک شود. محدودیت تعداد صف ممکن است قدیمی‌ترین داده را حذف کند؛ محدودیت بایت و سن، رمزنگاری و تضمین تحویل اضافه نشده‌اند.
 
@@ -33,7 +33,7 @@ The opt-in path uses at most 100 events from one session per admission, recogniz
 
 Set `max_queue_bytes` (serialized UTF-8 event-array bytes, not SQLite file size) and `max_event_age_ms` to enforce optional byte and age limits. Defaults are unset, so the existing count-only policy is unchanged. Oversized new events are counted as dropped without evicting existing fitting events. Oldest events can be evicted to satisfy the bounds. Expiry is enforced on track, diagnostics and flush, including between receipt chunks; there is no background timer. Deleting rows does not necessarily shrink the SQLite file or erase free pages and backups.
 
-Receipt-aware mode persists valid transient Retry-After deadlines (delta seconds capped at 24 hours, or HTTP-date). Receipt lookup may still run to reconcile the current admission. Later admissions respect the saved deadline, including after process restart, and raise `ReceiptRetryDeferredError` with `not_before_ms`. The caller controls manual or scheduled retries; no automatic retry scheduler is introduced.
+Receipt-aware mode persists valid transient Retry-After deadlines (delta seconds capped at 24 hours, or HTTP-date). Receipt lookup may still run to reconcile the current admission. Later admissions respect the saved deadline, including after process restart, and raise `ReceiptRetryDeferredError` with `not_before_ms`. The caller controls manual or scheduled retries, including the optional `start_auto_replay` loop.
 
 ## محدودیت اختیاری صف و فشار برگشتی
 
