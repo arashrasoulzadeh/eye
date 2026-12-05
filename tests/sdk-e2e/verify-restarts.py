@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import sqlite3
 import time
 from urllib import request
 from urllib.error import HTTPError
@@ -24,6 +25,7 @@ def post(route, token, body):
         with error:
             return error.code, None
 
+fixtures = []
 for path in map(Path, sys.argv[1:]):
     original = json.loads(path.read_text())
     session = original[0]["session_id"]
@@ -50,4 +52,54 @@ for path in map(Path, sys.argv[1:]):
             break
         assert time.monotonic() < deadline, "confirmed events never materialized"
         time.sleep(0.1)
+    fixtures.append((path, original, ids, expected, session))
     print(path.name + ": real API restart, isolation and materialization passed")
+
+
+# Age only the SDK-generated receipts in a CI-owned disposable database.
+# The running API's actual receipt-retention worker must remove them; a
+# missing receipt alone is not proof that the original event was rejected.
+if os.environ.get("EYE_TEST_SDK_RECEIPT_EXPIRY") == "1":
+    db_path = Path(os.environ["DB_PATH"]).resolve(strict=True)
+    root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+    assert os.environ.get("GITHUB_ACTIONS") == "true"
+    assert os.environ.get("DB_DRIVER") == "sqlite"
+    assert base in ("http://127.0.0.1:18080", "http://127.0.0.1:18081")
+    assert db_path.parent.parent == root and db_path.name == "eye.db"
+    assert db_path.parent.name.startswith(("eye-sdk.", "eye-native-sdk."))
+    assert fixtures and all(path.resolve().parent == db_path.parent for path, *_ in fixtures)
+    with sqlite3.connect(db_path, timeout=10) as db:
+        for path, original, ids, expected, session in fixtures:
+            placeholders = ",".join("?" for _ in expected)
+            assert db.execute(
+                f"SELECT count(*) FROM pending_stream_events WHERE event_id IN ({placeholders})", expected
+            ).fetchone()[0] == 0, "events must be fully materialized before expiry"
+            assert db.execute(
+                f"UPDATE ingest_receipts SET accepted_at = ? WHERE tenant_id = ? AND session_id = ? AND event_id IN ({placeholders})",
+                ("2000-01-01 00:00:00+00:00", tenant, session, *expected)
+            ).rowcount == len(expected), "fixture receipt aging failed"
+    # The retention worker runs every ten seconds. Observe the actual HTTP
+    # response rather than sleeping for a guessed cleanup duration.
+    deadline = time.monotonic() + 35
+    for path, original, ids, expected, session in fixtures:
+        while True:
+            status, receipts = post("/ingest/receipts", key, {"events": ids})
+            assert status == 200 and isinstance(receipts.get("admitted_event_ids"), list)
+            if receipts == {"admitted_event_ids": []}:
+                break
+            assert set(receipts["admitted_event_ids"]).issubset(expected)
+            assert time.monotonic() < deadline, "expired receipt remained visible"
+            time.sleep(0.5)
+        status, counts = post("/ingest", key, {"events": original})
+        assert status == 200 and counts == {"accepted": 0, "rejected": len(original)}, (path, status, counts)
+        assert post("/ingest/receipts", key, {"events": ids}) == (200, {"admitted_event_ids": []})
+        with sqlite3.connect(db_path, timeout=10) as db:
+            placeholders = ",".join("?" for _ in expected)
+            assert db.execute(
+                f"SELECT count(*) FROM events WHERE tenant_id = ? AND session_id = ? AND event_id IN ({placeholders})",
+                (tenant, session, *expected)
+            ).fetchone()[0] == len(expected), "duplicate or missing retained event after receipt expiry"
+            assert db.execute(
+                f"SELECT count(*) FROM pending_stream_events WHERE event_id IN ({placeholders})", expected
+            ).fetchone()[0] == 0, "duplicate was queued after expiry"
+        print(path.name + ": real receipt expiry, retained-event deduplication and empty lookup passed")

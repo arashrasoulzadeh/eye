@@ -49,7 +49,7 @@ jobs:
             node "$RUNNER_TEMP/eye-rn-restart.mjs" second "$EYE_SDK_E2E_WORK"
             (cd sdk-flutter && dart run test/real_api_restart.dart first "$EYE_SDK_E2E_WORK")
             (cd sdk-flutter && dart run test/real_api_restart.dart second "$EYE_SDK_E2E_WORK")
-            python3 tests/sdk-e2e/verify-restarts.py "$EYE_SDK_E2E_WORK/react-native-original.json" "$EYE_SDK_E2E_WORK/flutter-original.json"
+            EYE_TEST_SDK_RECEIPT_EXPIRY=1 python3 tests/sdk-e2e/verify-restarts.py "$EYE_SDK_E2E_WORK/react-native-original.json" "$EYE_SDK_E2E_WORK/flutter-original.json"
           '
 
   android-restart:
@@ -78,7 +78,7 @@ jobs:
             for phase in first second; do
               (cd sdk-android && EYE_ANDROID_E2E_PHASE="$phase" gradle --no-daemon --rerun-tasks :eye:testDebugUnitTest --tests ir.meetarash.eye.RealApiRestartTest)
             done
-            python3 tests/sdk-e2e/verify-restarts.py "$EYE_SDK_E2E_WORK/android-original.json"
+            EYE_TEST_SDK_RECEIPT_EXPIRY=1 python3 tests/sdk-e2e/verify-restarts.py "$EYE_SDK_E2E_WORK/android-original.json"
           '
 
   swift-restart:
@@ -98,5 +98,5 @@ jobs:
             for phase in first second; do
               (cd sdk-swift && EYE_SWIFT_E2E_PHASE="$phase" swift test --filter RealAPIRestartTests.testDurableReceiptActualAPIProcessRestart)
             done
-            python3 tests/sdk-e2e/verify-restarts.py "$EYE_SDK_E2E_WORK/swift-original.json"
+            EYE_TEST_SDK_RECEIPT_EXPIRY=1 python3 tests/sdk-e2e/verify-restarts.py "$EYE_SDK_E2E_WORK/swift-original.json"
           '
