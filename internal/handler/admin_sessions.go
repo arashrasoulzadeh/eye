@@ -37,22 +37,40 @@ func authenticateAdmin(ctx context.Context, db *gorm.DB, legacyKey, key, token s
 	if token == "" || db == nil { return session,false }
 	hash := sha256.Sum256([]byte(token))
 	err := db.WithContext(ctx).Where("token_hash = ? AND revoked_at = 0 AND expires_at > ?", hex.EncodeToString(hash[:]), time.Now().Unix()).First(&session).Error
-	return session,err == nil
+	if err != nil { return session,false }
+	if session.UserID != "" || session.Email != "" {
+		var user model.AdminUser
+		query := db.WithContext(ctx).Where("status = ?", "active")
+		if session.UserID != "" { query=query.Where("id = ?",session.UserID) } else { query=query.Where("email = ?",session.Email) }
+		if err:=query.First(&user).Error;err!=nil || user.Email=="" { return session,false }
+		session.Email=user.Email
+	}
+	return session,true
 }
 
 // AdminSessionAuth accepts a durable revocable session, with the configured
 // shared key retained as a migration fallback for existing deployments.
 func AdminSessionAuth(db *gorm.DB, legacyKey string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		session,ok:=authenticateAdmin(r.Context(),db,legacyKey,r.Header.Get("x-admin-key"),r.Header.Get("x-admin-session"))
+		keys,tokens:=r.Header.Values("x-admin-key"),r.Header.Values("x-admin-session")
+		if len(keys)>1 || len(tokens)>1 { http.Error(w,"unauthorized",http.StatusUnauthorized);return }
+		key,token:=r.Header.Get("x-admin-key"),r.Header.Get("x-admin-session")
+		if token!="" { key="" }
+		ctx,cancel:=context.WithTimeout(r.Context(),2*time.Second)
+		session,ok:=authenticateAdmin(ctx,db,legacyKey,key,token)
+		cancel()
 		if !ok {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		if session.Email != "" {
-			r.Header.Set("x-admin-email", session.Email)
+		r.Header.Del("x-admin-email")
+		if session.Email != "" { r.Header.Set("x-admin-email",session.Email) }
+		if session.ID!="" && isAdminLivePath(r.URL.Path) {
+			ctx,stop:=watchAdminSession(r.Context(),db,token,session)
+			defer stop()
+			r=r.WithContext(ctx)
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w,r)
 	})
 }
 
