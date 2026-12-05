@@ -74,8 +74,10 @@ func TestReplayHandlerDurableAdmissionPreservesQuotaAndLiveSequence(t *testing.T
 	}
 	first:=post("operation-one")
 	if first.Replayed!=1 || first.Rejected!=0 || first.OperationID!="operation-one" { t.Fatalf("admission: %+v",first) }
+	if err:=db.Model(&model.Tenant{}).Where("id = ?","t1").Update("monthly_event_limit",10).Error;err!=nil { t.Fatal(err) }
 	second:=post("operation-one")
 	if second.Replayed!=0 || second.Rejected!=1 { t.Fatalf("pending duplicate: %+v",second) }
+	if err:=db.Model(&model.Tenant{}).Where("id = ?","t1").Update("monthly_event_limit",2).Error;err!=nil { t.Fatal(err) }
 	limited:=post("operation-two")
 	if limited.Replayed!=0 || limited.Rejected!=1 { t.Fatalf("pending quota bypass: %+v",limited) }
 	var n int64
@@ -86,6 +88,7 @@ func TestReplayHandlerDurableAdmissionPreservesQuotaAndLiveSequence(t *testing.T
 	if len(rows)!=2 || rows[0].LiveSequence!=1 || rows[1].LiveSequence!=2 || rows[1].Source!="replay" || rows[1].EventID=="original" || rows[1].ClientTS!=1000 {
 		t.Fatalf("durable replay rows: %+v",rows)
 	}
+	if err:=db.Model(&model.Tenant{}).Where("id = ?","t1").Update("monthly_event_limit",10).Error;err!=nil { t.Fatal(err) }
 	if result:=post("operation-one");result.Replayed!=0 || result.Rejected!=1 { t.Fatalf("committed duplicate: %+v",result) }
 	if err:=db.Model(&model.Event{}).Where("tenant_id = ?","t2").Count(&n).Error;err!=nil || n!=1 { t.Fatalf("foreign tenant changed: %d %v",n,err) }
 	if err:=db.Model(&model.IngestReceipt{}).Where("tenant_id = ?","t1").Count(&n).Error;err!=nil || n!=2 { t.Fatalf("receipt count: %d %v",n,err) }
