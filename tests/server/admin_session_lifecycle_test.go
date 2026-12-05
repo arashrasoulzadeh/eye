@@ -148,3 +148,31 @@ func TestAdminSSEStopsOnRemoteRevocationAndExpiry(t *testing.T) {
 	for scanner.Scan() {}
 	if err:=scanner.Err();err!=nil { t.Fatalf("idle revoked stream remained open: %v",err) }
 }
+
+func TestAccountSuspensionPermanentlyRevokesExistingSession(t *testing.T) {
+	writer,reader:=adminLifecycleDB(t)
+	user:=model.AdminUser{ID:"u",Email:"u@example.test",Status:"active",Role:"admin"}
+	if err:=writer.Create(&user).Error;err!=nil { t.Fatal(err) }
+	token:=makeAdminSession(t,writer,"s",user.ID,user.Email,time.Now().Add(time.Hour).Unix())
+	h:=&handler.AdminUsersHandler{DB:writer}
+	for _,state:=range []string{"suspended","active"} {
+		rec:=httptest.NewRecorder()
+		body:=fmt.Sprintf(`{"email":"u@example.test","name":"U","role":"admin","status":%q}`,state)
+		h.ServeHTTP(rec,httptest.NewRequest("PUT","/admin-users/u",strings.NewReader(body)))
+		if rec.Code!=200 { t.Fatalf("account update %s: %d %s",state,rec.Code,rec.Body.String()) }
+	}
+	read:=handler.AdminSessionAuth(reader,"shared",http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){t.Error("reactivated account resurrected old session");w.WriteHeader(204)}))
+	req:=httptest.NewRequest("GET","/query",nil)
+	req.Header.Set("x-admin-session",token)
+	rec:=httptest.NewRecorder()
+	read.ServeHTTP(rec,req)
+	if rec.Code!=401 { t.Fatalf("revived status %d",rec.Code) }
+	mint:=&handler.AdminSessionsHandler{DB:writer,AdminKey:"shared"}
+	for _,body:=range []string{`{"email":`,`{"email":"u@example.test","user_id":"different"}`} {
+		req:=httptest.NewRequest("POST","/admin-sessions",strings.NewReader(body))
+		req.Header.Set("x-admin-key","shared")
+		res:=httptest.NewRecorder()
+		mint.ServeHTTP(res,req)
+		if res.Code!=400 && res.Code!=403 { t.Fatalf("invalid mint request admitted: %d",res.Code) }
+	}
+}
