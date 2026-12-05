@@ -8,6 +8,14 @@ import subprocess
 import tempfile
 
 FINDINGS_EXIT = 23
+# Reviewed: this commit provisions a disposable Compose tenant on 127.0.0.1
+# using the same synthetic key in the two curl requests. Never exempt tree
+# findings, other rules, paths, lines or commits.
+REVIEWED_HISTORY = {
+    ("curl-auth-header", ".github/workflows/e2e-compose.yml", line,
+     "49840fbc3e976122674c229d3a491533479d1825")
+    for line in (37, 42)
+}
 
 
 def summarize(report, scope):
@@ -15,6 +23,8 @@ def summarize(report, scope):
     data = json.loads(report.read_text())
     if not isinstance(data, list):
         raise ValueError("invalid scanner report")
+    unresolved = 0
+    reviewed = 0
     for item in data:
         if not isinstance(item, dict):
             raise ValueError("invalid scanner finding")
@@ -28,10 +38,14 @@ def summarize(report, scope):
                 or not isinstance(commit, str)
                 or (commit and not re.fullmatch(r"[0-9a-f]{40,64}", commit))):
             raise ValueError("invalid scanner finding metadata")
+        if scope == "history" and (rule, file, line, commit) in REVIEWED_HISTORY:
+            reviewed += 1
+            continue
+        unresolved += 1
         print(json.dumps({"scope": scope, "rule": rule, "file": file[:512],
                           "line": line, "commit": commit}, ensure_ascii=True))
-    print(f"SECRET_AUDIT scope={scope} findings={len(data)}")
-    return len(data)
+    print(f"SECRET_AUDIT scope={scope} findings={unresolved} reviewed_fixture_findings={reviewed}")
+    return unresolved
 
 
 def scan(scanner, scope, path, work, extra=()):
@@ -52,7 +66,8 @@ def scan(scanner, scope, path, work, extra=()):
     if result.returncode not in (0, FINDINGS_EXIT) or not report.is_file():
         raise RuntimeError("secret scanner did not complete successfully")
     count = summarize(report, scope)
-    if (result.returncode == FINDINGS_EXIT) != (count > 0):
+    raw_count = len(json.loads(report.read_text()))
+    if (result.returncode == FINDINGS_EXIT) != (raw_count > 0):
         raise RuntimeError("secret scanner exit and report disagree")
     return count
 
