@@ -26,6 +26,8 @@ type durableEventCursor struct {
 	Session string `json:"s"`
 	Sequence int64 `json:"n"`
 	Revision string `json:"r,omitempty"`
+	From int64 `json:"from,omitempty"`
+	To int64 `json:"to,omitempty"`
 }
 
 func encodeDurableEventCursor(c durableEventCursor) string {
@@ -33,7 +35,7 @@ func encodeDurableEventCursor(c durableEventCursor) string {
 	return base64.RawURLEncoding.EncodeToString(data)
 }
 
-func parseDurableEventCursor(raw, tenant, session string) (durableEventCursor, error) {
+func parseDurableEventCursor(raw, tenant, session string, from, to int64) (durableEventCursor, error) {
 	var cursor durableEventCursor
 	if len(raw) > 4096 { return cursor, errors.New("invalid live cursor") }
 	data, err := base64.RawURLEncoding.DecodeString(raw)
@@ -41,6 +43,7 @@ func parseDurableEventCursor(raw, tenant, session string) (durableEventCursor, e
 	if err := json.Unmarshal(data, &cursor); err != nil || (cursor.Version != 1 && cursor.Version != durableEventCursorVersion) || cursor.Tenant != tenant || cursor.Session != session || cursor.Sequence < 0 {
 		return cursor, errors.New("invalid live cursor")
 	}
+	if cursor.Version == durableEventCursorVersion && (cursor.From != from || cursor.To != to) { return cursor, errors.New("live cursor filter mismatch") }
 	return cursor, nil
 }
 
@@ -112,13 +115,13 @@ func (h *LiveEventsHandler) serveDurableEvents(w http.ResponseWriter, r *http.Re
 		}
 	}
 	if from != 0 && to != 0 && from > to { http.Error(w,"invalid time filter",http.StatusBadRequest);return }
-	cursor := durableEventCursor{Version:durableEventCursorVersion,Tenant:tenant,Session:session}
+	cursor := durableEventCursor{Version:durableEventCursorVersion,Tenant:tenant,Session:session,From:from,To:to}
 	raw := r.Header.Get("Last-Event-ID")
 	if raw == "" { raw = r.URL.Query().Get("after") }
 	var after *int64
 	if raw != "" {
 		var err error
-		cursor,err = parseDurableEventCursor(raw,tenant,session)
+		cursor,err = parseDurableEventCursor(raw,tenant,session,from,to)
 		if err != nil { http.Error(w,"invalid live cursor",http.StatusBadRequest);return }
 		after = &cursor.Sequence
 	}
@@ -127,7 +130,7 @@ func (h *LiveEventsHandler) serveDurableEvents(w http.ResponseWriter, r *http.Re
 	if err != nil { http.Error(w,"durable live events unavailable",http.StatusServiceUnavailable);return }
 	if !page.found && after == nil {
 		w.Header().Set("X-Eye-Live-Mode","durable-events-v1")
-	w.Header().Set("X-Eye-Live-Checkpoint-Version",strconv.Itoa(durableEventCursorVersion))
+		w.Header().Set("X-Eye-Live-Checkpoint-Version",strconv.Itoa(durableEventCursorVersion))
 		http.Error(w,"session not found",http.StatusNotFound);return
 	}
 	if after == nil { cursor.Sequence = page.count; cursor.Revision = page.revision }
