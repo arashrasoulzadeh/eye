@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -51,11 +52,11 @@ func TestDurableLiveEventReplayAcrossWorkers(t *testing.T) {
 		res,err := client.Do(req)
 		if err != nil { t.Fatal(err) }
 		if res.StatusCode != 200 { res.Body.Close();t.Fatalf("status %d",res.StatusCode) }
-		if res.Header.Get("X-Eye-Live-Mode")!="durable-events-v1" { res.Body.Close();t.Fatal("missing durable acknowledgement") }
+		if res.Header.Get("X-Eye-Live-Mode")!="durable-events-v1" || res.Header.Get("X-Eye-Live-Checkpoint-Version")!="2" { res.Body.Close();t.Fatal("missing durable acknowledgement") }
 		t.Cleanup(func(){ _ = res.Body.Close() })
 		return res,bufio.NewScanner(res.Body)
 	}
-	type frame struct { ID,Kind string; Events []model.Event }
+	type frame struct { ID,Kind,Reason string; Events []model.Event }
 	next := func(scanner *bufio.Scanner) frame {
 		t.Helper()
 		var result frame
@@ -64,9 +65,10 @@ func TestDurableLiveEventReplayAcrossWorkers(t *testing.T) {
 			if v,ok:=strings.CutPrefix(line,"id: ");ok { result.ID=v }
 			if v,ok:=strings.CutPrefix(line,"event: ");ok { result.Kind=v }
 			if v,ok:=strings.CutPrefix(line,"data: ");ok {
-				var payload struct { Events []model.Event `json:"events"` }
+				var payload struct { Events []model.Event `json:"events"`; Reason string `json:"reason"` }
 				if err:=json.Unmarshal([]byte(v),&payload);err!=nil { t.Fatal(err) }
 				result.Events=payload.Events
+				result.Reason=payload.Reason
 				return result
 			}
 		}
@@ -78,6 +80,14 @@ func TestDurableLiveEventReplayAcrossWorkers(t *testing.T) {
 	baseline:=next(initial)
 	if baseline.ID=="" || len(baseline.Events)!=0 { t.Fatalf("baseline: %+v",baseline) }
 	first.Body.Close()
+
+	// Older checkpoints cannot verify erasure revisions. Force reconciliation.
+	legacyJSON,err:=json.Marshal(map[string]any{"v":1,"t":"tenant-a","s":"a","n":5})
+	if err!=nil { t.Fatal(err) }
+	legacy,legacyFrames:=open(base64.RawURLEncoding.EncodeToString(legacyJSON))
+	defer legacy.Body.Close()
+	if f:=next(legacyFrames);f.Kind!="reset-required" || f.Reason!="checkpoint_unavailable" { t.Fatalf("legacy checkpoint: %+v",f) }
+	legacy.Body.Close()
 
 	// Backdated client timestamps and unrelated tenants cannot change
 	// durable publication order or cause missed notifications.
@@ -127,7 +137,7 @@ func TestDurableLiveEventReplayAcrossWorkers(t *testing.T) {
 	if err:=writer.Where("id = ?", "a").Delete(&model.Session{}).Error;err!=nil { t.Fatal(err) }
 	deleted, deletedFrames := open(freshBaseline.ID)
 	defer deleted.Body.Close()
-	if f:=next(deletedFrames); f.Kind!="reset-required" || len(f.Events)!=0 { t.Fatalf("deleted session: %+v",f) }
+	if f:=next(deletedFrames); f.Kind!="reset-required" || f.Reason!="session_unavailable" || len(f.Events)!=0 { t.Fatalf("deleted session: %+v",f) }
 	deleted.Body.Close()
 
 	req,err:=http.NewRequest("GET",server.URL+"?mode=durable&tenant_id=tenant-a&session_id=a",nil)
@@ -135,5 +145,5 @@ func TestDurableLiveEventReplayAcrossWorkers(t *testing.T) {
 	res,err=client.Do(req)
 	if err!=nil { t.Fatal(err) }
 	defer res.Body.Close()
-	if res.StatusCode!=http.StatusNotFound { t.Fatalf("fresh deleted session status: %d",res.StatusCode) }
+	if res.StatusCode!=http.StatusNotFound || res.Header.Get("X-Eye-Live-Checkpoint-Version")!="2" { t.Fatalf("fresh deleted session status: %d",res.StatusCode) }
 }
