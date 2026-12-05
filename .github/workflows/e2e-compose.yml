@@ -34,18 +34,19 @@ jobs:
           exit 1
       - name: Exercise tenant session ingest flow
         run: |
+          client_key=$(openssl rand -hex 32)
           tenant=$(curl --fail --silent -X POST http://127.0.0.1:8080/tenants \
             -H "x-admin-key: $ADMIN_KEY" -H 'content-type: application/json' \
-            -d '{"Name":"e2e","APIKey":"e2e-client-key"}')
+            -d "$(jq -nc --arg key "$client_key" '{Name:"e2e",APIKey:$key}')" )
           tenant_id=$(echo "$tenant" | jq -r .ID)
           test -n "$tenant_id" && test "$tenant_id" != null
           session=$(curl --fail --silent -X POST http://127.0.0.1:8080/sessions \
-            -H 'content-type: application/json' -H 'x-api-key: e2e-client-key' \
+            -H 'content-type: application/json' -H "x-api-key: $client_key" \
             -d "{\"tenant_id\":\"$tenant_id\"}")
           session_id=$(echo "$session" | jq -r .ID)
           test -n "$session_id" && test "$session_id" != null
           curl --fail --silent -X POST http://127.0.0.1:8080/ingest \
-            -H 'content-type: application/json' -H 'x-api-key: e2e-client-key' \
+            -H 'content-type: application/json' -H "x-api-key: $client_key" \
             -d "{\"events\":[{\"event_id\":\"e2e-event-1\",\"session_id\":\"$session_id\",\"event_name\":\"e2e_test\",\"client_ts\":$(date +%s000),\"payload\":{}}]}"
           for i in $(seq 1 30); do
             if curl --fail --silent --show-error http://127.0.0.1:8080/metrics -H "x-admin-key: $ADMIN_KEY" | jq -e '.events >= 1'; then
