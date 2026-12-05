@@ -3,6 +3,9 @@ image:
   admin: ghcr.io/arashrasoulzadeh/eye-admin:latest
 server:
   replicas: 1
+  # Multi-replica operation requires external PostgreSQL with separate roles.
+  terminationGracePeriodSeconds: 35
+  resources: {}
   adminKey: ""
   apiKeySalt: ""
   # Existing same-namespace Secret containing ADMIN_KEY and API_KEY_SALT.
