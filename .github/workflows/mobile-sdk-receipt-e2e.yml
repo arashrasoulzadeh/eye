@@ -5,6 +5,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - "sdk-swift/**"
       - "sdk-flutter/**"
       - "sdk-android/**"
       - "sdk-react-native/**"
@@ -78,4 +79,24 @@ jobs:
               (cd sdk-android && EYE_ANDROID_E2E_PHASE="$phase" gradle --no-daemon --rerun-tasks :eye:testDebugUnitTest --tests ir.meetarash.eye.RealApiRestartTest)
             done
             python3 tests/sdk-e2e/verify-restarts.py "$EYE_SDK_E2E_WORK/android-original.json"
+          '
+
+  swift-restart:
+    name: Real API Swift Process Restart
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build current API server
+        run: go build -o "$RUNNER_TEMP/eye-swift-server" ./server/cmd/server
+      - name: Real API partial admission and separate Swift process restart
+        run: |
+          bash tests/sdk-e2e/run-with-api.sh "$RUNNER_TEMP/eye-swift-server" bash -ec '
+            for phase in first second; do
+              (cd sdk-swift && EYE_SWIFT_E2E_PHASE="$phase" swift test --filter RealAPIRestartTests.testDurableReceiptActualAPIProcessRestart)
+            done
+            python3 tests/sdk-e2e/verify-restarts.py "$EYE_SDK_E2E_WORK/swift-original.json"
           '
