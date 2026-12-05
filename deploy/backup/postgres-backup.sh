@@ -71,6 +71,6 @@ if [[ -n "${BACKUP_S3_URI:-}" ]]; then
   aws s3 cp "$output" "${BACKUP_S3_URI%/}/$name" >&2
   aws s3 cp "$output.sha256" "${BACKUP_S3_URI%/}/$name.sha256" >&2
 fi
-find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'eye-*.dump' -o -name 'eye-*.dump.age' \) -mtime "+$BACKUP_RETENTION_DAYS" -delete
-find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'eye-*.dump.sha256' -o -name 'eye-*.dump.age.sha256' \) -mtime "+$BACKUP_RETENTION_DAYS" -delete
+find "$BACKUP_DIR" -ignore_readdir_race -maxdepth 1 -type f \( -name 'eye-*.dump' -o -name 'eye-*.dump.age' \) -mtime "+$BACKUP_RETENTION_DAYS" -delete
+find "$BACKUP_DIR" -ignore_readdir_race -maxdepth 1 -type f \( -name 'eye-*.dump.sha256' -o -name 'eye-*.dump.age.sha256' \) -mtime "+$BACKUP_RETENTION_DAYS" -delete
 printf '%s\n' "$output"
