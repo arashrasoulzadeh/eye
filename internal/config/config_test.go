@@ -276,3 +276,23 @@ func TestProductionRejectsShippedSampleCredentials(t *testing.T) {
 		if err:=cfg.ValidateForProduction();err==nil{t.Fatal("shipped or blank salt accepted")}
 	}
 }
+
+func TestRequiredScopedIngestFailsClosed(t *testing.T) {
+	t.Setenv("REQUIRE_SCOPED_INGEST","true")
+	t.Setenv("DB_DRIVER","postgres")
+	t.Setenv("DB_MIGRATION_MODE","external")
+	t.Setenv("ENABLE_POSTGRES_RLS","true")
+	t.Setenv("DATABASE_URL_FILE","")
+	t.Setenv("INGEST_DATABASE_URL_FILE","")
+	t.Setenv("DATABASE_URL","postgres://runtime:fixture@db/eye")
+	t.Setenv("INGEST_DATABASE_URL","")
+	if _,err:=Load();err==nil { t.Fatal("missing required scoped credentials accepted") }
+	t.Setenv("INGEST_DATABASE_URL","  ")
+	if _,err:=Load();err==nil { t.Fatal("empty required scoped credentials accepted") }
+	t.Setenv("INGEST_DATABASE_URL","postgres://ingest:fixture@db/eye")
+	cfg,err:=Load()
+	if err!=nil || !cfg.RequireScopedIngest { t.Fatalf("valid required scoped credentials: %v",err) }
+	t.Setenv("REQUIRE_SCOPED_INGEST","false")
+	t.Setenv("INGEST_DATABASE_URL","")
+	if _,err:=Load();err!=nil { t.Fatalf("optional scoped credentials changed legacy contract: %v",err) }
+}
