@@ -14,6 +14,7 @@ on:
       - "tests/deploy/test_restore_drill.py"
       - "tests/deploy/test_backup_publication.py"
       - "tests/deploy/test_backup_manifest.py"
+      - "tests/deploy/test_backup_discovery.py"
       - "deploy/k8s/backup-cronjob.yaml"
       - ".github/workflows/publish-images.yml"
       - ".github/workflows/restore-drill.yml"
@@ -32,6 +33,8 @@ jobs:
       DRILL_DATABASE_URL: ${{ secrets.EYE_DRILL_DATABASE_URL }}
       DRILL_TIMESCALE_VERSION: ${{ vars.EYE_DRILL_TIMESCALE_VERSION }}
       BACKUP_URI: ${{ inputs.backup_file || vars.EYE_LATEST_BACKUP_URI }}
+      BACKUP_PREFIX_URI: ${{ vars.EYE_BACKUP_PREFIX_URI }}
+      DRILL_MAX_SNAPSHOT_AGE_SECONDS: ${{ github.event_name == 'schedule' && (vars.EYE_DRILL_MAX_SNAPSHOT_AGE_SECONDS || '172800') || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: aws-actions/configure-aws-credentials@v4
@@ -45,6 +48,9 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          if [[ "$GITHUB_EVENT_NAME" == schedule && -n "$BACKUP_PREFIX_URI" ]]; then
+            BACKUP_URI="$(python3 deploy/backup/discover-backup.py "$BACKUP_PREFIX_URI")"
+          fi
           [[ "$BACKUP_URI" == s3://?* ]]
           mkdir -p "$RUNNER_TEMP/eye-backup"
           aws s3 cp "$BACKUP_URI" "$RUNNER_TEMP/eye-backup/eye.dump"
@@ -62,7 +68,7 @@ jobs:
           printf '%s\n' "$DRILL_AGE_IDENTITY" > "$identity"
           docker run --rm --user "$(id -u):$(id -g)" \
             -v "$RUNNER_TEMP/eye-backup:/backup:ro" \
-            -e DRILL_DATABASE_URL -e DRILL_TIMESCALE_VERSION \
+            -e DRILL_DATABASE_URL -e DRILL_TIMESCALE_VERSION -e DRILL_MAX_SNAPSHOT_AGE_SECONDS \
             -e DRILL_REQUIRE_ENCRYPTION=true -e DRILL_REQUIRE_RECONCILIATION=true \
             -e DRILL_AGE_IDENTITY_FILE=/backup/identity \
             -e BACKUP_FILE=/backup/eye.dump \
@@ -95,6 +101,7 @@ jobs:
       - run: python3 tests/deploy/test_restore_drill.py
       - run: python3 tests/deploy/test_backup_publication.py
       - run: python3 tests/deploy/test_backup_manifest.py
+      - run: python3 tests/deploy/test_backup_discovery.py
       - name: Verify backup container
         run: |
           docker build -f deploy/backup/Dockerfile -t eye-backup-ci .
