@@ -295,6 +295,41 @@ class EyeClient {
     return total;
   }
 
+  void Function()? _stopReplay;
+
+  /// Opt-in immediate delivery and periodic retries while the isolate is active.
+  /// The returned callback stops future attempts; an active flush may finish.
+  void Function() startAutoReplay({Duration interval = const Duration(seconds: 5), void Function(Object error)? onError}) {
+    if (interval < const Duration(seconds: 1) || interval > const Duration(hours: 1)) {
+      throw ArgumentError('replay interval must be between one second and one hour');
+    }
+    if (_stopReplay != null) throw StateError('automatic replay already running');
+    var stopped = false, active = false;
+    Future<void> replay() async {
+      if (stopped || active) return;
+      active = true;
+      try {
+        await flush();
+      } catch (error) {
+        if (!stopped) {
+          try { onError?.call(error); } catch (_) { /* observer must not stop delivery */ }
+        }
+      } finally {
+        active = false;
+      }
+    }
+    final timer = Timer.periodic(interval, (_) { unawaited(replay()); });
+    late final void Function() stop;
+    stop = () {
+      stopped = true;
+      timer.cancel();
+      if (identical(_stopReplay, stop)) _stopReplay = null;
+    };
+    _stopReplay = stop;
+    unawaited(replay());
+    return stop;
+  }
+
   Future<EyeDiagnostics> diagnostics() => _withLock(() async {
     await _load();
     await _pruneConfigured();

@@ -42,3 +42,8 @@ The built-in HTTP transport rejects redirects for credentialed session, admissio
 ### تغییر مسیر HTTP
 
 انتقال HTTP داخلی تغییر مسیر درخواست‌های نشست، پذیرش و رسید را رد می‌کند. نشانی نهایی HTTPS را مستقیم تنظیم کنید. تغییر مسیر خطا محسوب می‌شود و رویداد تأییدنشده را حذف نمی‌کند. انتقال سفارشی نیز باید همین سیاست را اجرا کند. آزمون‌های محلی JVM و Dart سیاست انتقال را بررسی می‌کنند؛ رفتار شبکه دستگاه واقعی هنوز نیازمند بررسی است.
+
+
+### Automatic replay
+
+Call `final stop = client.startAutoReplay(interval: const Duration(seconds: 5));` to attempt delivery immediately and retry periodically. Set `receiptAwareFlush: true` for selective receipt reconciliation. Call `stop()` when disposing the owning widget or leaving the foreground. An active flush may finish after teardown. Manual and automatic delivery share the existing queue lock. The app owns lifecycle integration; timers do not guarantee delivery while suspended. Use one client per queue path.

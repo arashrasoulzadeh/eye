@@ -24,6 +24,15 @@ Future<void> main() async {
     check((await client.diagnostics()).queuedEvents == 1, 'failed flush lost events');
     check(await client.flush() == 1, 'retry did not flush one event');
     check((await client.diagnostics()).queuedEvents == 0, 'queue was not cleared');
+    await client.track('startup');
+    final stop = client.startAutoReplay(interval: const Duration(seconds: 1));
+    try {
+      final deadline = DateTime.now().add(const Duration(seconds: 5));
+      while ((await client.diagnostics()).queuedEvents != 0 && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      check((await client.diagnostics()).queuedEvents == 0, 'automatic replay did not drain queue');
+    } finally { stop(); }
     final file = File(path); if (await file.exists()) await file.delete();
     print('Eye Flutter SDK contract test passed');
   }
