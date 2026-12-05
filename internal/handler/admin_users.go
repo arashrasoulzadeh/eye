@@ -68,6 +68,7 @@ func (h *AdminUsersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var user model.AdminUser
+		var replacementToken string
 		err:=h.DB.WithContext(r.Context()).Transaction(func(tx *gorm.DB)error{
 			if err:=tx.Clauses(clause.Locking{Strength:"UPDATE"}).First(&user,"id = ?",id).Error;err!=nil { return err }
 			previousEmail,previousRole,previousStatus:=user.Email,user.Role,user.Status
@@ -76,15 +77,31 @@ func (h *AdminUsersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			user.Role=body.Role
 			user.Status=body.Status
 			user.UpdatedAt=time.Now().Unix()
+			changed:=user.Email!=previousEmail || user.Role!=previousRole || user.Status!=previousStatus
+			// A token issued to an earlier identity/role must never be usable
+			// after that account changes. Reissue only for invited accounts.
+			if user.Status!="invited" {
+				user.InviteTokenHash=""
+				user.InviteExpiresAt=0
+			} else if changed||user.InviteTokenHash==""||user.InviteExpiresAt<=user.UpdatedAt {
+				replacementToken,user.InviteTokenHash=invitationToken()
+				user.InviteExpiresAt=user.UpdatedAt+7*24*60*60
+			}
 			if err:=tx.Save(&user).Error;err!=nil { return err }
-			if user.Email!=previousEmail || user.Role!=previousRole || user.Status!=previousStatus {
+			if changed {
 				return revokeAccountSessions(tx,id)
 			}
 			return nil
 		})
 		if errors.Is(err,gorm.ErrRecordNotFound) { http.Error(w,"not found",404);return }
 		if err!=nil { http.Error(w,"admin account update failed",400);return }
-		json.NewEncoder(w).Encode(user)
+		w.Header().Set("Cache-Control","no-store")
+		if replacementToken!="" {
+			json.NewEncoder(w).Encode(struct{
+				model.AdminUser
+				InvitationToken string `json:"invitation_token"`
+			}{AdminUser:user,InvitationToken:replacementToken})
+		} else { json.NewEncoder(w).Encode(user) }
 		return
 	}
 	switch r.Method {
@@ -168,6 +185,7 @@ func (h *AdminUsersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 400)
 			return
 		}
+		w.Header().Set("Cache-Control","no-store")
 		w.WriteHeader(http.StatusCreated)
 		if token != "" {
 			json.NewEncoder(w).Encode(struct {
