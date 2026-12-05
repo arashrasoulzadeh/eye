@@ -137,7 +137,8 @@ func (p *StreamIngestPipeline) prepareIngest(tenantID string, events []map[strin
 		}
 		payload, _ := json.Marshal(ApplyPIIPolicy(e["payload"],p.PIIFields,p.DetectPII))
 		dims, _ := json.Marshal(ApplyPIIPolicy(e["dims"],p.PIIFields,p.DetectPII))
-		userID := eventUserID(e)
+		userID := ""
+		if !identityPIISuppressed(p.PIIFields) { userID=eventUserID(e) }
 		source, _ := e["source"].(string)
 		if source == "" {
 			source = "client"

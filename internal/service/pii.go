@@ -76,6 +76,8 @@ func redactPII(value any, keys map[string]struct{}) any {
 // ApplyPIIPolicy uses the same key-based redaction at every JSON persistence
 // boundary without mutating caller data or the configured field slice.
 func ApplyPIIPolicy(value any, fields []string, detect bool) any {
+	// Both supported identity spellings refer to the same canonical field.
+	if identityPIISuppressed(fields) { fields=append(append([]string{},fields...),"user_id","userId") }
 	if detect { fields=append(append([]string{},fields...),DetectPIIFields(value)...) }
 	return RedactPII(value,fields)
 }

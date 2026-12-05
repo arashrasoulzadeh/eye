@@ -49,6 +49,11 @@ spec:
             - { name: INGEST_DRAIN_MIN_EVENTS, value: "0" }
             - { name: INGEST_DRAIN_ADAPTIVE_MAX_EVENTS, value: "0" }
             - { name: INGEST_RECEIPT_RETENTION_HOURS, value: "720" }
+            - { name: PII_FIELDS, value: "" }
+            - { name: PII_DETECTION, value: "false" }
+            - { name: SESSION_DISABLE_IP, value: "false" }
+            - { name: SESSION_DISABLE_USER_AGENT, value: "false" }
+            - { name: SESSION_DISABLE_DEVICE_INFO, value: "false" }
             - { name: SNAPSHOT_DIR, value: /data/snapshots }
             - { name: ADMIN_KEY, valueFrom: { secretKeyRef: { name: eye-server-secrets, key: ADMIN_KEY } } }
             - { name: API_KEY_SALT, valueFrom: { secretKeyRef: { name: eye-server-secrets, key: API_KEY_SALT } } }
