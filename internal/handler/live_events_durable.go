@@ -1,0 +1,173 @@
+package handler
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/arashrasoulzadeh/eye/internal/model"
+	"gorm.io/gorm"
+)
+
+const durableEventPageSize = 50
+var durableEventReadSlots = make(chan struct{}, 16)
+
+// A cursor belongs to one tenant/session and refers to a committed sequence,
+// never a client timestamp. It is an opaque resume position, not authorization.
+type durableEventCursor struct {
+	Version int `json:"v"`
+	Tenant string `json:"t"`
+	Session string `json:"s"`
+	Sequence int64 `json:"n"`
+}
+
+func encodeDurableEventCursor(c durableEventCursor) string {
+	data, _ := json.Marshal(c)
+	return base64.RawURLEncoding.EncodeToString(data)
+}
+
+func parseDurableEventCursor(raw, tenant, session string) (durableEventCursor, error) {
+	var cursor durableEventCursor
+	if len(raw) > 4096 { return cursor, errors.New("invalid live cursor") }
+	data, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil { return cursor, errors.New("invalid live cursor") }
+	if err := json.Unmarshal(data, &cursor); err != nil || cursor.Version != 1 || cursor.Tenant != tenant || cursor.Session != session || cursor.Sequence < 0 {
+		return cursor, errors.New("invalid live cursor")
+	}
+	return cursor, nil
+}
+
+type durableEventPage struct {
+	count int64
+	found bool
+	rows []model.Event
+}
+
+func (h *LiveEventsHandler) durablePage(ctx context.Context, tenant, session string, after *int64) (durableEventPage, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	select {
+	case durableEventReadSlots <- struct{}{}: defer func(){ <-durableEventReadSlots }()
+	case <-ctx.Done(): return durableEventPage{}, ctx.Err()
+	}
+	db := h.DB.WithContext(ctx)
+	var state model.Session
+	err := db.Select("event_count").Where("id = ? AND tenant_id = ?",session,tenant).Take(&state).Error
+	if errors.Is(err,gorm.ErrRecordNotFound) { return durableEventPage{},nil }
+	if err != nil { return durableEventPage{},err }
+	page := durableEventPage{count:state.EventCount, found:true}
+	if after == nil || *after >= page.count { return page,nil }
+	// Bound the query by the observed committed counter. Later commits are
+	// read in a subsequent page, so concurrent inserts cannot move the cursor.
+	err = db.Where("tenant_id = ? AND session_id = ? AND live_sequence > ? AND live_sequence <= ?",tenant,session,*after,page.count).
+		Order("live_sequence ASC").Limit(durableEventPageSize).Find(&page.rows).Error
+	return page,err
+}
+
+func (h *LiveEventsHandler) serveDurableEvents(w http.ResponseWriter, r *http.Request, session string) {
+	tenant := r.URL.Query().Get("tenant_id")
+	if tenant == "" || len(tenant) > 512 || len(session) > 512 {
+		http.Error(w,"tenant_id and session_id are required",http.StatusBadRequest)
+		return
+	}
+	if h.DB == nil {
+		http.Error(w,"durable live events unavailable",http.StatusServiceUnavailable)
+		return
+	}
+	if _, ok := w.(http.Flusher); !ok {
+		http.Error(w,"streaming unsupported",http.StatusInternalServerError)
+		return
+	}
+	var from, to int64
+	for _, filter := range []struct{ key string; value *int64 }{{"from_ts",&from},{"to_ts",&to}} {
+		if raw := r.URL.Query().Get(filter.key); raw != "" {
+			value,err := strconv.ParseInt(raw,10,64)
+			if err != nil { http.Error(w,"invalid time filter",http.StatusBadRequest);return }
+			*filter.value = value
+		}
+	}
+	if from != 0 && to != 0 && from > to { http.Error(w,"invalid time filter",http.StatusBadRequest);return }
+	cursor := durableEventCursor{Version:1,Tenant:tenant,Session:session}
+	raw := r.Header.Get("Last-Event-ID")
+	if raw == "" { raw = r.URL.Query().Get("after") }
+	var after *int64
+	if raw != "" {
+		var err error
+		cursor,err = parseDurableEventCursor(raw,tenant,session)
+		if err != nil { http.Error(w,"invalid live cursor",http.StatusBadRequest);return }
+		after = &cursor.Sequence
+	}
+	ctx := r.Context()
+	page,err := h.durablePage(ctx,tenant,session,after)
+	if err != nil { http.Error(w,"durable live events unavailable",http.StatusServiceUnavailable);return }
+	if !page.found { http.Error(w,"session not found",http.StatusNotFound);return }
+	if after == nil { cursor.Sequence = page.count }
+
+	w.Header().Set("Content-Type","text/event-stream")
+	w.Header().Set("Cache-Control","no-cache")
+	w.Header().Set("X-Accel-Buffering","no")
+	w.Header().Set("X-Eye-Live-Mode","durable-events-v1")
+	controller := http.NewResponseController(w)
+	write := func(message string) bool {
+		err := controller.SetWriteDeadline(time.Now().Add(5*time.Second))
+		if err != nil && !errors.Is(err,http.ErrNotSupported) { return false }
+		if _,err := fmt.Fprint(w,message);err != nil { return false }
+		if err := controller.Flush();err != nil { return false }
+		_ = controller.SetWriteDeadline(time.Time{})
+		return true
+	}
+	reset := func() {
+		// Do not acknowledge a missing sequence: the client must reload
+		// its history and explicitly start a new tail without the cursor.
+		_ = write("event: reset-required\ndata: {\"reason\":\"checkpoint_unavailable\",\"events\":[]}\n\n")
+	}
+	send := func(rows []model.Event) bool {
+		filtered := make([]model.Event,0,len(rows))
+		for _,row := range rows {
+			if (from == 0 || row.ClientTS >= from) && (to == 0 || row.ClientTS <= to) { filtered = append(filtered,row) }
+		}
+		data,err := json.Marshal(map[string]any{"events":attachEventTags(ctx,h.Intelligence,filtered)})
+		if err != nil { return false }
+		return write("id: "+encodeDurableEventCursor(cursor)+"\ndata: "+string(data)+"\n\n")
+	}
+
+	interval := h.PollInterval
+	if interval <= 0 { interval = time.Second }
+	heartbeat := time.NewTicker(15*time.Second)
+	defer heartbeat.Stop()
+	first := true
+	for {
+		if !page.found || page.count < cursor.Sequence || (page.count > cursor.Sequence && len(page.rows) == 0) {
+			reset();return
+		}
+		for i,row := range page.rows {
+			if row.LiveSequence != cursor.Sequence+int64(i)+1 {
+				reset();return
+			}
+		}
+		if len(page.rows) != 0 {
+			cursor.Sequence = page.rows[len(page.rows)-1].LiveSequence
+			if !send(page.rows) { return }
+		} else if first {
+			if !send([]model.Event{}) { return }
+		}
+		first = false
+		delay := interval
+		if len(page.rows) == durableEventPageSize { delay = 25*time.Millisecond }
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done(): timer.Stop();return
+		case <-heartbeat.C:
+			timer.Stop()
+			if !write(": heartbeat\n\n") { return }
+		case <-timer.C:
+		}
+		page,err = h.durablePage(ctx,tenant,session,&cursor.Sequence)
+		if err != nil { return }
+	}
+}
