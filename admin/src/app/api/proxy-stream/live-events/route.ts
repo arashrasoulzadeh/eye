@@ -20,6 +20,14 @@ export async function GET(req: NextRequest) {
   });
 
   const acknowledgedMode = res.headers.get("x-eye-live-mode");
+  // EventSource does not expose HTTP status to its error listener. Only a
+  // confirmed durable backend may report a terminal missing-session event.
+  if (durable && res.status === 404 && acknowledgedMode === "durable-events-v1") {
+    await res.body?.cancel();
+    return new NextResponse('event: reset-required\ndata: {"reason":"session_unavailable","events":[]}\n\n', {
+      headers: { "content-type": "text/event-stream", "cache-control": "no-cache", "x-eye-live-mode": acknowledgedMode },
+    });
+  }
   if (durable && res.ok && acknowledgedMode !== "durable-events-v1") {
     await res.body?.cancel();
     return NextResponse.json({ error: "durable live events unavailable" }, { status: 503 });
