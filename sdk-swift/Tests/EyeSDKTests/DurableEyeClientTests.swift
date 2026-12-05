@@ -5,6 +5,29 @@ import FoundationNetworking
 @testable import EyeSDK
 
 final class DurableEyeClientTests: XCTestCase {
+    func testAutomaticReplayDeliversPersistedEvents() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let opts = DurableEyeClient.Options(endpoint: "https://eye.test", apiKey: "k", tenantId: "t", queueFile: dir.appendingPathComponent("q.json"))
+        let delivered = expectation(description: "startup delivery")
+        let post: DurableEyeClient.Transport = { route, _ in
+            if route == "/sessions" { return .init(status: 200, body: Data("{\"ID\":\"s\"}".utf8)) }
+            delivered.fulfill()
+            return .init(status: 200, body: Data("{\"accepted\":1,\"rejected\":0}".utf8))
+        }
+        let first = try DurableEyeClient(options: opts, transport: post)
+        _ = try first.ensureSession()
+        try first.track(name: "startup")
+        first.close()
+        let next = try DurableEyeClient(options: opts, transport: post)
+        defer { next.close() }
+        let stop = try next.startAutoReplay(interval: 1)
+        defer { stop() }
+        wait(for: [delivered], timeout: 5)
+        XCTAssertEqual(try next.diagnostics().queuedEvents, 0)
+    }
+
     func testRestartSelectiveReplayAndOwnership() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)

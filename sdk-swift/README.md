@@ -40,3 +40,8 @@ Both Swift clients reject HTTP redirects for credentialed session, ingestion and
 ### تغییر مسیر HTTP
 
 هر دو کلاینت Swift تغییر مسیر HTTP را در درخواست نشست، پذیرش و رسید رد می‌کنند. نشانی نهایی HTTPS را مستقیم تنظیم کنید. رویداد تأییدنشده طبق محدودیت صف باقی می‌ماند. SDK یک URLSession مستقل با تنظیمات نشست ورودی، شامل کلاس‌های URLProtocol، و delegate مخصوص رد تغییر مسیر ایجاد می‌کند. نشست ورودی تغییر نمی‌کند؛ delegate سفارشی، صف delegate و pool اتصال آن استفاده نمی‌شود. احراز هویت یا اعتبارسنجی گواهی مبتنی بر delegate سفارشی با این سازنده پشتیبانی نمی‌شود و اعتبارسنجی پیش‌فرض سیستم به کار می‌رود. آزمون‌ها رد تغییر مسیر و پردازش پاسخ را می‌سنجند؛ بررسی دستگاه واقعی iOS هنوز انجام نشده است.
+
+
+### Durable automatic replay
+
+Call `let stop = try client.startAutoReplay(interval: 5)` for immediate delivery and periodic retries on a serial worker. Call `stop()` when leaving the foreground, or `client.close()` when disposing the client. An active or already dispatched flush may finish; shutdown can wait for blocking network I/O. Callbacks run on the replay worker. This does not schedule iOS background tasks or guarantee suspended-app execution. Use one process per queue path.
