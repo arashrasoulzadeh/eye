@@ -162,6 +162,8 @@ export class DurableEyeClient {
     await withQueueLock(this.key,()=>deleteQueue(this.key));
   }
 
+  private replayStop?:()=>void;
+
   /**
    * Explicitly start startup/reconnect/periodic replay. Returns teardown,
    * which cancels this replay loop's active request and removes listeners.
@@ -169,6 +171,7 @@ export class DurableEyeClient {
    */
   startAutoReplay(intervalMs=5000,onError?:(error:unknown)=>void):()=>void{
     integer(intervalMs,"replay interval",1000,3600000);
+    if(this.replayStop)throw new Error("[eye] automatic replay already running");
     const controller=new AbortController();
     let active=false;
     const replay=()=>{
@@ -182,11 +185,14 @@ export class DurableEyeClient {
     };
     globalThis.addEventListener("online",replay);
     const timer=setInterval(replay,intervalMs);
-    replay();
-    return ()=>{
+    const stop=()=>{
       controller.abort();
       clearInterval(timer);
       globalThis.removeEventListener("online",replay);
+      if(this.replayStop===stop)this.replayStop=undefined;
     };
+    this.replayStop=stop;
+    replay();
+    return stop;
   }
 }
