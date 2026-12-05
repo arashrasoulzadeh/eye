@@ -211,11 +211,14 @@ export class EyeNodeClient {
     return total;
   }
 
+  private replayStop?: () => void;
+
   /** Start immediate and periodic replay of persisted events. Stop prevents
    * future attempts; an already running flush is allowed to finish. */
   startAutoReplay(intervalMs = 5000, onError?: (error: unknown) => void): () => void {
     if (!Number.isSafeInteger(intervalMs) || intervalMs < 1000 || intervalMs > 3600000)
       throw new Error("replay interval must be an integer between 1000 and 3600000 ms");
+    if (this.replayStop) throw new Error("automatic replay already running");
     let stopped = false, active = false;
     const replay = () => {
       if (stopped || active) return;
@@ -228,8 +231,14 @@ export class EyeNodeClient {
     };
     const timer = setInterval(replay, intervalMs);
     timer.unref();
+    const stop = () => {
+      stopped = true;
+      clearInterval(timer);
+      if (this.replayStop === stop) this.replayStop = undefined;
+    };
+    this.replayStop = stop;
     replay();
-    return () => { stopped = true; clearInterval(timer); };
+    return stop;
   }
 
   async diagnostics(): Promise<Diagnostics> { return this.withLock(async () => { await this.load(); await this.pruneConfigured(); return { tenantId: this.opts.tenantId, sessionId: this.state.sessionId, queuedEvents: this.state.events.length, droppedEvents: this.state.droppedEvents, lastFlushAt: this.state.lastFlushAt, lastError: this.state.lastError, receiptNotBefore: this.state.receiptNotBefore }; }); }
