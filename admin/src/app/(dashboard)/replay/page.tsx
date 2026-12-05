@@ -1,20 +1,130 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, Tenant, ApiError } from "@/lib/api";
 import { Card, CardHeader } from "@/components/Card";
 import { Button } from "@/components/Button";
 import { Combobox } from "@/components/Combobox";
 import { useTenant } from "@/components/TenantContext";
 import { formatTimeRange, useTimeRange } from "@/components/TimeRangeContext";
+import { translate, useLanguage } from "@/components/LanguageContext";
+
+type Operation = { tenant: string; from: number; to: number; id: string };
+type Result = Awaited<ReturnType<typeof api.operations.replay>>;
+
+function newOperationID() {
+  const bytes = new Uint8Array(16);
+  window.crypto.getRandomValues(bytes);
+  return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+}
 
 export default function ReplayPage() {
+  const { language } = useLanguage();
+  const t = (value: string) => translate(value, language);
   const { tenantId: globalTenant } = useTenant();
-  const { from: globalFrom, to: globalTo, hours } = useTimeRange();
-  const timeRangeLabel = formatTimeRange(hours);
-  void timeRangeLabel;
-  const [tenants, setTenants] = useState<Tenant[]>([]), [tenant, setTenant] = useState(""), [result, setResult] = useState(""), [loading, setLoading] = useState(false), [error, setError] = useState("");
-  useEffect(() => { api.tenants.list().then((x) => { setTenants(x); if (x[0]) setTenant(x[0].ID); }).catch((e) => setError(e.message)); }, []);
-  useEffect(() => { if (globalTenant && globalTenant !== tenant) setTenant(globalTenant); }, [globalTenant, tenant]);
-  async function replay() { const start = globalFrom; const finish = globalTo; if (!tenant || !Number.isFinite(start) || !Number.isFinite(finish) || start >= finish) { setError("Choose a valid replay range"); return; } if (!window.confirm("Replay all events in this range? This may generate significant downstream traffic.")) return; setLoading(true); setError(""); try { const r = await api.operations.replay(tenant, start, finish); setResult(JSON.stringify(r, null, 2)); } catch (e) { setError(e instanceof ApiError ? e.message : "Replay failed"); } finally { setLoading(false); } }
-  return <div><h1 className="text-xl font-semibold text-fg">Event Replay</h1><p className="mt-1 text-sm text-fg-muted">Re-ingest a tenant’s historical events into the configured pipeline. Replay is safe to retry because event deduplication remains active.</p><details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm"><summary className="cursor-pointer font-medium text-fg">How to use replay</summary><p className="mt-2 text-fg-muted">Choose a tenant and a relative or absolute range. Replay can create downstream traffic, so verify the range before confirming.</p></details><Card className="mt-6"><CardHeader title="Replay range"/><div className="flex flex-wrap items-end gap-3 p-5"><label className="text-sm text-fg-muted">Tenant<Combobox value={tenant} onChange={setTenant} options={tenants.map((t) => ({ value: t.ID, label: t.Name }))} placeholder="Select tenant"/></label><p className="text-sm text-fg-muted">Global range: <span className="font-medium text-fg">{timeRangeLabel}</span>.</p><Button onClick={() => void replay()} loading={loading} disabled={!tenant}>Replay events</Button></div></Card>{error && <p className="mt-4 rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}</p>}{result && <Card className="mt-6"><CardHeader title="Replay result"/><pre className="max-h-80 overflow-auto p-5 text-sm text-fg-muted">{result}</pre></Card>}</div>;
+  const { from, to, hours } = useTimeRange();
+  const [tenants, setTenants] = useState<Tenant[]>([]);
+  const [tenant, setTenant] = useState("");
+  const [pending, setPending] = useState<Operation | null>(null);
+  const [result, setResult] = useState<Result | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const inFlight = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    api.tenants.list().then(rows => {
+      if (!active) return;
+      setTenants(rows);
+      setTenant(previous => previous || rows[0]?.ID || "");
+    }).catch(() => { if (active) setError("Could not load tenants"); });
+    return () => { active = false; };
+  }, []);
+  const selectedTenant = globalTenant || tenant;
+
+  async function submit(operation: Operation) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setLoading(true);
+    setError("");
+    setResult(null);
+    setPending(operation);
+    try {
+      const response = await api.operations.replay(operation.tenant, operation.from, operation.to, operation.id);
+      setResult(response);
+      setPending(null);
+      if (response.operation_id !== operation.id) {
+        setError("Server did not confirm the replay operation ID. Do not retry until all replicas are upgraded.");
+      }
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 422) {
+        setPending(null);
+        setError("Replay range exceeds 500 events or 16 MiB. Choose a smaller range.");
+      } else {
+        setError("Replay result is uncertain. Retry the same operation instead of starting another.");
+      }
+    } finally {
+      inFlight.current = false;
+      setLoading(false);
+    }
+  }
+
+  function start() {
+    if (!selectedTenant || !Number.isFinite(from) || !Number.isFinite(to) || from >= to) {
+      setError("Choose a valid replay range");
+      return;
+    }
+    if (pending || inFlight.current) return;
+    if (!window.confirm(t("Replay creates additional events. Confirm this tenant and range?"))) return;
+    void submit({ tenant: selectedTenant, from, to, id: newOperationID() });
+  }
+
+  function abandon() {
+    if (!window.confirm(t("Discard the uncertain operation? A new replay may create additional events."))) return;
+    setPending(null);
+    setError("");
+  }
+
+  const retryAllowed = pending && (!globalTenant || globalTenant === pending.tenant);
+  return (
+    <div>
+      <h1 className="text-xl font-semibold text-fg">{t("Event Replay")}</h1>
+      <p className="mt-1 text-sm text-fg-muted">{t("Replay admits historical events to the durable queue with new event identities. Results report admission, not completed processing.")}</p>
+      <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm">
+        <summary className="cursor-pointer font-medium text-fg">{t("How to use replay")}</summary>
+        <p className="mt-2 text-fg-muted">{t("Choose a tenant and time range of at most 500 retained events and 16 MiB. A new operation is additive. Retry an uncertain operation with the same ID while its receipt or raw event remains retained.")}</p>
+      </details>
+      <Card className="mt-6">
+        <CardHeader title={t("Replay range")}/>
+        <div className="flex flex-wrap items-end gap-3 p-5">
+          <label className="text-sm text-fg-muted">{t("Tenant")}
+            <Combobox value={selectedTenant} onChange={setTenant} options={tenants.filter(row => !globalTenant || row.ID === globalTenant).map(row => ({ value: row.ID, label: row.Name }))} placeholder={t("Select tenant")}/>
+          </label>
+          <p className="text-sm text-fg-muted">{t("Global range")}: <span className="font-medium text-fg">{formatTimeRange(hours, language)}</span>.</p>
+          <Button onClick={start} loading={loading} disabled={!selectedTenant || Boolean(pending)}>{t("Replay events")}</Button>
+        </div>
+      </Card>
+      {error && <p role="alert" className="mt-4 rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{t(error)}</p>}
+      {pending && !loading && <Card className="mt-6">
+        <CardHeader title={t("Uncertain replay operation")}/>
+        <div className="space-y-3 p-5 text-sm text-fg-muted">
+          <p>{t("Operation ID")}: <code>{pending.id}</code></p>
+          <p>{t("Tenant")}: {tenants.find(row => row.ID === pending.tenant)?.Name || pending.tenant}</p>
+          <p>{new Date(pending.from).toLocaleString(language)} – {new Date(pending.to).toLocaleString(language)}</p>
+          {!retryAllowed && <p>{t("Select the original tenant before retrying.")}</p>}
+          <div className="flex flex-wrap gap-3">
+            <Button disabled={!retryAllowed} onClick={() => void submit(pending)}>{t("Retry same operation")}</Button>
+            <Button onClick={abandon}>{t("Discard operation")}</Button>
+          </div>
+        </div>
+      </Card>}
+      {result && <Card className="mt-6">
+        <CardHeader title={t("Replay result")}/>
+        <div className="space-y-2 p-5 text-sm text-fg-muted">
+          <p>{t("Newly admitted")}: <span className="font-medium text-fg">{result.replayed.toLocaleString(language)}</span></p>
+          {typeof result.rejected === "number" && <p>{t("Not admitted (duplicate, quota or validation)")}: {result.rejected.toLocaleString(language)}</p>}
+          {result.operation_id && <p>{t("Operation ID")}: <code>{result.operation_id}</code></p>}
+        </div>
+      </Card>}
+    </div>
+  );
 }
