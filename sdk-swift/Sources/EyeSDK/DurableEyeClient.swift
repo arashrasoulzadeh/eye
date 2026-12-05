@@ -63,6 +63,8 @@ public final class DurableEyeClient {
     private var state: State
     private var closed = false
     private var ownsPath = false
+    private var replayTimer: DispatchSourceTimer?
+    private var replayToken: UUID?
 
     public convenience init(options: Options, urlSession: URLSession = .shared) throws {
         let endpoint = options.endpoint.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -159,6 +161,9 @@ public final class DurableEyeClient {
     public func close() {
         lock.lock(); defer { lock.unlock() }
         closed = true
+        replayTimer?.cancel()
+        replayTimer = nil
+        replayToken = nil
         if ownsPath {
             Self.reservationLock.lock()
             Self.reserved.remove(path.path)
@@ -315,6 +320,39 @@ public final class DurableEyeClient {
                 try prune()
             }
             return total
+        }
+    }
+
+    /// Starts immediate and periodic delivery on a private serial worker.
+    /// The returned closure stops future attempts; an active request may finish.
+    public func startAutoReplay(interval: TimeInterval = 5, onError: ((Error) -> Void)? = nil) throws -> () -> Void {
+        guard interval.isFinite, (1...3600).contains(interval) else { throw QueueError.invalidOptions }
+        lock.lock(); defer { lock.unlock() }
+        guard !closed else { throw QueueError.closed }
+        guard replayTimer == nil else { throw QueueError.alreadyOpen }
+        let token = UUID()
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "eye.durable.replay"))
+        replayToken = token
+        replayTimer = timer
+        timer.schedule(deadline: .now(), repeating: interval)
+        timer.setEventHandler { [weak self] in
+            guard let self = self else { return }
+            self.lock.lock()
+            let active = !self.closed && self.replayToken == token
+            self.lock.unlock()
+            guard active else { return }
+            do { _ = try self.flush() }
+            catch { onError?(error) }
+        }
+        timer.resume()
+        return { [weak self] in
+            guard let self = self else { return }
+            self.lock.lock(); defer { self.lock.unlock() }
+            if self.replayToken == token {
+                self.replayTimer?.cancel()
+                self.replayTimer = nil
+                self.replayToken = nil
+            }
         }
     }
 
