@@ -34,6 +34,9 @@ export default function SessionDetailClient() {
   const scopeKey = JSON.stringify([sessionId, tenantId, from, to]);
 
   const [session, setSession] = useState<Session | null>(null);
+  const [detailsVerified, setDetailsVerified] = useState(false);
+  const resolvedTenant = session?.TenantID;
+  const resolvedSessionId = session?.ID;
   const [tenant, setTenant] = useState<Tenant | null>(null);
   const [events, setEvents] = useState<Event[]>([]);
   const [tableEvents, setTableEvents] = useState<Event[]>([]);
@@ -60,6 +63,7 @@ export default function SessionDetailClient() {
       setEventTotal(0);
       setTableLoading(false);
       setStreamStatus("connecting");
+      setDetailsVerified(false);
       try {
         const [s, tenants] = await Promise.all([
           api.sessions.get(sessionId, tenantId),
@@ -81,6 +85,7 @@ export default function SessionDetailClient() {
         ]);
         if (cancelled) return;
         setSession(s);
+        setDetailsVerified(true);
         setNotFound(false);
         setTenant(tenants.find(t => t.ID === s.TenantID) || null);
         const matches = (e: Event) => e.TenantID === s.TenantID && e.SessionID === sessionId;
@@ -130,22 +135,30 @@ export default function SessionDetailClient() {
   // Acknowledge a durable checkpoint before reloading history. Concurrent
   // committed frames are buffered and merged by EventID by the controller.
   useEffect(() => {
-    if (!sessionId || scopeLoading || loading || loadedScope !== scopeKey || !session || session.ID !== sessionId || (tenantId && session.TenantID !== tenantId)) return;
-    const actualTenant = session.TenantID;
+    if (!sessionId || scopeLoading || loading || loadedScope !== scopeKey || !resolvedTenant || resolvedSessionId !== sessionId || (tenantId && resolvedTenant !== tenantId)) return;
+    const actualTenant = resolvedTenant;
     const stop = startDurableSessionStream({
       tenantId: actualTenant,
       sessionId,
       from,
       loadHistory: async () => {
         const filters = { session_id: sessionId, tenant_id: actualTenant, from_ts: from || undefined, fresh: true };
-        const [rows, page] = await Promise.all([
+        const [rows, page, freshSession] = await Promise.all([
           api.events.list({ ...filters, limit: 500, offset: 0, sort: "desc" }),
           api.events.listPage({ ...filters, limit: 10, offset: 0, sort: "asc" }),
+          api.sessions.get(sessionId, actualTenant),
         ]);
-        return { rows, tableRows: page.items, total: page.total };
+        if (!freshSession || freshSession.ID !== sessionId || freshSession.TenantID !== actualTenant) {
+          throw new Error("session changed during reconciliation");
+        }
+        return { rows, tableRows: page.items, total: page.total, session: freshSession };
       },
       onRows: setEvents,
-      onHistory: ({ tableRows, total }) => {
+      onHistory: ({ tableRows, total, session: freshSession }) => {
+        if (freshSession) {
+          setSession(freshSession);
+          setDetailsVerified(true);
+        }
         tableRequest.current++;
         setTableEvents(uniqueEvents(tableRows));
         setEventTotal(total);
@@ -153,6 +166,7 @@ export default function SessionDetailClient() {
         setTableGeneration(n => n + 1);
       },
       onReset: () => {
+        setDetailsVerified(false);
         tableRequest.current++;
         setEvents([]);
         setTableEvents([]);
@@ -160,10 +174,16 @@ export default function SessionDetailClient() {
         setTableLoading(false);
         setTableGeneration(n => n + 1);
       },
+      onUnavailable: () => {
+        setSession(null);
+        setTenant(null);
+        setLoadError("");
+        setNotFound(true);
+      },
       onStatus: setStreamStatus,
     });
     return stop;
-  }, [sessionId, session, tenantId, scopeLoading, from, scopeKey, loadedScope, loading]);
+  }, [sessionId, resolvedTenant, resolvedSessionId, tenantId, scopeLoading, from, scopeKey, loadedScope, loading]);
 
   const deviceEntries = useMemo(() => {
     if (!session) return [];
@@ -245,7 +265,7 @@ export default function SessionDetailClient() {
             <EntityLink kind="tenant" id={session.TenantID} />
           )}
         </p>
-        <IntelligenceTags tags={session.intelligence_tags} />
+        {detailsVerified && <IntelligenceTags tags={session.intelligence_tags} />}
         <p role="status" aria-live="polite" className="mt-2 text-xs text-fg-muted">{translate({
           connecting: "Connecting to durable events",
           loading: "Reconciling event history",
@@ -257,7 +277,7 @@ export default function SessionDetailClient() {
       </div>
 
 
-      <Card className="mt-6">
+      {detailsVerified && <Card className="mt-6">
         <CardHeader title="Device" />
         <div className="grid grid-cols-1 gap-x-6 gap-y-2 p-5 text-sm sm:grid-cols-2">
           <div>
@@ -279,7 +299,7 @@ export default function SessionDetailClient() {
             <div className="text-fg-muted sm:col-span-2">No client-supplied device info for this session.</div>
           )}
         </div>
-      </Card>
+      </Card>}
 
       <Card className="mt-6">
         <CardHeader title="Session journey" action={<span className="text-xs text-fg-muted">aggregated timeline</span>} />

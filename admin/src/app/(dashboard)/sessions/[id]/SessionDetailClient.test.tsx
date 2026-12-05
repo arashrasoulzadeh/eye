@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import SessionDetailClient from "./SessionDetailClient";
 import { ToastProvider } from "@/components/Toast";
 
@@ -23,9 +23,22 @@ vi.mock("@/lib/api", async () => {
 });
 
 import { api } from "@/lib/api";
+import type { Session } from "@/lib/api";
+
+class SessionSource {
+  static current: SessionSource | undefined;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  reset: ((event: MessageEvent) => void) | null = null;
+  constructor(readonly url: string) { SessionSource.current = this; }
+  addEventListener(name: string, handler: (event: MessageEvent) => void) { if (name === "reset-required") this.reset = handler; }
+  close() {}
+}
 
 describe("SessionDetailClient", () => {
   beforeEach(() => {
+    SessionSource.current = undefined;
+    vi.stubGlobal("EventSource", SessionSource);
     vi.mocked(api.tenants.list).mockResolvedValue([{ ID: "t1", Name: "acme", APIKey: "", CreatedAt: "" }]);
     vi.mocked(api.sessions.list).mockResolvedValue([
       {
@@ -48,6 +61,8 @@ describe("SessionDetailClient", () => {
       { EventID: "e1", SessionID: "s1", TenantID: "t1", EventName: "click", ClientTS: Date.now(), IngestTS: "", Payload: "{}", Dims: "{}", Source: "client", IsAggregated: false, AggregationID: "" },
     ], total: 1, limit: 10, offset: 0 });
   });
+
+  afterEach(() => vi.unstubAllGlobals());
 
   it("shows the session's tenant (as a link) and its events, scoped to this session only", async () => {
     render(
@@ -81,6 +96,32 @@ describe("SessionDetailClient", () => {
     ]);
     render(<ToastProvider><SessionDetailClient /></ToastProvider>);
     await waitFor(() => expect(screen.getByText("Events in this session (1)")).toBeInTheDocument());
+  });
+
+  it("clears device data, journey and event details when a resumed session was erased", async () => {
+    render(<ToastProvider><SessionDetailClient /></ToastProvider>);
+    await waitFor(() => expect(screen.getByText("203.0.113.7")).toBeInTheDocument());
+    await waitFor(() => expect(SessionSource.current).toBeDefined());
+    act(() => SessionSource.current?.reset?.(new MessageEvent("reset-required", {data: JSON.stringify({reason:"session_unavailable",events:[]})})));
+    expect(await screen.findByText("Session not found")).toBeInTheDocument();
+    expect(screen.queryByText("203.0.113.7")).not.toBeInTheDocument();
+    expect(screen.queryByText("gameplay")).not.toBeInTheDocument();
+    expect(screen.queryByText("Events in this session (1)")).not.toBeInTheDocument();
+  });
+
+  it("refreshes session metadata after the durable baseline instead of retaining pre-checkpoint data", async () => {
+    render(<ToastProvider><SessionDetailClient /></ToastProvider>);
+    await waitFor(() => expect(screen.getByText("203.0.113.7")).toBeInTheDocument());
+    await waitFor(() => expect(SessionSource.current).toBeDefined());
+    const replacement: Session = { ID:"s1", TenantID:"t1", StartedAt:"", LastSeen:"", EventCount:0, UserAgent:"", IP:"", DeviceInfo:"{}" };
+    vi.mocked(api.sessions.get).mockResolvedValue(replacement);
+    vi.mocked(api.events.list).mockResolvedValue([]);
+    vi.mocked(api.events.listPage).mockResolvedValue({items:[],total:0,limit:10,offset:0});
+    act(() => SessionSource.current?.onmessage?.(new MessageEvent("message",{lastEventId:"baseline",data:JSON.stringify({events:[]})})));
+    expect(await screen.findByText("Durable event stream live")).toBeInTheDocument();
+    expect(screen.queryByText("203.0.113.7")).not.toBeInTheDocument();
+    expect(screen.queryByText("gameplay")).not.toBeInTheDocument();
+    expect(screen.getByText("Events in this session (0)")).toBeInTheDocument();
   });
 
   it("shows a not-found state for an unknown session id", async () => {

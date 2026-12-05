@@ -5,10 +5,10 @@ import type { Event } from "@/lib/api";
 class FakeSource {
   onmessage: ((ev: MessageEvent) => void) | null = null;
   onerror: ((ev: globalThis.Event) => void) | null = null;
-  reset: (() => void) | null = null;
+  reset: ((ev?: MessageEvent) => void) | null = null;
   closed = false;
   constructor(readonly url: string) {}
-  addEventListener(name: string, handler: () => void) { if (name === "reset-required") this.reset = handler; }
+  addEventListener(name: string, handler: (ev?: MessageEvent) => void) { if (name === "reset-required") this.reset = handler; }
   close() { this.closed = true; }
   frame(id: string, events: Event[]) {
     this.onmessage?.(new MessageEvent("message", { data: JSON.stringify({events}), lastEventId: id }));
@@ -28,16 +28,16 @@ const tick = async () => { await Promise.resolve(); await Promise.resolve(); };
 
 function fixture(loadHistory = vi.fn().mockResolvedValue(history([]))) {
   const sources: FakeSource[] = [];
-  const onRows = vi.fn(), onHistory = vi.fn(), onReset = vi.fn(), onStatus = vi.fn();
+  const onRows = vi.fn(), onHistory = vi.fn(), onReset = vi.fn(), onStatus = vi.fn(), onUnavailable = vi.fn();
   const stop = startDurableSessionStream({
     tenantId: "tenant-a", sessionId: "session-a", from: 100,
-    loadHistory, onRows, onHistory, onReset, onStatus,
+    loadHistory, onRows, onHistory, onReset, onStatus, onUnavailable,
     createSource(url) {
       const source = new FakeSource(url); sources.push(source);
       return source as unknown as EventSource;
     },
   });
-  return { sources, loadHistory, onRows, onHistory, onReset, onStatus, stop };
+  return { sources, loadHistory, onRows, onHistory, onReset, onStatus, onUnavailable, stop };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -95,6 +95,25 @@ describe("durable session stream", () => {
       await tick();
       expect(f.onRows.mock.lastCall?.[0].map((e: Event)=>e.EventID)).toEqual(["replacement"]);
       expect(load).toHaveBeenCalledTimes(2);
+    } finally { f.stop(); }
+  });
+
+  it("terminates a deleted-session stream and cannot restore a delayed history response", async () => {
+    vi.useFakeTimers();
+    const pending = deferred<ReturnType<typeof history>>();
+    const f = fixture(vi.fn(() => pending.promise));
+    try {
+      f.sources[0].frame("cursor", []);
+      f.sources[0].reset?.(new MessageEvent("reset-required", {data: JSON.stringify({reason:"session_unavailable",events:[]})}));
+      expect(f.onReset).toHaveBeenCalledTimes(1);
+      expect(f.onUnavailable).toHaveBeenCalledTimes(1);
+      expect(f.sources[0].closed).toBe(true);
+      pending.resolve(history([event("deleted")]));
+      await tick();
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(f.onRows).not.toHaveBeenCalled();
+      expect(f.onHistory).not.toHaveBeenCalled();
+      expect(f.sources).toHaveLength(1);
     } finally { f.stop(); }
   });
 

@@ -1,7 +1,7 @@
-import type { Event } from "@/lib/api";
+import type { Event, Session } from "@/lib/api";
 
 export type DurableSessionStatus = "connecting" | "loading" | "live" | "reconnecting" | "resetting";
-export type SessionHistory = { rows: Event[]; tableRows: Event[]; total: number };
+export type SessionHistory = { rows: Event[]; tableRows: Event[]; total: number; session?: Session };
 
 type Options = {
   tenantId: string;
@@ -11,6 +11,7 @@ type Options = {
   onRows: (rows: Event[]) => void;
   onHistory: (history: SessionHistory) => void;
   onReset: () => void;
+  onUnavailable?: () => void;
   onStatus: (status: DurableSessionStatus) => void;
   createSource?: (url: string) => EventSource;
 };
@@ -98,6 +99,13 @@ export function startDurableSessionStream(options: Options): () => void {
     });
   }
 
+  function stop() {
+    active = false;
+    generation++;
+    clearTimeout(timer);
+    disconnect();
+  }
+
   function connect() {
     if (!active) return;
     const params = new URLSearchParams({ mode: "durable", tenant_id: tenantId, session_id: sessionId });
@@ -136,17 +144,25 @@ export function startDurableSessionStream(options: Options): () => void {
     current.onerror = () => {
       if (active && source === current) retry("reconnecting");
     };
-    current.addEventListener("reset-required", () => {
-      if (active && source === current) reset();
+    current.addEventListener("reset-required", event => {
+      if (!active || source !== current) return;
+      let unavailable = false;
+      try {
+        unavailable = JSON.parse((event as MessageEvent).data).reason === "session_unavailable";
+      } catch { /* An unknown reset reason still requires reconciliation. */ }
+      if (unavailable) {
+        stop();
+        rows = [];
+        cursor = "";
+        options.onReset();
+        options.onUnavailable?.();
+        return;
+      }
+      reset();
     });
   }
 
   options.onStatus("connecting");
   connect();
-  return () => {
-    active = false;
-    generation++;
-    clearTimeout(timer);
-    disconnect();
-  };
+  return stop;
 }
