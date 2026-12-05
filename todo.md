@@ -15,7 +15,6 @@ Use TDD and the repository rules in [AGENTS.md](AGENTS.md) and [phases.md](phase
 
 - [ ] Enable and verify existing scheduled PostgreSQL backup/restore drills with isolated targets and independent object storage; add representative data reconciliation and measured recovery time/point objectives, including pending events, receipts and quota state.
 - [ ] Validate redundant load-balancer failover and production service discovery; test loss of an active proxy without relying on transparent migration of existing TCP streams.
-- [ ] Add durable live-event/counter delivery and explicit reconnect/resume semantics across replicas where needed; existing query-stream checkpoints do not guarantee durable live notifications.
 - [ ] Reconcile documentation and deployed configuration for tenant scopes, migration mode, readiness, credential roles and production storage; test upgrades and rollback with mixed-version restrictions.
 - [ ] Review privacy defaults for identifiers, IP/user-agent collection, pseudonymization, erasure, retention and SDK automatic tracking; implement missing configurable controls and verify end-to-end deletion.
 - [ ] Audit repository and deployment secret handling, TLS, key rotation and authorization boundaries; verify no real secrets are tracked, and remediate any confirmed exposure without reproducing secret values.
