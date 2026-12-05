@@ -39,16 +39,36 @@ jobs:
           aws-access-key-id: ${{ secrets.BACKUP_AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.BACKUP_AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ vars.BACKUP_AWS_REGION || 'us-east-1' }}
-      - name: Download backup and checksum
+      - name: Build compatible PostgreSQL 17 restore image
+        run: docker build -f deploy/backup/Dockerfile -t eye-restore-drill:ci .
+      - name: Download encrypted backup and checksum
         run: |
-          test -n "$BACKUP_URI"
-          mkdir -p /tmp/eye-backup
-          aws s3 cp "$BACKUP_URI" /tmp/eye-backup/eye.dump
-          aws s3 cp "${BACKUP_URI}.sha256" /tmp/eye-backup/eye.dump.sha256
-      - name: Run isolated restore drill
+          set -euo pipefail
+          umask 077
+          [[ "$BACKUP_URI" == s3://?* ]]
+          mkdir -p "$RUNNER_TEMP/eye-backup"
+          aws s3 cp "$BACKUP_URI" "$RUNNER_TEMP/eye-backup/eye.dump"
+          aws s3 cp "${BACKUP_URI}.sha256" "$RUNNER_TEMP/eye-backup/eye.dump.sha256"
+      - name: Run isolated encrypted restore drill
         env:
-          BACKUP_FILE: /tmp/eye-backup/eye.dump
-        run: deploy/backup/restore-drill.sh
+          DRILL_AGE_IDENTITY: ${{ secrets.EYE_DRILL_AGE_IDENTITY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$DRILL_AGE_IDENTITY"
+          identity="$RUNNER_TEMP/eye-backup/identity"
+          trap 'rm -f -- "$identity"' EXIT
+          printf '%s\n' "$DRILL_AGE_IDENTITY" > "$identity"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$RUNNER_TEMP/eye-backup:/backup:ro" \
+            -e DRILL_DATABASE_URL -e DRILL_TIMESCALE_VERSION \
+            -e DRILL_REQUIRE_ENCRYPTION=true \
+            -e DRILL_AGE_IDENTITY_FILE=/backup/identity \
+            -e BACKUP_FILE=/backup/eye.dump \
+            --entrypoint /usr/local/bin/eye-restore-drill eye-restore-drill:ci
+      - name: Remove downloaded fixture and identity
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/eye-backup"
 
   restore-contract:
     name: PostgreSQL Restore Safety and Fixture
@@ -70,14 +90,14 @@ jobs:
       DRILL_DATABASE_URL: postgresql://postgres:local-ci-only@127.0.0.1:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y age python3-yaml
       - run: python3 tests/deploy/test_restore_drill.py
       - run: python3 tests/deploy/test_backup_publication.py
-      - run: sudo apt-get update -qq && sudo apt-get install -y python3-yaml
       - run: python3 tests/deploy/test_backup_manifest.py
       - name: Verify backup container
         run: |
           docker build -f deploy/backup/Dockerfile -t eye-backup-ci .
-          docker run --rm --entrypoint /bin/bash eye-backup-ci -ec 'test "$(id -u)" = 999; pg_dump --version; aws --version; bash -n /usr/local/bin/eye-postgres-backup'
+          docker run --rm --entrypoint /bin/bash eye-backup-ci -ec 'test "$(id -u)" = 999; pg_dump --version; aws --version; age --version; bash -n /usr/local/bin/eye-postgres-backup /usr/local/bin/eye-restore-drill'
       - name: Restore and reconcile disposable PostgreSQL fixture
         shell: bash
         run: |
@@ -118,6 +138,26 @@ jobs:
           PY
           test "$(psql "$DRILL_DATABASE_URL" -At -c "SELECT count(*) FROM pg_database WHERE datname LIKE 'eye_drill_%'")" = 0
           test "$(psql "$DATABASE_URL" -At -c 'SELECT count(*) FROM events')" = 4
+          # Exercise real encryption, not a stub, and decrypt directly to
+          # pg_restore in the disposable database. Do not retain plaintext.
+          age-keygen -o "$RUNNER_TEMP/drill-identity"
+          age-keygen -y "$RUNNER_TEMP/drill-identity" > "$RUNNER_TEMP/recipients.txt"
+          export BACKUP_REQUIRE_ENCRYPTION=true
+          export BACKUP_AGE_RECIPIENT_FILE="$RUNNER_TEMP/recipients.txt"
+          export BACKUP_FILE="$(bash deploy/backup/postgres-backup.sh)"
+          [[ "$BACKUP_FILE" == *.dump.age ]]
+          export DRILL_REQUIRE_ENCRYPTION=true
+          export DRILL_AGE_IDENTITY_FILE="$RUNNER_TEMP/drill-identity"
+          bash deploy/backup/restore-drill.sh | tee "$RUNNER_TEMP/encrypted-restore-result"
+          python3 - "$RUNNER_TEMP/restore-result" "$RUNNER_TEMP/encrypted-restore-result" <<'PY'
+          import json, sys
+          def counts(path):
+              return next(json.loads(line) for line in open(path) if line.startswith("{"))
+          assert counts(sys.argv[1]) == counts(sys.argv[2])
+          PY
+          test "$(psql "$DRILL_DATABASE_URL" -At -c "SELECT count(*) FROM pg_database WHERE datname LIKE 'eye_drill_%'")" = 0
+          rm -f -- "$RUNNER_TEMP/drill-identity"
+          echo "ENCRYPTED_RESTORE_FIXTURE ciphertext=true isolated_restore=true exact_counts=true" >> "$GITHUB_STEP_SUMMARY"
 
   timescale-restore-contract:
     name: TimescaleDB Hypertable Restore
