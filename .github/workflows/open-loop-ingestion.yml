@@ -1,0 +1,88 @@
+name: Open-loop PostgreSQL Ingestion
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "server/cmd/server/open_loop*_test.go"
+      - ".github/workflows/open-loop-ingestion.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  open-loop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: timescale/timescaledb:latest-pg17
+        env:
+          POSTGRES_PASSWORD: local-ci-only
+          POSTGRES_DB: eye_open_loop
+          POSTGRES_USER: eye
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U eye -d eye_open_loop"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Validate independent nonblocking scheduler
+        run: go test ./server/cmd/server -run '^TestOpenLoopScheduler' -race -count=1 -timeout=30s
+      - name: Build actual API server
+        run: go build -o "$RUNNER_TEMP/eye-open-loop-server" ./server/cmd/server
+      - name: Measure independently paced offered load
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/eye-open-loop.XXXXXX")"
+          export EYE_ENV=production DB_DRIVER=postgres DB_MIGRATION_MODE=only ENABLE_POSTGRES_RLS=true
+          export PORT=18082 SNAPSHOT_DIR="$work/snapshots" MODEL_REGISTRY_DIR="$work/models"
+          export ADMIN_KEY="ci-open-loop-$(openssl rand -hex 16)" API_KEY_SALT="ci-open-loop-salt-$(openssl rand -hex 16)"
+          export PGPASSWORD=local-ci-only
+          export DATABASE_URL="postgresql://eye:$PGPASSWORD@127.0.0.1:5432/eye_open_loop?sslmode=disable"
+          "$RUNNER_TEMP/eye-open-loop-server"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f deploy/postgres/monthly-usage.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f deploy/postgres/runtime-role.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f deploy/postgres/ingest-role.sql
+          runtime_password="$(openssl rand -hex 16)"
+          ingest_password="$(openssl rand -hex 16)"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v runtime_password="$runtime_password" -v ingest_password="$ingest_password" <<'SQL'
+          ALTER ROLE eye_runtime PASSWORD :'runtime_password';
+          ALTER ROLE eye_ingest PASSWORD :'ingest_password';
+          SQL
+          export RUNTIME_DATABASE_URL="postgresql://eye_runtime:$runtime_password@127.0.0.1:5432/eye_open_loop?sslmode=disable"
+          export INGEST_DATABASE_URL="postgresql://eye_ingest:$ingest_password@127.0.0.1:5432/eye_open_loop?sslmode=disable"
+          export DATABASE_URL="$RUNTIME_DATABASE_URL" DB_MIGRATION_MODE=external MATERIALIZED_QUOTA_USAGE=true
+          export REQUIRE_SCOPED_INGEST=true INGEST_DRAIN_MIN_EVENTS=500
+          export EYE_TEST_OPEN_LOOP=1 EYE_TEST_MATERIALIZED_QUOTA=1
+          "$RUNNER_TEMP/eye-open-loop-server" >"$work/server.log" 2>&1 &
+          server_pid=$!
+          cleanup() {
+            status=$?
+            kill "$server_pid" 2>/dev/null || true
+            wait "$server_pid" 2>/dev/null || true
+            if [[ "$status" != 0 ]]; then tail -n 80 "$work/server.log"; fi
+            rm -rf -- "$work"
+          }
+          trap cleanup EXIT
+          for i in $(seq 1 60); do
+            kill -0 "$server_pid"
+            if curl -fsS http://127.0.0.1:18082/readyz | jq -e '.status == "ready"' >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18082/readyz | jq -e '.status == "ready"' >/dev/null
+          go test ./server/cmd/server -run '^TestPostgresOpenLoopAPI$' -v -count=1 -timeout=3m | tee postgres-open-loop.txt
+          grep 'OPEN_LOOP_LOAD nominal_offered_eps=' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: postgres-open-loop
+          path: postgres-open-loop.txt
+          if-no-files-found: ignore
