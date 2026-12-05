@@ -199,7 +199,7 @@ func run(ctx context.Context) error {
 	if cfg.DBDriver != "postgres" && cfg.DBDriver != "postgresql" && cfg.DBDriver != "timescale" {
 		setTenantContext = nil
 	}
-	sessionsHandler := &handler.SessionsHandler{DB: db, SetTenantContext: setTenantContext, GeoIP: geoIP, Intelligence: intelligenceSvc, DisableIP: cfg.SessionDisableIP, DisableUserAgent: cfg.SessionDisableUserAgent, DisableDeviceInfo: cfg.SessionDisableDeviceInfo}
+	sessionsHandler := &handler.SessionsHandler{DB: db, SetTenantContext: setTenantContext, GeoIP: geoIP, Intelligence: intelligenceSvc, DisableIP: cfg.SessionDisableIP, DisableUserAgent: cfg.SessionDisableUserAgent, DisableDeviceInfo: cfg.SessionDisableDeviceInfo, PIIFields: piiFields, DetectPII: cfg.PIIDetection}
 	adminSessions := adminAuth(sessionsHandler)
 	createSession := handler.Audit(db, handler.TenantOrAdminAuth(cfg.AdminKey, verifyTenantKey, sessionsHandler))
 	mux.HandleFunc("/sessions", func(w http.ResponseWriter, r *http.Request) {
