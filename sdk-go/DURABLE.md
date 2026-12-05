@@ -38,3 +38,8 @@ Count, serialized event-array bytes (excluding metadata) and age limits default 
 The durable client also rejects HTTP redirects; configure the final API URL directly. Redirect failures retain unconfirmed events under the normal queue limits.
 
 کلاینت پایدار نیز تغییر مسیر HTTP را رد می‌کند؛ نشانی نهایی API را مستقیم تنظیم کنید. رویداد تأییدنشده طبق محدودیت صف باقی می‌ماند.
+
+
+### Automatic replay
+
+Call `done, err := client.StartAutoReplay(ctx, 5*time.Second, onError)` to attempt delivery immediately and retry periodically. Cancel the supplied context and wait for `done` before shutting down the client. Only one replay loop per client is allowed. Callbacks run on the replay goroutine and must return promptly. The existing queue lock serializes manual and automatic flushes. Close cancels replay after obtaining the queue lock; cancel the context first to interrupt active HTTP requests. Separate processes still require separate queue paths.

@@ -56,6 +56,8 @@ type DurableClient struct {
 	gate chan struct{}
 	state durableState
 	closed bool
+	replayCancel context.CancelFunc
+	replayDone chan struct{}
 }
 
 func NewDurableClient(opts DurableOptions) (*DurableClient,error) {
@@ -128,7 +130,7 @@ func (c *DurableClient) unlock(){<-c.gate}
 func (c *DurableClient) Close() error {
 	c.gate<-struct{}{}
 	defer c.unlock()
-	if !c.closed {c.closed=true;durablePaths.Delete(c.path)}
+	if !c.closed {c.closed=true;if c.replayCancel!=nil {c.replayCancel()};durablePaths.Delete(c.path)}
 	return nil
 }
 
@@ -238,4 +240,43 @@ func (c *DurableClient) ClearQueue()error{
 	c.wire.SetSessionID("")
 	c.wire.mu.Lock();c.wire.receiptNotBefore=time.Time{};c.wire.mu.Unlock()
 	return nil
+}
+
+
+// StartAutoReplay starts immediate and periodic receipt-aware delivery.
+// Cancellation stops future attempts and propagates to active HTTP requests.
+// Wait for the returned channel before starting another replay loop.
+// Error callbacks execute on the replay goroutine and must return promptly.
+func (c *DurableClient) StartAutoReplay(ctx context.Context, interval time.Duration, onError func(error)) (<-chan struct{}, error) {
+	if interval < time.Second || interval > time.Hour {
+		return nil, errors.New("eyesdk: replay interval must be between one second and one hour")
+	}
+	if err := c.lock(ctx); err != nil { return nil, err }
+	defer c.unlock()
+	if c.replayDone != nil {
+		select {
+		case <-c.replayDone:
+		default: return nil, errors.New("eyesdk: automatic replay already running")
+		}
+	}
+	replayCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	c.replayCancel, c.replayDone = cancel, done
+	go func() {
+		defer close(done)
+		defer cancel()
+		for {
+			if replayCtx.Err() != nil { return }
+			_, err := c.Flush(replayCtx)
+			if err != nil && replayCtx.Err() == nil && onError != nil { onError(err) }
+			timer := time.NewTimer(interval)
+			select {
+			case <-replayCtx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
+	}()
+	return done, nil
 }
