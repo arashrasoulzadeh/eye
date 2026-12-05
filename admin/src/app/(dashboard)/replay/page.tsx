@@ -21,7 +21,7 @@ export default function ReplayPage() {
   const { language } = useLanguage();
   const t = (value: string) => translate(value, language);
   const { tenantId: globalTenant } = useTenant();
-  const { from, to, hours } = useTimeRange();
+  const { from: globalFrom, to: globalTo, hours } = useTimeRange();
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [tenant, setTenant] = useState("");
   const [pending, setPending] = useState<Operation | null>(null);
@@ -69,13 +69,13 @@ export default function ReplayPage() {
   }
 
   function start() {
-    if (!selectedTenant || !Number.isFinite(from) || !Number.isFinite(to) || from >= to) {
+    if (!selectedTenant || !Number.isFinite(globalFrom) || !Number.isFinite(globalTo) || globalFrom >= globalTo) {
       setError("Choose a valid replay range");
       return;
     }
     if (pending || inFlight.current) return;
     if (!window.confirm(t("Replay creates additional events. Confirm this tenant and range?"))) return;
-    void submit({ tenant: selectedTenant, from, to, id: newOperationID() });
+    void submit({ tenant: selectedTenant, from: globalFrom, to: globalTo, id: newOperationID() });
   }
 
   function abandon() {
