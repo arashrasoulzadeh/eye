@@ -233,6 +233,36 @@ export class EyeReactNativeClient {
     return total;
   }
 
+  private replayStop?: () => void;
+
+  /** Opt-in startup and periodic replay while the app's JS runtime is active.
+   * Call the returned teardown on unmount or when leaving the foreground. */
+  startAutoReplay(intervalMs = 5000, onError?: (error: unknown) => void): () => void {
+    if (!Number.isSafeInteger(intervalMs) || intervalMs < 1000 || intervalMs > 3600000)
+      throw new Error("replay interval must be between 1000 and 3600000 ms");
+    if (this.replayStop) throw new Error("automatic replay already running");
+    const controller = new AbortController();
+    let active = false;
+    const replay = () => {
+      if (active || controller.signal.aborted) return;
+      active = true;
+      this.flush(controller.signal).catch(error => {
+        if (!controller.signal.aborted) {
+          try { onError?.(error); } catch { /* observer must not interrupt delivery */ }
+        }
+      }).finally(() => { active = false; });
+    };
+    const timer = setInterval(replay, intervalMs);
+    const stop = () => {
+      controller.abort();
+      clearInterval(timer);
+      if (this.replayStop === stop) this.replayStop = undefined;
+    };
+    this.replayStop = stop;
+    replay();
+    return stop;
+  }
+
   async diagnostics(): Promise<Diagnostics> { return this.withLock(async () => { await this.load(); await this.pruneConfiguredQueue(); return { tenantId: this.opts.tenantId, sessionId: this.state.sessionId, queuedEvents: this.state.events.length, droppedEvents: this.state.droppedEvents, lastFlushAt: this.state.lastFlushAt, lastError: this.state.lastError }; }); }
 }
 
