@@ -50,3 +50,7 @@ Session, admission and receipt requests use Fetch's `redirect: "manual"` policy 
 ### Automatic queue replay
 
 Call `const stop = client.startAutoReplay(5000, console.error)` when the app is active. It attempts immediate delivery and retries periodically. Call `stop()` on unmount or when leaving the foreground; enable `receiptAwareFlush: true` for cancellation-aware selective reconciliation. Legacy in-flight requests may finish. Manual and automatic flushes share the existing queue lock. The app must manage its own foreground lifecycle; JavaScript timers do not guarantee execution while suspended. Use one client per storage key.
+
+Numeric Retry-After delta seconds are capped at 24 hours, matching the other durable SDKs; future HTTP-date values remain absolute deadlines. The cap prevents malformed oversized numeric hints from disabling replay indefinitely.
+
+مقدار عددی Retry-After بر حسب ثانیه مانند سایر SDKهای پایدار حداکثر ۲۴ ساعت است؛ تاریخ HTTP آینده همچنان مهلت مطلق است. این سقف از تعویق نامحدود بازپخش با مقدار عددی غیرعادی جلوگیری می‌کند.
