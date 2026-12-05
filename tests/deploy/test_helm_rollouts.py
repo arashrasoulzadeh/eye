@@ -77,6 +77,19 @@ class HelmRolloutTests(unittest.TestCase):
             with self.subTest(args=args):
                 render(*args, ok=False)
 
+    def test_privacy_policy_is_rendered_without_changing_defaults(self):
+        for args, fields, enabled in (
+            ([], "", "false"),
+            (["--set-string", r"server.piiFields=user_id\,email", "--set", "server.piiDetection=true",
+              "--set", "server.sessionDisableIP=true"], "user_id,email", "true"),
+        ):
+            docs = render(*args)
+            spec = resource(docs, "Deployment")["spec"]
+            env = {entry["name"]: entry["value"] for entry in spec["template"]["spec"]["containers"][0]["env"] if "value" in entry}
+            self.assertEqual(env["PII_FIELDS"], fields)
+            self.assertEqual(env["PII_DETECTION"], enabled)
+            self.assertEqual(env["SESSION_DISABLE_IP"], enabled)
+
     def test_single_replica_legacy_mode_remains_available(self):
         docs = render()
         spec = resource(docs, "Deployment")["spec"]

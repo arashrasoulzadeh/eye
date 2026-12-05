@@ -166,6 +166,17 @@ def read_manifest(path):
     return data, stamp
 
 
+def snapshot_age(timestamp, maximum, now=None):
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    age = int((now-timestamp).total_seconds())
+    if maximum:
+        if not re.fullmatch(r"[0-9]{1,7}",maximum) or not 1<=int(maximum)<=2678400:
+            raise ValueError("invalid maximum snapshot age")
+        if age < -300 or age > int(maximum):
+            raise ValueError("backup snapshot outside freshness window")
+    return age
+
+
 def verify(path, target):
     manifest, timestamp = read_manifest(path)
     with Snapshot(target) as db:
@@ -187,7 +198,8 @@ def main():
     if action == "capture":
         capture(path)
     elif action == "preflight":
-        read_manifest(path)
+        _, timestamp = read_manifest(path)
+        snapshot_age(timestamp, os.environ.get("DRILL_MAX_SNAPSHOT_AGE_SECONDS",""))
     elif action == "verify":
         verify(path, os.environ["RECONCILE_TARGET_URL"])
     else:

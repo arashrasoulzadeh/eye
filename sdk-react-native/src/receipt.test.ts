@@ -121,15 +121,18 @@ describe("React Native receipt-aware durable replay", () => {
     const {client} = await setup(fetch);
     await client.ensureSession();
     await client.track("a");
-    const first = client.flush();
-    await admission;
-    const track = client.track("b");
-    const second = client.flush();
-    release();
-    expect(await first).toBe(1);
-    await track;
-    expect(await second).toBe(1);
-    expect((await client.diagnostics()).queuedEvents).toBe(0);
+    const stop = client.startAutoReplay(3600000);
+    try {
+      await admission;
+      const track = client.track("b");
+      const second = client.flush();
+      release();
+      await track;
+      expect(await second).toBe(1);
+      expect((await client.diagnostics()).queuedEvents).toBe(0);
+      expect(fetch.mock.calls.filter(([url]) => String(url).endsWith("/ingest"))
+        .map(([, init]) => events(init).map(e => e.event_name))).toEqual([["a"], ["b"]]);
+    } finally { release(); stop(); }
   });
 });
 
@@ -341,4 +344,25 @@ describe("credentialed redirect policy", () => {
       }
     }
   });
+});
+
+
+it("bounds excessive Retry-After delta seconds across restart", async () => {
+  const clock=vi.spyOn(Date,"now").mockReturnValue(1000);
+  try {
+    let admission=0;
+    const {client,options}=await setup(async input=>{
+      const route=String(input);
+      if(route.endsWith("/sessions"))return json({ID:"s"});
+      if(route.endsWith("/ingest/receipts"))return json({admitted_event_ids:[]});
+      admission++;
+      return new Response("busy",{status:429,headers:{"Retry-After":"9999999999999999999999999999"}});
+    });
+    await client.ensureSession();
+    await client.track("a");
+    await expect(client.flush()).rejects.toThrow();
+    const reopened=new EyeReactNativeClient(options);
+    await expect(reopened.flush()).rejects.toMatchObject({name:"ReceiptRetryDeferredError",notBefore:86401000});
+    expect(admission).toBe(1);
+  } finally {clock.mockRestore();}
 });

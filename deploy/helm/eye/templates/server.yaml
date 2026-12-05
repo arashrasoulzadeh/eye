@@ -58,6 +58,10 @@ spec:
               value: {{ .Values.server.materializedQuotaUsage | quote }}
             - name: ENABLE_POSTGRES_RLS
               value: {{ .Values.server.enablePostgresRLS | quote }}
+            - name: PII_FIELDS
+              value: {{ .Values.server.piiFields | quote }}
+            - name: PII_DETECTION
+              value: {{ .Values.server.piiDetection | quote }}
             - name: SESSION_DISABLE_IP
               value: {{ .Values.server.sessionDisableIP | quote }}
             - name: SESSION_DISABLE_USER_AGENT

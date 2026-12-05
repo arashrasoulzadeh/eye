@@ -97,6 +97,44 @@ async function run() {
     assert((await b.diagnostics()).queuedEvents === 0,"concurrent flushes drain once");
     assert(admissions.at(-1)?.length === 2,"only one two-event batch admitted");
 
+    // Scheduled delivery and manual flush must share the same durable lock.
+    await a.track("scheduled");
+    let entered!:()=>void, release!:()=>void;
+    const started=new Promise<void>(resolve=>{entered=resolve;});
+    const blocked=new Promise<void>(resolve=>{release=resolve;});
+    const normal=window.fetch;
+    const scheduled:any[][]=[];
+    window.fetch=async (_input,init)=>{
+      const batch=JSON.parse(String(init?.body)).events;
+      scheduled.push(batch);
+      if(scheduled.length===1){entered();await blocked;}
+      return Response.json({accepted:batch.length,rejected:0});
+    };
+    const stop=a.startAutoReplay(1000);
+    try {
+      await started;
+      let duplicateRejected=false;
+      try {const duplicate=a.startAutoReplay(1000);duplicate();}
+      catch {duplicateRejected=true;}
+      assert(duplicateRejected,"duplicate replay scheduler must reject");
+      const payload={nested:{value:"original"}};
+      const tracked=a.track("manual",{},payload);
+      payload.nested.value="changed";
+      const manual=a.flush();
+      release();
+      await tracked;
+      assert(await manual===1,"manual flush must send newly tracked event once");
+      assert(JSON.stringify(scheduled.map(batch=>batch.map(event=>event.event_name)))===JSON.stringify([["scheduled"],["manual"]]),"scheduled and manual replay order");
+      assert(scheduled[1][0].payload.nested.value==="original","scheduled overlap snapshot");
+    } finally {release();stop();window.fetch=normal;}
+    const restart=a.startAutoReplay(1000);
+    stop();
+    let staleStopRejected=false;
+    try{const duplicate=a.startAutoReplay(1000);duplicate();}
+    catch{staleStopRejected=true;}
+    restart();
+    assert(staleStopRejected,"old teardown must not clear new scheduler");
+
     const expiry = new DurableEyeClient({...opts,queueKey:crypto.randomUUID(),maxEventAgeMs:1});
     await expiry.ensureSession();
     await expiry.track("expire");
