@@ -321,7 +321,7 @@ func main() {
 	// Phase 14: SSE bridge for the admin panel, since a browser can't speak
 	// gRPC directly — wraps the same liveCounters hub the LiveCounters gRPC
 	// stream above serves.
-	mux.Handle("/live-counters", adminAuth(&handler.LiveCountersHandler{Hub: liveCounters}))
+	mux.Handle("/live-counters", adminAuth(&handler.LiveCountersHandler{Hub: liveCounters, Query: qs}))
 	// Phase 14: SSE bridge for live per-session updates (EventCount, LastSeen).
 	mux.Handle("/live-session", adminAuth(&handler.LiveSessionHandler{DB: db}))
 	// Phase 14: SSE bridge for live per-session events.

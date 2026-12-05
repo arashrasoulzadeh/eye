@@ -212,6 +212,10 @@ data: {"events": [{"EventID": "evt-001", "EventName": "click", ...}]}
 data: {"events": [{"EventID": "evt-002", "EventName": "scroll", ...}]}
 ```
 
+### Committed counter snapshots (opt-in)
+
+`GET /live-counters?tenant_id=my-tenant&mode=committed` uses the same admin authentication and response shape. Check `X-Eye-Live-Mode: committed-count-v1` before relying on the new semantics (old replicas may ignore the parameter). Each connection starts with the current number of retained raw events for that tenant; the server polls about every two seconds and sends changed counts. Queued but undrained events are excluded. Retention and erasure can reduce the count. Reconnect recovers current committed state, not intermediate notifications. Database errors return 503 before streaming or disconnect the stream; they never fabricate zero. Reads use the existing bounded query service, but large-tenant count cost still requires staging measurement. Omit `mode` for the legacy process-local admission counter; gRPC behavior is unchanged.
+
 ## Persistent analytics buckets
 
 Bucket counts are persisted during ingestion for fast historical charts. Existing events are backfilled when the server starts.
