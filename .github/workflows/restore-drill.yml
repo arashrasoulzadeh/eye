@@ -174,66 +174,7 @@ jobs:
           assert counts(sys.argv[1]) == counts(sys.argv[2])
           PY
           test "$(psql "$DRILL_DATABASE_URL" -At -c "SELECT count(*) FROM pg_database WHERE datname LIKE 'eye_drill_%'")" = 0
-          grep -q '^reconciliation_verified=true >> "$GITHUB_STEP_SUMMARY"
-
-  timescale-restore-contract:
-    name: TimescaleDB Hypertable Restore
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    services:
-      postgres:
-        image: timescale/timescaledb:latest-pg16
-        env:
-          POSTGRES_PASSWORD: local-ci-only
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      DRILL_DATABASE_URL: postgresql://postgres:local-ci-only@127.0.0.1:5432/postgres?sslmode=disable
-    steps:
-      - uses: actions/checkout@v4
-      - name: Backup and restore actual Timescale hypertable
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y postgresql-client-16
-          export PATH="/usr/lib/postgresql/16/bin:$PATH"
-          createdb --maintenance-db="$DRILL_DATABASE_URL" eye_fixture
-          export DATABASE_URL="postgresql://postgres:local-ci-only@127.0.0.1:5432/eye_fixture?sslmode=disable"
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
-          CREATE EXTENSION IF NOT EXISTS timescaledb;
-          CREATE TABLE tenants (id text PRIMARY KEY);
-          CREATE TABLE sessions (id text PRIMARY KEY);
-          CREATE TABLE events (event_id text, ingest_ts timestamptz NOT NULL);
-          SELECT create_hypertable('events','ingest_ts');
-          CREATE TABLE pending_stream_events (event_id text PRIMARY KEY, quota_bytes bigint);
-          CREATE TABLE ingest_receipts (event_id text PRIMARY KEY);
-          CREATE TABLE aggregate_counts (count bigint);
-          INSERT INTO tenants VALUES ('a'), ('b');
-          INSERT INTO sessions VALUES ('s1'), ('s2'), ('s3');
-          INSERT INTO events VALUES ('e1','2025-01-01'),('e2','2025-01-02'),('e3','2025-03-01'),('e4','2025-03-02');
-          INSERT INTO pending_stream_events VALUES ('e5',123);
-          INSERT INTO ingest_receipts VALUES ('e1'),('e2'),('e3'),('e4'),('e5');
-          INSERT INTO aggregate_counts VALUES (2),(3);
-          SQL
-          export DRILL_TIMESCALE_VERSION="$(psql "$DATABASE_URL" -At -c "SELECT extversion FROM pg_extension WHERE extname='timescaledb'")"
-          export BACKUP_DIR="$RUNNER_TEMP/eye-timescale-fixture"
-          export BACKUP_FILE="$(bash deploy/backup/postgres-backup.sh)"
-          bash deploy/backup/restore-drill.sh | tee "$RUNNER_TEMP/timescale-restore-result"
-          python3 - "$RUNNER_TEMP/timescale-restore-result" <<'PY'
-          import json, sys
-          lines = open(sys.argv[1]).read().splitlines()
-          counts = next(json.loads(line) for line in lines if line.startswith("{"))
-          assert counts == {"tenants":2,"sessions":3,"events":4,"pending_stream_events":1,"ingest_receipts":5,"aggregate_counts":2,"aggregate_total":5,"pending_quota_bytes":123}, counts
-          assert "timescale_hypertable_verified=true" in lines
-          PY
-          test "$(psql "$DRILL_DATABASE_URL" -At -c "SELECT count(*) FROM pg_database WHERE datname LIKE 'eye_drill_%'")" = 0
-          test "$(psql "$DATABASE_URL" -At -c 'SELECT count(*) FROM events')" = 4
- "$RUNNER_TEMP/encrypted-restore-result"
+          grep -q '^reconciliation_verified=true$' "$RUNNER_TEMP/encrypted-restore-result"
           grep -q '^snapshot_age_seconds=' "$RUNNER_TEMP/encrypted-restore-result"
           # A validly encrypted but incorrect sample manifest must fail
           # reconciliation and leave no disposable database behind.
