@@ -183,6 +183,8 @@ data: {"count": 1236}
 ```
 
 ### Live Session
+
+Reads committed session state from the shared database, including events drained by another replica. On every connection the server sends the current snapshot, then polls approximately once per second and sends changed snapshots. Optional `tenant_id` restricts the session lookup; missing, erased, or out-of-scope sessions return a zero count and zero timestamp. The `X-Eye-Live-Mode: snapshot-v1` header identifies this contract. Reconnect to recover the latest state; intermediate updates may be coalesced, and individual event replay is not provided. A database failure returns 503 before streaming or disconnects an established stream. Clients must replace their local state with each snapshot.
 ```http
 GET /live-session?session_id=a1b2c3d4e5f6...
 Cookie: admin_key=<admin_key>
@@ -209,6 +211,10 @@ data: {"events": [{"EventID": "evt-001", "EventName": "click", ...}]}
 
 data: {"events": [{"EventID": "evt-002", "EventName": "scroll", ...}]}
 ```
+
+### Committed counter snapshots (opt-in)
+
+`GET /live-counters?tenant_id=my-tenant&mode=committed` uses the same admin authentication and response shape. Check `X-Eye-Live-Mode: committed-count-v1` before relying on the new semantics (old replicas may ignore the parameter). Each connection starts with the current number of retained raw events for that tenant; the server polls about every two seconds and sends changed counts. Queued but undrained events are excluded. Retention and erasure can reduce the count. Reconnect recovers current committed state, not intermediate notifications. Database errors return 503 before streaming or disconnect the stream; they never fabricate zero. Reads use the existing bounded query service, but large-tenant count cost still requires staging measurement. Omit `mode` for the legacy process-local admission counter; gRPC behavior is unchanged.
 
 ## Persistent analytics buckets
 
