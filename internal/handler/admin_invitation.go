@@ -4,17 +4,21 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/arashrasoulzadeh/eye/internal/model"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"gorm.io/gorm/logger"
 )
 
 type AdminInvitationHandler struct{ DB *gorm.DB }
 
 func (h *AdminInvitationHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
@@ -22,23 +26,35 @@ func (h *AdminInvitationHandler) ServeHTTP(w http.ResponseWriter, r *http.Reques
 	var body struct {
 		Token string `json:"token"`
 	}
-	if json.NewDecoder(r.Body).Decode(&body) != nil || strings.TrimSpace(body.Token) == "" {
-		http.Error(w, "token is required", http.StatusBadRequest)
+	decoder:=json.NewDecoder(http.MaxBytesReader(w,r.Body,4096))
+	if decoder.Decode(&body)!=nil || decoder.Decode(new(any))!=io.EOF {
+		http.Error(w,"invalid invitation request",http.StatusBadRequest)
 		return
 	}
-	hash := sha256.Sum256([]byte(strings.TrimSpace(body.Token)))
+	token:=strings.TrimSpace(body.Token)
+	decoded,err:=hex.DecodeString(token)
+	if err!=nil||len(decoded)!=32 {
+		http.Error(w,"invitation is invalid or expired",http.StatusUnauthorized)
+		return
+	}
+	hash:=sha256.Sum256([]byte(token))
+	now:=time.Now().Unix()
 	var user model.AdminUser
-	if err := h.DB.Where("invite_token_hash = ? AND invite_expires_at > ? AND status = ?", hex.EncodeToString(hash[:]), time.Now().Unix(), "invited").First(&user).Error; err != nil {
-		http.Error(w, "invitation is invalid or expired", http.StatusUnauthorized)
+	// A single conditional UPDATE both claims the token and returns the
+	// current account. No stale full-row Save can revive a suspended or
+	// deleted account, or overwrite its role after a concurrent edit.
+	result:=h.DB.WithContext(r.Context()).Session(&gorm.Session{Logger:logger.Default.LogMode(logger.Silent)}).
+		Model(&user).Clauses(clause.Returning{}).
+		Where("invite_token_hash = ? AND invite_expires_at > ? AND status = ?",hex.EncodeToString(hash[:]),now,"invited").
+		Updates(map[string]any{"status":"active","invite_token_hash":"","invite_expires_at":0,"updated_at":now})
+	if result.Error!=nil {
+		http.Error(w,"invitation acceptance unavailable",http.StatusServiceUnavailable)
 		return
 	}
-	user.Status = "active"
-	user.InviteTokenHash = ""
-	user.InviteExpiresAt = 0
-	user.UpdatedAt = time.Now().Unix()
-	if err := h.DB.Save(&user).Error; err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	if result.RowsAffected!=1 {
+		http.Error(w,"invitation is invalid or expired",http.StatusUnauthorized)
 		return
 	}
+	w.Header().Set("Content-Type","application/json")
 	json.NewEncoder(w).Encode(user)
 }
