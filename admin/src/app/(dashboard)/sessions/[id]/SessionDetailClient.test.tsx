@@ -61,7 +61,8 @@ describe("SessionDetailClient", () => {
     expect(tenantLink).toHaveAttribute("href", "/tenants/t1");
 
     expect(api.sessions.get).toHaveBeenCalledWith("s1", "t1");
-    expect(api.events.list).toHaveBeenCalledWith({ session_id: "s1", tenant_id: "t1", from_ts: 1000, to_ts: 2000, limit: 100, offset: 0, sort: "asc" });
+    expect(api.events.list).toHaveBeenCalledWith({ session_id: "s1", tenant_id: "t1", from_ts: 1000, to_ts: 2000, fresh: true, limit: 100, offset: 0, sort: "desc" });
+    expect(api.events.listPage).toHaveBeenCalledWith({ session_id: "s1", tenant_id: "t1", from_ts: 1000, to_ts: 2000, fresh: true, limit: 10, offset: 0, sort: "asc" });
     expect(screen.getByText("Events in this session (1)")).toBeInTheDocument();
     expect(screen.getByText("gameplay")).toBeInTheDocument();
     expect(screen.getByText("click")).toBeInTheDocument();
