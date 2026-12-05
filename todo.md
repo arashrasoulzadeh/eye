@@ -8,7 +8,6 @@ Use TDD and the repository rules in [AGENTS.md](AGENTS.md) and [phases.md](phase
 
 - [ ] Add opt-in durable offline event storage (IndexedDB for web; appropriate bounded storage for native/server clients), with restart/reconnect replay, quota and expiry, explicit data deletion and unchanged event identities.
 - [ ] Verify and align receipt-aware behavior across existing Go, Web, Node, Python, Android, Swift, Flutter and React Native SDKs; implement only missing capabilities and use shared wire-contract tests.
-- [ ] Add cross-SDK end-to-end tests against the actual API server for partial admission, disconnects, process/page restarts, receipt expiry and tenant/session isolation; document best-effort delivery and buffer eviction.
 - [ ] Review client payload immutability, retry ordering and flush concurrency; add regression tests for mutation after enqueue and simultaneous scheduled/manual flushes.
 
 ## P0 — Deployment, security and recovery
