@@ -173,17 +173,10 @@ func run(ctx context.Context) error {
 	// only requests that actually passed admin auth reach it. See
 	// handler.Audit's doc comment for the single-shared-admin-key caveat.
 	adminAuth := func(h http.Handler) http.Handler {
-		return handler.AdminSessionAuth(db, cfg.AdminKey, handler.Audit(db, h))
-	}
-	adminUserRole := func(email string) (string, bool) {
-		var user model.AdminUser
-		if err := db.Where("email = ? AND status = ?", email, "active").First(&user).Error; err != nil {
-			return "", false
-		}
-		return user.Role, true
+		return handler.AdminWorkspaceAuth(db, cfg.AdminKey, handler.Audit(db, h))
 	}
 	adminUserAuth := func(h http.Handler) http.Handler {
-		return handler.AdminSessionRoleAuth(db, cfg.AdminKey, adminUserRole, []string{"owner", "admin"}, handler.Audit(db, h))
+		return handler.AdminWorkspaceRoleAuth(db, cfg.AdminKey, []string{"owner", "admin"}, handler.Audit(db, h))
 	}
 	mux.Handle("/admin-sessions", &handler.AdminSessionsHandler{DB: db, AdminKey: cfg.AdminKey})
 	mux.Handle("/tenants", adminAuth(&handler.TenantsHandler{Svc: adminSvc}))
@@ -328,7 +321,7 @@ func run(ctx context.Context) error {
 	mux.Handle("/aggregate-counts", adminAuth(&handler.AggregateCountsHandler{DB: db}))
 
 	mux.Handle("/compression/assessment", adminUserAuth(&handler.CompressionHandler{DB: db}))
-	mux.Handle("/compression/prune", handler.AdminSessionRoleAuth(db, cfg.AdminKey, adminUserRole, []string{"owner"}, handler.Audit(db, &handler.CompressionExecuteHandler{DB: db})))
+	mux.Handle("/compression/prune", handler.AdminWorkspaceRoleAuth(db, cfg.AdminKey, []string{"owner"}, handler.Audit(db, &handler.CompressionExecuteHandler{DB: db})))
 	mux.Handle("/metrics", adminAuth(&handler.MetricsHandler{DB: db}))
 	mux.Handle("/slo", adminAuth(handler.SLOHandler{}))
 	// Dashboard cache: serves pre-computed metrics updated by a background job.

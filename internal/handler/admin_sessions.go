@@ -33,19 +33,26 @@ func adminSessionID() string {
 
 // authenticateAdmin shares the credential policy for HTTP and gRPC read
 // endpoints. A zero session identifies successful shared-key authentication.
-func authenticateAdmin(ctx context.Context, db *gorm.DB, legacyKey, key, token string) (model.AdminSession, bool) {
-	var session model.AdminSession
+type adminPrincipal struct {
+	model.AdminSession
+	Role string
+}
+type adminPrincipalKey struct{}
+
+func authenticateAdmin(ctx context.Context, db *gorm.DB, legacyKey, key, token string) (adminPrincipal, bool) {
+	session := adminPrincipal{Role:"owner"}
 	if secureKeyEqual(legacyKey,key) { return session,true }
 	token = strings.TrimSpace(token)
 	if token == "" || db == nil { return session,false }
 	hash := sha256.Sum256([]byte(token))
-	err := db.WithContext(ctx).Where("token_hash = ? AND revoked_at = 0 AND expires_at > ?", hex.EncodeToString(hash[:]), time.Now().Unix()).First(&session).Error
+	err := db.WithContext(ctx).Where("token_hash = ? AND revoked_at = 0 AND expires_at > ?", hex.EncodeToString(hash[:]), time.Now().Unix()).First(&session.AdminSession).Error
 	if err != nil { return session,false }
 	if session.UserID == "" && session.Email != "" { return session,false }
 	if session.UserID != "" {
 		var user model.AdminUser
-		if err:=db.WithContext(ctx).Where("status = ? AND id = ?", "active",session.UserID).First(&user).Error;err!=nil || user.Email=="" { return session,false }
+		if err:=db.WithContext(ctx).Where("status = ? AND id = ?", "active",session.UserID).First(&user).Error;err!=nil || user.Email=="" || !containsRole([]string{"owner","admin","analyst","viewer"},user.Role) { return session,false }
 		session.Email=user.Email
+		session.Role=user.Role
 	}
 	return session,true
 }
@@ -67,8 +74,9 @@ func AdminSessionAuth(db *gorm.DB, legacyKey string, next http.Handler) http.Han
 		}
 		r.Header.Del("x-admin-email")
 		if session.Email != "" { r.Header.Set("x-admin-email",session.Email) }
+		r=r.WithContext(context.WithValue(r.Context(),adminPrincipalKey{},session))
 		if session.ID!="" && isAdminLivePath(r.URL.Path) {
-			ctx,stop:=watchAdminSession(r.Context(),db,token,session)
+			ctx,stop:=watchAdminSession(r.Context(),db,token,session.AdminSession)
 			defer stop()
 			r=r.WithContext(ctx)
 		}
@@ -97,6 +105,32 @@ func AdminSessionRoleAuth(db *gorm.DB, adminKey string, resolveRole func(string)
 			}
 		}
 		next.ServeHTTP(w, r)
+	}))
+}
+
+// AdminWorkspaceAuth preserves existing owner/admin writes while restricting
+// analyst/viewer identities to reads. Funnel calculation is a read-only POST.
+// No other POST is implicitly treated as a read.
+func AdminWorkspaceAuth(db *gorm.DB, key string, next http.Handler) http.Handler {
+	return AdminSessionAuth(db,key,http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		p,ok:=r.Context().Value(adminPrincipalKey{}).(adminPrincipal)
+		if !ok { http.Error(w,"forbidden",http.StatusForbidden);return }
+		read:=r.Method==http.MethodGet||r.Method==http.MethodHead||
+			(r.Method==http.MethodPost&&r.URL.Path=="/analytics/funnel")
+		if !containsRole([]string{"owner","admin"},p.Role)&&!read {
+			http.Error(w,"forbidden",http.StatusForbidden);return
+		}
+		next.ServeHTTP(w,r)
+	}))
+}
+
+// AdminWorkspaceRoleAuth uses the role resolved with the authenticated
+// immutable account ID, never a caller-provided identity or role header.
+func AdminWorkspaceRoleAuth(db *gorm.DB,key string,allowed []string,next http.Handler) http.Handler {
+	return AdminSessionAuth(db,key,http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		p,ok:=r.Context().Value(adminPrincipalKey{}).(adminPrincipal)
+		if !ok||!containsRole(allowed,p.Role) { http.Error(w,"forbidden",http.StatusForbidden);return }
+		next.ServeHTTP(w,r)
 	}))
 }
 

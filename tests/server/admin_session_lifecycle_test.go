@@ -176,3 +176,34 @@ func TestAccountSuspensionPermanentlyRevokesExistingSession(t *testing.T) {
 		if res.Code!=400 && res.Code!=403 { t.Fatalf("invalid mint request admitted: %d",res.Code) }
 	}
 }
+
+func TestWorkspaceRoleMutationBoundary(t *testing.T) {
+	writer,reader:=adminLifecycleDB(t)
+	tokens:=map[string]string{}
+	for _,role:=range []string{"owner","admin","analyst","viewer","unknown"} {
+		u:=model.AdminUser{ID:role,Email:role+"@example.test",Role:role,Status:"active"}
+		if err:=writer.Create(&u).Error;err!=nil { t.Fatal(err) }
+		tokens[role]=makeAdminSession(t,writer,"session-"+role,u.ID,u.Email,time.Now().Add(time.Hour).Unix())
+	}
+	tokens["anonymous"]=makeAdminSession(t,writer,"anonymous","","",time.Now().Add(time.Hour).Unix())
+	h:=handler.AdminWorkspaceAuth(reader,"shared",http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){w.WriteHeader(204)}))
+	for _,role:=range []string{"owner","admin","analyst","viewer","unknown","anonymous","shared"} {
+		for _,tc:=range []struct{method,path string;read bool}{
+			{"GET","/query",true},{"HEAD","/metrics",true},{"POST","/analytics/funnel",true},
+			{"POST","/replay",false},{"DELETE","/compliance/erase",false},
+			{"PUT","/settings",false},{"POST","/tenants/t/rotate-key",false},
+			{"POST","/intelligence/users?action=train",false},{"POST","/analytics/views",false},
+			{"POST","/analytics/funnel/pinned",false},
+		} {
+			r:=httptest.NewRequest(tc.method,tc.path,nil)
+			r.Header.Set("x-admin-key","shared")
+			r.Header.Set("x-admin-email","owner@example.test")
+			if role!="shared" { r.Header.Set("x-admin-session",tokens[role]) }
+			w:=httptest.NewRecorder()
+			h.ServeHTTP(w,r)
+			want:=204
+			if role=="unknown" { want=401 } else if (role=="viewer"||role=="analyst")&&!tc.read { want=403 }
+			if w.Code!=want { t.Fatalf("%s %s %s: got %d want %d",role,tc.method,tc.path,w.Code,want) }
+		}
+	}
+}
