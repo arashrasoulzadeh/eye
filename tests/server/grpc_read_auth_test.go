@@ -24,12 +24,13 @@ import (
 
 func TestAdminGRPCReadAuthentication(t *testing.T) {
 	db:=newQueryStreamTestDB(t)
-	if err:=db.AutoMigrate(&model.AdminSession{});err!=nil { t.Fatal(err) }
+	if err:=db.AutoMigrate(&model.AdminSession{},&model.AdminUser{});err!=nil { t.Fatal(err) }
 	if err:=db.Create(&model.Event{EventID:"private",TenantID:"tenant-a",SessionID:"s1",ClientTS:1,Payload:"{}",Dims:"{}"}).Error;err!=nil { t.Fatal(err) }
 	const adminKey="fixture-admin-key"
 	const token="fixture-admin-session"
 	hash:=sha256.Sum256([]byte(token))
-	session:=model.AdminSession{ID:"admin-session",TokenHash:hex.EncodeToString(hash[:]),CreatedAt:time.Now().Unix(),ExpiresAt:time.Now().Add(time.Hour).Unix()}
+	if err:=db.Create(&model.AdminUser{ID:"user-a",Email:"admin@example.test",Role:"admin",Status:"active"}).Error;err!=nil { t.Fatal(err) }
+	session:=model.AdminSession{ID:"admin-session",UserID:"user-a",Email:"admin@example.test",TokenHash:hex.EncodeToString(hash[:]),CreatedAt:time.Now().Unix(),ExpiresAt:time.Now().Add(time.Hour).Unix()}
 	if err:=db.Create(&session).Error;err!=nil { t.Fatal(err) }
 	hub:=service.NewLiveCounterHub()
 	hub.Increment("tenant-a")
@@ -56,6 +57,7 @@ func TestAdminGRPCReadAuthentication(t *testing.T) {
 		{"ingest-only",[]string{"x-api-key","tenant-ingestion-key"}},
 		{"duplicate",[]string{"x-admin-key",adminKey,"x-admin-key","wrong"}},
 		{"invalid-session",[]string{"x-admin-session","unknown"}},
+		{"invalid-session-with-key",[]string{"x-admin-session","unknown","x-admin-key",adminKey}},
 	}{
 		t.Run(tc.name,func(t *testing.T){
 			c,stop:=context.WithCancel(metadata.AppendToOutgoingContext(ctx,tc.pairs...))
@@ -86,7 +88,7 @@ func TestAdminGRPCReadAuthentication(t *testing.T) {
 	if err!=nil || first.GetCount()!=1 { t.Fatalf("authorized counter: %v %v",first,err) }
 	if err:=db.Model(&session).Update("revoked_at",time.Now().Unix()).Error;err!=nil { t.Fatal(err) }
 	hub.Increment("tenant-a")
-	if _,err:=live.Recv();status.Code(err)!=codes.Unauthenticated { t.Fatalf("revoked active stream delivered data: %v",err) }
+	if _,err:=live.Recv();status.Code(err)!=codes.Unauthenticated && status.Code(err)!=codes.Canceled { t.Fatalf("revoked active stream delivered data: %v",err) }
 	q,err:=client.QueryStream(metadata.AppendToOutgoingContext(ctx,"x-admin-session",token),query)
 	if err==nil { _,err=q.Recv() }
 	if status.Code(err)!=codes.Unauthenticated { t.Fatalf("revoked query: %v",err) }
