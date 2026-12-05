@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -422,6 +423,108 @@ backend query_nodes
 			}
 		}
 	}
+	// Use a single bounded SSE connection for each assertion. This runs
+	// only in the dedicated redundant-proxy profile, not capacity profiles.
+	testLive := os.Getenv("EYE_TEST_REDUNDANT_PROXY") == "1"
+	type liveFrame struct {
+		id, kind, reason string
+		events []model.Event
+		count, sessionCount *int64
+	}
+	liveClient := &http.Client{Timeout: 12*time.Second}
+	defer liveClient.CloseIdleConnections()
+	liveScope := "tenant_id="+url.QueryEscape(tenant.ID)+"&session_id="+url.QueryEscape(session.ID)
+	livePath := "/live-events?mode=durable&"+liveScope
+	openLive := func(r replica,path,mode,cursor string)(*http.Response,*bufio.Scanner) {
+		t.Helper()
+		req,err:=http.NewRequestWithContext(ctx,http.MethodGet,r.http+path,nil)
+		if err!=nil { t.Fatal(err) }
+		req.Header.Set("x-admin-key",admin)
+		if cursor!="" { req.Header.Set("Last-Event-ID",cursor) }
+		res,err:=liveClient.Do(req)
+		if err!=nil { t.Fatalf("live %s: %v",r.name,err) }
+		if res.StatusCode!=http.StatusOK || res.Header.Get("X-Eye-Live-Mode")!=mode ||
+			(mode=="durable-events-v1" && res.Header.Get("X-Eye-Live-Checkpoint-Version")!="2") {
+			res.Body.Close()
+			t.Fatalf("live %s: status=%d mode=%s checkpoint=%s",r.name,res.StatusCode,res.Header.Get("X-Eye-Live-Mode"),res.Header.Get("X-Eye-Live-Checkpoint-Version"))
+		}
+		t.Cleanup(func(){ _=res.Body.Close() })
+		scanner:=bufio.NewScanner(res.Body)
+		scanner.Buffer(make([]byte,4096),1<<20)
+		return res,scanner
+	}
+	nextLive := func(scanner *bufio.Scanner) liveFrame {
+		t.Helper()
+		var frame liveFrame
+		for scanner.Scan() {
+			line:=scanner.Text()
+			if value,ok:=strings.CutPrefix(line,"id: ");ok { frame.id=value }
+			if value,ok:=strings.CutPrefix(line,"event: ");ok { frame.kind=value }
+			if value,ok:=strings.CutPrefix(line,"data: ");ok {
+				var payload struct {
+					Events []model.Event `json:"events"`
+					Reason string `json:"reason"`
+					Count *int64 `json:"count"`
+					SessionCount *int64 `json:"event_count"`
+				}
+				if err:=json.Unmarshal([]byte(value),&payload);err!=nil { t.Fatal(err) }
+				frame.events,frame.reason,frame.count,frame.sessionCount=payload.Events,payload.Reason,payload.Count,payload.SessionCount
+				return frame
+			}
+		}
+		t.Fatalf("SSE ended before expected frame: %v",scanner.Err())
+		return frame
+	}
+	readReplay := func(r replica,cursor string,wanted []int) string {
+		t.Helper()
+		res,scanner:=openLive(r,livePath,"durable-events-v1",cursor)
+		defer res.Body.Close()
+		var persisted []model.Event
+		if err:=db.Where("tenant_id = ? AND session_id = ? AND event_id IN ?",tenant.ID,session.ID,func() []string {
+			ids:=make([]string,0,len(wanted))
+			for _,i:=range wanted { ids=append(ids,fmt.Sprintf("%s-%d",suffix,i)) }
+			return ids
+		}()).Order("live_sequence ASC").Find(&persisted).Error;err!=nil { t.Fatal(err) }
+		if len(persisted)!=len(wanted) { t.Fatalf("persisted replay rows=%d want=%d",len(persisted),len(wanted)) }
+		read:=0
+		for read<len(persisted) {
+			frame:=nextLive(scanner)
+			if frame.kind!="" || frame.id=="" || len(frame.events)==0 || frame.id==cursor { t.Fatalf("invalid replay page: %+v",frame) }
+			for _,row:=range frame.events {
+				if read>=len(persisted) || row.TenantID!=tenant.ID || row.SessionID!=session.ID || row.EventID!=persisted[read].EventID || persisted[read].LiveSequence<=0 ||
+					(read>0 && persisted[read].LiveSequence!=persisted[read-1].LiveSequence+1) {
+					t.Fatalf("unexpected replay event %s at position %d",row.EventID,read)
+				}
+				read++
+			}
+			cursor=frame.id
+		}
+		return cursor
+	}
+	assertSnapshots:=func(r replica,want int64) {
+		t.Helper()
+		for _,test:=range []struct{path,mode string; session bool}{
+			{"/live-session?"+liveScope,"snapshot-v1",true},
+			{"/live-counters?mode=committed&tenant_id="+url.QueryEscape(tenant.ID),"committed-count-v1",false},
+		}{
+			res,scanner:=openLive(r,test.path,test.mode,"")
+			frame:=nextLive(scanner)
+			res.Body.Close()
+			got:=frame.count
+			if test.session { got=frame.sessionCount }
+			if got==nil || *got!=want { t.Fatalf("live snapshot %s %s: %+v want=%d",r.name,test.mode,frame,want) }
+		}
+	}
+	var liveCheckpoint string
+	if testLive {
+		res,scanner:=openLive(a,livePath,"durable-events-v1","")
+		frame:=nextLive(scanner)
+		res.Body.Close()
+		if frame.id=="" || frame.kind!="" || len(frame.events)!=0 { t.Fatalf("initial live baseline: %+v",frame) }
+		liveCheckpoint=frame.id
+		assertSnapshots(b,0)
+	}
+
 	lookupReceipts(lb, []int{0,3}, nil)
 	send(a, "/ingest", 0, 1)
 	wait("first event visible before failover", func() bool {
@@ -515,7 +618,11 @@ backend query_nodes
 	// Run separately from the historical capacity profiles. The fixture
 	// exposes two independent proxy endpoints; the caller reconnects explicitly,
 	// without claiming an existing TCP connection can migrate.
-	if os.Getenv("EYE_TEST_REDUNDANT_PROXY") == "1" {
+	if testLive {
+		// The checkpoint was captured on the now-dead replica a.
+		liveCheckpoint=readReplay(b,liveCheckpoint,[]int{0,1,2,3})
+		assertSnapshots(b,4)
+		assertSnapshots(c,4)
 		secondary := startProxy(proxyName+"-secondary")
 		wait("secondary proxy ready", func() bool { return ready(secondary) && grpcReady(secondary) })
 		// Establish a long-lived gRPC health stream through the active proxy.
@@ -529,11 +636,19 @@ backend query_nodes
 		if state, err := stream.Recv(); err != nil || state.GetStatus() != healthpb.HealthCheckResponse_SERVING {
 			t.Fatalf("active proxy health stream not established: %v %v", state, err)
 		}
+		activeLive,activeScanner:=openLive(lb,livePath,"durable-events-v1",liveCheckpoint)
+		defer activeLive.Body.Close()
+		if frame:=nextLive(activeScanner);frame.id!=liveCheckpoint || frame.kind!="" || len(frame.events)!=0 { t.Fatalf("active proxy checkpoint: %+v",frame) }
 		started := time.Now()
 		if _, err := docker(ctx, "kill", "--signal", "KILL", lb.name); err != nil { t.Fatal(err) }
 		if _, err := stream.Recv(); err == nil || watchCtx.Err() != nil {
 			t.Fatalf("existing stream did not terminate on proxy loss: %v", err)
 		}
+		// EOF or a transport error is expected, but not a deadline.
+		// No SSE connection can migrate to the secondary transparently.
+		for activeScanner.Scan() {}
+		if err:=activeScanner.Err();err!=nil && (strings.Contains(err.Error(),"deadline") || strings.Contains(err.Error(),"Timeout")) { t.Fatalf("active SSE did not terminate on proxy loss: %v",err) }
+		activeLive.Body.Close()
 		wait("active proxy unavailable", func() bool { return !ready(lb) && !grpcReady(lb) })
 		wait("advertised secondary serves new connections", func() bool { return ready(secondary) && grpcReady(secondary) })
 		recovery := time.Since(started)
@@ -543,6 +658,8 @@ backend query_nodes
 		send(secondary, "/ingest/stream", 4, 1)
 		wait("new event materialized via secondary", func() bool { return count(&model.Event{}) == 5 })
 		queryStream(secondary, []int{1,2,3,4}, checkpoint)
+		liveCheckpoint=readReplay(secondary,liveCheckpoint,[]int{4})
+		assertSnapshots(secondary,5)
 		// Replace the original backend under its advertised DNS name.
 		oldID, err := docker(ctx,"inspect","--format","{{.Id}}",a.name)
 		if err != nil { t.Fatal(err) }
@@ -571,6 +688,17 @@ backend query_nodes
 		}
 		var totals struct{EventCount,StorageBytes int64}
 		if err:=db.Raw("SELECT COALESCE(SUM(event_count),0) AS event_count, COALESCE(SUM(storage_bytes),0) AS storage_bytes FROM public.eye_monthly_event_usage WHERE tenant_id = ?",tenant.ID).Scan(&totals).Error;err!=nil||totals.EventCount!=5||totals.StorageBytes!=20{t.Fatalf("quota totals %+v: %v",totals,err)}
+		// Commit actual compliance erasure on one replica and verify
+		// the disconnected checkpoint and both snapshot types on another.
+		var erased struct { EventsDeleted int64 `json:"events_deleted"` }
+		request(b,"DELETE","/compliance/erase","x-admin-key",admin,map[string]string{"session_id":session.ID},&erased)
+		if erased.EventsDeleted!=5 { t.Fatalf("erased events=%d want=5",erased.EventsDeleted) }
+		erasedStream,erasedScanner:=openLive(replacement,livePath,"durable-events-v1",liveCheckpoint)
+		if frame:=nextLive(erasedScanner);frame.kind!="reset-required" || frame.reason!="session_unavailable" || len(frame.events)!=0 { t.Fatalf("erased resume: %+v",frame) }
+		erasedStream.Body.Close()
+		assertSnapshots(replacement,0)
+		if count(&model.Event{})!=0 || count(&model.IngestReceipt{})!=0 || count(&model.Session{})!=0 { t.Fatal("session erasure left raw data or receipt identities") }
+		t.Log("LIVE_DURABLE_FAILOVER cross_replica_replay=true proxy_reconnect=true sequence_order=true committed_snapshots=true erasure_reset=true")
 		t.Logf("REDUNDANT_PROXY_FAILOVER terminated_stream=true explicit_reconnect=true replacement_discovered=true persisted=5 receipts=5 elapsed_ms=%d",recovery.Milliseconds())
 		return
 	}

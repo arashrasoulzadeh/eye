@@ -43,6 +43,20 @@ func (w *traceResponseWriter) Write(body []byte) (int, error) {
 	return w.ResponseWriter.Write(body)
 }
 
+// Unwrap lets net/http ResponseController reach the original writer for
+// write deadlines and other transport capabilities through middleware.
+func (w *traceResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// Preserve the optional Flusher interface only when the underlying writer
+// actually supports it. SSE handlers must not receive a false capability.
+type streamingTraceResponseWriter struct { *traceResponseWriter }
+
+func (w *streamingTraceResponseWriter) Flush() { _ = w.FlushError() }
+func (w *streamingTraceResponseWriter) FlushError() error {
+	if w.status == 0 { w.status = http.StatusOK }
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
 // Observability adds a low-cardinality request metric and a correlation ID.
 func Observability(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -59,7 +73,11 @@ func Observability(next http.Handler) http.Handler {
 		w.Header().Set("X-Trace-ID", traceID)
 		rw := &traceResponseWriter{ResponseWriter: w}
 		started := time.Now()
-		next.ServeHTTP(rw, r)
+		var writer http.ResponseWriter = rw
+		if _, ok := w.(http.Flusher); ok {
+			writer = &streamingTraceResponseWriter{rw}
+		}
+		next.ServeHTTP(writer, r)
 		status := rw.status
 		if status == 0 {
 			status = http.StatusOK
