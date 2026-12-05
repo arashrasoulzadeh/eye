@@ -10,17 +10,28 @@ export async function GET(req: NextRequest) {
   if (!key && !session) {
     return NextResponse.json({ error: "not authenticated" }, { status: 401 });
   }
+  const durable = req.nextUrl.searchParams.get("mode") === "durable";
+  const headers = new Headers(session ? { "x-admin-session": session } : { "x-admin-key": key! });
+  const checkpoint = req.headers.get("last-event-id");
+  if (durable && checkpoint) headers.set("Last-Event-ID", checkpoint);
   const res = await fetch(`${BACKEND}/live-events${req.nextUrl.search}`, {
-    headers: session ? { "x-admin-session": session } : { "x-admin-key": key! },
+    headers,
     signal: req.signal,
   });
 
+  const acknowledgedMode = res.headers.get("x-eye-live-mode");
+  if (durable && res.ok && acknowledgedMode !== "durable-events-v1") {
+    await res.body?.cancel();
+    return NextResponse.json({ error: "durable live events unavailable" }, { status: 503 });
+  }
   return new NextResponse(res.body, {
     status: res.status,
     headers: {
       "content-type": "text/event-stream",
       "cache-control": "no-cache",
       connection: "keep-alive",
+      "x-accel-buffering": "no",
+      ...(acknowledgedMode ? { "x-eye-live-mode": acknowledgedMode } : {}),
     },
   });
 }

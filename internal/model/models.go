@@ -176,6 +176,9 @@ type IntelligenceAlert struct {
 }
 
 type Event struct {
+	// LiveSequence is assigned by the durable drain transaction using the
+	// committed session count. Zero denotes a legacy/unsequenced event.
+	LiveSequence int64 `gorm:"not null;default:0" json:"-"`
 	IntelligenceTags []string `gorm:"-" json:"intelligence_tags,omitempty"`
 	EventID          string   `gorm:"primaryKey"`
 	ContentHash      string   `gorm:"index"`

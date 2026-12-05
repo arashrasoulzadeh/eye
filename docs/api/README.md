@@ -344,3 +344,11 @@ Default: 50. Configurable via `PUT /settings`.
 | 429 | Rate limited |
 | 500 | Internal error |
 | 503 | Cache not ready (dashboard-cache) |
+
+## Durable live event resume (opt-in)
+
+`GET /live-events?mode=durable&tenant_id=my-tenant&session_id=my-session` uses committed per-session sequences, not client timestamps. Apply the database migration and upgrade all queue writers before opting in. The response acknowledges support with `X-Eye-Live-Mode: durable-events-v1`; clients must not interpret a legacy stream as durable.
+
+Without a cursor the first message is an empty event array with the current checkpoint. Load historical data after receiving this checkpoint, then merge subsequent events by `EventID`. Resume using the SSE `Last-Event-ID` header (preferred) or the `after` query parameter; both carry the opaque checkpoint. Keep the same tenant, session and filters. A page contains up to 50 events in committed sequence order; filtered-out events still advance the checkpoint. Reconnecting to another replica uses the same database. Duplicate delivery is possible; this is not exactly-once delivery.
+
+A missing retained sequence (retention, erasure, or unsequenced writes) causes a `reset-required` SSE event followed by disconnection, not silent advancement. Discard stale state, reload historical data and explicitly start a new tail without the checkpoint. A missing session returns 404 on initial connection. Old and embedded direct writers do not allocate durable sequences; the upgraded durable queue path does. Backup restoration and sequence reuse after database rollback are not covered by this resume contract. Legacy stream mode is unchanged.

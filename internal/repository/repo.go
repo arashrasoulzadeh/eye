@@ -31,7 +31,13 @@ func (r *Repo) Migrate() error {
 		models = models[1:]
 	}
 	if err := r.DB.AutoMigrate(models...); err != nil { return err }
+	// Existing Timescale hypertables bypass GORM event AutoMigrate. This
+	// additive column leaves old writers compatible (zero means unsequenced).
+	if r.DB.Dialector.Name() == "postgres" {
+		if err := r.DB.Exec("ALTER TABLE events ADD COLUMN IF NOT EXISTS live_sequence bigint NOT NULL DEFAULT 0").Error; err != nil { return err }
+	}
 	for _, statement := range []string{
+		"CREATE INDEX IF NOT EXISTS idx_events_live_sequence ON events (tenant_id, session_id, live_sequence) WHERE live_sequence > 0",
 		"CREATE INDEX IF NOT EXISTS idx_events_tenant_name_client_id ON events (tenant_id, event_name, client_ts, event_id)",
 		"CREATE INDEX IF NOT EXISTS idx_events_tenant_client_id ON events (tenant_id, client_ts, event_id)",
 		"CREATE INDEX IF NOT EXISTS idx_ingest_receipts_expiry ON ingest_receipts (accepted_at, event_id)",
