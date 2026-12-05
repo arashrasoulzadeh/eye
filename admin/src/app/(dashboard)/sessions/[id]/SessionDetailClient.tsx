@@ -12,6 +12,8 @@ import { Badge } from "@/components/Badge";
 import { EntityLink } from "@/components/EntityLink";
 import { JsonView } from "@/components/JsonView";
 import { useToast } from "@/components/Toast";
+import { translate, useLanguage } from "@/components/LanguageContext";
+import { startDurableSessionStream, type DurableSessionStatus } from "@/lib/durable-session-stream";
 
 function uniqueEvents(events: Event[]): Event[] {
   const seen = new Set<string>();
@@ -28,6 +30,8 @@ export default function SessionDetailClient() {
   const { tenantId, loading: scopeLoading } = useTenant();
   const { from, to } = useTimeRange();
   const { push } = useToast();
+  const { language } = useLanguage();
+  const scopeKey = JSON.stringify([sessionId, tenantId, from, to]);
 
   const [session, setSession] = useState<Session | null>(null);
   const [tenant, setTenant] = useState<Tenant | null>(null);
@@ -38,91 +42,128 @@ export default function SessionDetailClient() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [notFound, setNotFound] = useState(false);
-  const eventsRef = useRef(events);
+  const [loadedScope, setLoadedScope] = useState("");
+  const [streamStatus, setStreamStatus] = useState<DurableSessionStatus>("connecting");
+  const [tableGeneration, setTableGeneration] = useState(0);
+  const tableRequest = useRef(0);
   const journeyRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    eventsRef.current = events;
-  }, [events]);
 
   useEffect(() => {
     if (scopeLoading) return;
     let cancelled = false;
     async function load() {
+      tableRequest.current++;
       setLoading(true);
       setLoadError("");
+      setEvents([]);
+      setTableEvents([]);
+      setEventTotal(0);
+      setTableLoading(false);
+      setStreamStatus("connecting");
       try {
-        const [session, tenants, sessionEvents, firstEventPage] = await Promise.all([
+        const [s, tenants] = await Promise.all([
           api.sessions.get(sessionId, tenantId),
           api.tenants.list(),
-          api.events.list({ session_id: sessionId, tenant_id: tenantId, from_ts: from || undefined, to_ts: to || undefined, limit: 100, offset: 0, sort: "asc" }),
-          api.events.listPage({ session_id: sessionId, tenant_id: tenantId, from_ts: from || undefined, to_ts: to || undefined, limit: 10, offset: 0, sort: "asc" }),
         ]);
         if (cancelled) return;
-        const s = session || null;
+        if (!s || s.ID !== sessionId || (tenantId && s.TenantID !== tenantId)) {
+          setSession(null);
+          setTenant(null);
+          setNotFound(true);
+          return;
+        }
+        // Render a bounded historical view while durable support is negotiated.
+        // Never query session history without its actual tenant scope.
+        const filters = { session_id: sessionId, tenant_id: s.TenantID, from_ts: from || undefined, to_ts: to || undefined, fresh: true };
+        const [sessionEvents, firstEventPage] = await Promise.all([
+          api.events.list({ ...filters, limit: 100, offset: 0, sort: "desc" }),
+          api.events.listPage({ ...filters, limit: 10, offset: 0, sort: "asc" }),
+        ]);
+        if (cancelled) return;
         setSession(s);
-        setNotFound(!s);
-        setTenant(s ? tenants.find((t) => t.ID === s.TenantID) || null : null);
-        setEvents(uniqueEvents(sessionEvents));
-        setTableEvents(uniqueEvents(firstEventPage.items));
+        setNotFound(false);
+        setTenant(tenants.find(t => t.ID === s.TenantID) || null);
+        const matches = (e: Event) => e.TenantID === s.TenantID && e.SessionID === sessionId;
+        setEvents(uniqueEvents(sessionEvents.filter(matches)));
+        setTableEvents(uniqueEvents(firstEventPage.items.filter(matches)));
         setEventTotal(firstEventPage.total);
       } catch (e) {
         if (!cancelled) { const message = e instanceof ApiError ? e.message : "Failed to load session"; setLoadError(message); push("error", message); }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) { setLoadedScope(scopeKey); setLoading(false); }
       }
     }
-    load();
+    void load();
     return () => {
       cancelled = true;
+      tableRequest.current++;
     };
-  }, [sessionId, push, tenantId, scopeLoading, from, to]);
+  }, [sessionId, push, tenantId, scopeLoading, from, to, scopeKey]);
 
   async function loadEventTable(query: TableQuery) {
+    if (!session || loadedScope !== scopeKey || streamStatus === "resetting") return;
+    const request = ++tableRequest.current;
     setTableLoading(true);
     try {
       const page = await api.events.listPage({
         session_id: sessionId,
-        tenant_id: tenantId,
+        tenant_id: session.TenantID,
         from_ts: from || undefined,
-        to_ts: to || undefined,
+        fresh: true,
         limit: 10,
         offset: query.page * 10,
         sort: query.sortDir,
       });
-      setTableEvents(uniqueEvents(page.items));
+      if (request !== tableRequest.current) return;
+      setTableEvents(uniqueEvents(page.items.filter(e => e.TenantID === session.TenantID && e.SessionID === sessionId)));
       setEventTotal(page.total);
     } catch (e) {
+      if (request !== tableRequest.current) return;
       const message = e instanceof ApiError ? e.message : "Failed to load session events";
       setLoadError(message);
       push("error", message);
     } finally {
-      setTableLoading(false);
+      if (request === tableRequest.current) setTableLoading(false);
     }
   }
 
-  // Live events SSE
+  // Acknowledge a durable checkpoint before reloading history. Concurrent
+  // committed frames are buffered and merged by EventID by the controller.
   useEffect(() => {
-    if (!sessionId || scopeLoading || !session || (tenantId && session.TenantID !== tenantId)) return;
-    const params = new URLSearchParams({ session_id: sessionId, tenant_id: session.TenantID, from_ts: String(from) });
-    const es = new EventSource(`/api/proxy-stream/live-events?${params}`);
-    es.onmessage = (ev) => {
-      try {
-        const data = JSON.parse(ev.data) as { events: Event[] };
-        if (data.events?.length) {
-          // Merge new events, avoiding duplicates by EventID
-          const newEvents = uniqueEvents(data.events).filter((e) => e.TenantID === session.TenantID && (!from || e.ClientTS >= from) && e.ClientTS <= Math.max(to, Date.now()) && !eventsRef.current.some((ex) => ex.EventID === e.EventID));
-          if (newEvents.length) {
-            setEvents((prev) => [...newEvents, ...prev].slice(0, 500));
-          }
-        }
-      } catch {
-        // malformed SSE payload — ignore
-      }
-    };
-    es.onerror = () => {};
-    return () => es.close();
-  }, [sessionId, session, tenantId, scopeLoading, from, to]);
+    if (!sessionId || scopeLoading || loading || loadedScope !== scopeKey || !session || session.ID !== sessionId || (tenantId && session.TenantID !== tenantId)) return;
+    const actualTenant = session.TenantID;
+    const stop = startDurableSessionStream({
+      tenantId: actualTenant,
+      sessionId,
+      from,
+      loadHistory: async () => {
+        const filters = { session_id: sessionId, tenant_id: actualTenant, from_ts: from || undefined, fresh: true };
+        const [rows, page] = await Promise.all([
+          api.events.list({ ...filters, limit: 500, offset: 0, sort: "desc" }),
+          api.events.listPage({ ...filters, limit: 10, offset: 0, sort: "asc" }),
+        ]);
+        return { rows, tableRows: page.items, total: page.total };
+      },
+      onRows: setEvents,
+      onHistory: ({ tableRows, total }) => {
+        tableRequest.current++;
+        setTableEvents(uniqueEvents(tableRows));
+        setEventTotal(total);
+        setTableLoading(false);
+        setTableGeneration(n => n + 1);
+      },
+      onReset: () => {
+        tableRequest.current++;
+        setEvents([]);
+        setTableEvents([]);
+        setEventTotal(0);
+        setTableLoading(false);
+        setTableGeneration(n => n + 1);
+      },
+      onStatus: setStreamStatus,
+    });
+    return stop;
+  }, [sessionId, session, tenantId, scopeLoading, from, scopeKey, loadedScope, loading]);
 
   const deviceEntries = useMemo(() => {
     if (!session) return [];
@@ -166,7 +207,7 @@ export default function SessionDetailClient() {
     }
   }, [journey.length, events.length]);
 
-  if (loading) {
+  if (scopeLoading || loading || loadedScope !== scopeKey) {
     return <p className="text-sm text-fg-muted">Loading session…</p>;
   }
 
@@ -205,6 +246,13 @@ export default function SessionDetailClient() {
           )}
         </p>
         <IntelligenceTags tags={session.intelligence_tags} />
+        <p role="status" aria-live="polite" className="mt-2 text-xs text-fg-muted">{translate({
+          connecting: "Connecting to durable events",
+          loading: "Reconciling event history",
+          live: "Durable event stream live",
+          reconnecting: "Event stream disconnected; reconnecting",
+          resetting: "Event checkpoint expired; reloading history",
+        }[streamStatus], language)}</p>
         <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm"><summary className="cursor-pointer font-medium text-fg">Session detail help</summary><p className="mt-2 text-fg-muted">This view combines server session metadata with a deduplicated journey and live event updates. Event rows link to their complete payload and dimensions.</p></details>
       </div>
 
@@ -255,7 +303,7 @@ export default function SessionDetailClient() {
 
       <Card className="mt-6">
         <CardHeader title={`Events in this session (${eventTotal})`} />
-        <DataTable columns={columns} rows={tableEvents} rowKey={(e) => e.EventID} emptyMessage="No events recorded for this session yet." pageSize={10} defaultSortKey="time" serverSide totalRows={eventTotal} loading={tableLoading} onQueryChange={(query) => void loadEventTable(query)} />
+        <DataTable key={tableGeneration} columns={columns} rows={tableEvents} rowKey={(e) => e.EventID} emptyMessage="No events recorded for this session yet." pageSize={10} defaultSortKey="time" serverSide totalRows={eventTotal} loading={tableLoading} onQueryChange={(query) => void loadEventTable(query)} />
       </Card>
     </div>
   );
