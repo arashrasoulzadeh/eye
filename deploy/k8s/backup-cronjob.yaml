@@ -29,5 +29,12 @@ spec:
               envFrom: [{ secretRef: { name: eye-backup-secrets } }]
               env:
                 - { name: BACKUP_DIR, value: /backup }
-              volumeMounts: [{ name: backup, mountPath: /backup }]
-          volumes: [{ name: backup, persistentVolumeClaim: { claimName: eye-backups } }]
+                - { name: BACKUP_REQUIRE_ENCRYPTION, value: "true" }
+                - { name: BACKUP_REQUIRE_REMOTE, value: "true" }
+                - { name: BACKUP_AGE_RECIPIENT_FILE, value: /etc/eye-backup/recipients.txt }
+              volumeMounts:
+                - { name: backup, mountPath: /backup }
+                - { name: recipients, mountPath: /etc/eye-backup, readOnly: true }
+          volumes:
+            - { name: backup, persistentVolumeClaim: { claimName: eye-backups } }
+            - { name: recipients, secret: { secretName: eye-backup-recipients } }
