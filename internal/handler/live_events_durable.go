@@ -125,7 +125,10 @@ func (h *LiveEventsHandler) serveDurableEvents(w http.ResponseWriter, r *http.Re
 	ctx := r.Context()
 	page,err := h.durablePage(ctx,tenant,session,after)
 	if err != nil { http.Error(w,"durable live events unavailable",http.StatusServiceUnavailable);return }
-	if !page.found && after == nil { http.Error(w,"session not found",http.StatusNotFound);return }
+	if !page.found && after == nil {
+		w.Header().Set("X-Eye-Live-Mode","durable-events-v1")
+		http.Error(w,"session not found",http.StatusNotFound);return
+	}
 	if after == nil { cursor.Sequence = page.count; cursor.Revision = page.revision }
 
 	w.Header().Set("Content-Type","text/event-stream")
@@ -141,10 +144,10 @@ func (h *LiveEventsHandler) serveDurableEvents(w http.ResponseWriter, r *http.Re
 		_ = controller.SetWriteDeadline(time.Time{})
 		return true
 	}
-	reset := func() {
+	reset := func(reason string) {
 		// Do not acknowledge a missing sequence: the client must reload
 		// its history and explicitly start a new tail without the cursor.
-		_ = write("event: reset-required\ndata: {\"reason\":\"checkpoint_unavailable\",\"events\":[]}\n\n")
+		_ = write(fmt.Sprintf("event: reset-required\ndata: {\"reason\":%q,\"events\":[]}\n\n",reason))
 	}
 	send := func(rows []model.Event) bool {
 		filtered := make([]model.Event,0,len(rows))
@@ -162,12 +165,13 @@ func (h *LiveEventsHandler) serveDurableEvents(w http.ResponseWriter, r *http.Re
 	defer heartbeat.Stop()
 	first := true
 	for {
-		if !page.found || page.revisionChanged || cursor.Version != durableEventCursorVersion || cursor.Revision != page.revision || page.count < cursor.Sequence || (page.count > cursor.Sequence && len(page.rows) == 0) {
-			reset();return
+		if !page.found { reset("session_unavailable");return }
+		if page.revisionChanged || cursor.Version != durableEventCursorVersion || cursor.Revision != page.revision || page.count < cursor.Sequence || (page.count > cursor.Sequence && len(page.rows) == 0) {
+			reset("checkpoint_unavailable");return
 		}
 		for i,row := range page.rows {
 			if row.LiveSequence != cursor.Sequence+int64(i)+1 {
-				reset();return
+				reset("checkpoint_unavailable");return
 			}
 		}
 		if len(page.rows) != 0 {
