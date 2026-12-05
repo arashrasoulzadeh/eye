@@ -66,3 +66,8 @@ The built-in HTTP transport rejects redirects for credentialed session, admissio
 ### تغییر مسیر HTTP
 
 انتقال HTTP داخلی تغییر مسیر درخواست‌های نشست، پذیرش و رسید را رد می‌کند. نشانی نهایی HTTPS را مستقیم تنظیم کنید. تغییر مسیر خطا محسوب می‌شود و رویداد تأییدنشده را حذف نمی‌کند. انتقال سفارشی نیز باید همین سیاست را اجرا کند. آزمون‌های محلی JVM و Dart سیاست انتقال را بررسی می‌کنند؛ رفتار شبکه دستگاه واقعی هنوز نیازمند بررسی است.
+
+
+### Durable automatic replay
+
+Call `val replay = client.startAutoReplay(5000)` to deliver persisted events immediately and retry on a private worker. Close `replay` to stop future attempts, or close the client to stop replay and release the queue. Close can wait for an active blocking request; perform shutdown off the UI thread. The app manages foreground lifecycle; this is not WorkManager or a guarantee of execution while suspended. One process owns each queue.
