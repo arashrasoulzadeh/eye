@@ -21,6 +21,11 @@ class BackupManifest(unittest.TestCase):
         self.assertEqual(container["envFrom"], [{"secretRef": {"name": "eye-backup-secrets"}}])
         env = {row["name"]: row for row in container["env"]}
         self.assertEqual(env["BACKUP_DIR"]["value"], "/backup")
+        self.assertEqual(env["BACKUP_REQUIRE_ENCRYPTION"]["value"], "true")
+        self.assertEqual(env["BACKUP_REQUIRE_REMOTE"]["value"], "true")
+        self.assertEqual(env["BACKUP_AGE_RECIPIENT_FILE"]["value"], "/etc/eye-backup/recipients.txt")
+        self.assertIn({"name":"recipients","mountPath":"/etc/eye-backup","readOnly":True},container["volumeMounts"])
+        self.assertIn({"name":"recipients","secret":{"secretName":"eye-backup-recipients"}},pod["volumes"])
         self.assertEqual(container["securityContext"]["allowPrivilegeEscalation"], False)
         self.assertEqual(container["securityContext"]["capabilities"]["drop"], ["ALL"])
 
@@ -28,6 +33,7 @@ class BackupManifest(unittest.TestCase):
         dockerfile = (ROOT / "deploy/backup/Dockerfile").read_text()
         self.assertIn("COPY deploy/backup/postgres-backup.sh", dockerfile)
         self.assertIn("awscli", dockerfile)
+        self.assertIn(" age ", dockerfile)
         self.assertIn('ENTRYPOINT ["/usr/local/bin/eye-postgres-backup"]', dockerfile)
 
 

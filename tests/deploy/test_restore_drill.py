@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -44,7 +45,8 @@ if name=="psql":
             path.chmod(0o755)
         self.env = dict(os.environ, PATH=str(bin_dir)+os.pathsep+os.environ["PATH"],
                         DRILL_DATABASE_URL="postgresql://drill:example@isolated.test/postgres?sslmode=require",
-                        BACKUP_FILE=str(self.dump), DRILL_TEST_LOG=str(self.log))
+                        BACKUP_FILE=str(self.dump), DRILL_TEST_LOG=str(self.log),
+                        DRILL_REQUIRE_ENCRYPTION="false", DRILL_AGE_IDENTITY_FILE="")
     def checksum(self, digest=None):
         value = digest or hashlib.sha256(self.dump.read_bytes()).hexdigest()
         Path(str(self.dump)+".sha256").write_text(value+"  /old/backup/location/eye.dump\n")
@@ -57,6 +59,32 @@ if name=="psql":
         self.checksum("0"*64)
         self.assertNotEqual(self.run_drill().returncode,0)
         self.assertEqual(self.commands(),[])
+    def test_required_encryption_rejects_plaintext_before_database_access(self):
+        self.checksum()
+        self.assertNotEqual(self.run_drill(DRILL_REQUIRE_ENCRYPTION="true").returncode,0)
+        self.assertEqual(self.commands(),[])
+        self.dump.write_bytes(b"age-encryption.org/v1\ninvalid")
+        self.checksum()
+        self.assertNotEqual(self.run_drill().returncode,0)
+        self.assertEqual(self.commands(),[])
+
+    @unittest.skipUnless(shutil.which("age") and shutil.which("age-keygen"), "real age CLI required")
+    def test_wrong_identity_fails_and_only_drops_fresh_database(self):
+        identity=self.root/"identity"
+        wrong=self.root/"wrong"
+        for key in (identity,wrong):
+            subprocess.run(["age-keygen","-o",str(key)],check=True,capture_output=True)
+        recipient=subprocess.check_output(["age-keygen","-y",str(identity)],text=True).strip()
+        encrypted=subprocess.check_output(["age","-r",recipient],input=b"fixture")
+        self.dump.write_bytes(encrypted)
+        self.checksum()
+        result=self.run_drill(DRILL_REQUIRE_ENCRYPTION="true",DRILL_AGE_IDENTITY_FILE=str(wrong))
+        self.assertNotEqual(result.returncode,0)
+        commands=self.commands()
+        self.assertEqual(commands[0][0],"createdb")
+        self.assertEqual(commands[-1][0],"dropdb")
+        self.assertEqual(commands[-1][-1],commands[0][-1])
+
     def test_relocated_checksum_and_fresh_database(self):
         self.checksum()
         result=self.run_drill()
