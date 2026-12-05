@@ -28,6 +28,58 @@ final class DurableEyeClientTests: XCTestCase {
         XCTAssertEqual(try next.diagnostics().queuedEvents, 0)
     }
 
+    func testScheduledAndManualFlushShareOneAdmission() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let opts = DurableEyeClient.Options(endpoint: "https://eye.test", apiKey: "k", tenantId: "t", queueFile: dir.appendingPathComponent("q.json"))
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let manualStarted = expectation(description: "manual flush queued")
+        let manualFinished = expectation(description: "manual flush finished")
+        let sentLock = NSLock()
+        var names: [String] = []
+        struct Batch: Decodable { let events: [EyeEvent] }
+        let client = try DurableEyeClient(options: opts, transport: { route, raw in
+            if route == "/sessions" { return .init(status: 200, body: Data("{\"ID\":\"s\"}".utf8)) }
+            let events = try JSONDecoder().decode(Batch.self, from: raw).events
+            sentLock.lock()
+            names.append(contentsOf: events.map { $0.eventName })
+            let first = names.count == 1
+            sentLock.unlock()
+            if first {
+                entered.signal()
+                guard release.wait(timeout: .now() + 5) == .success else { throw DurableEyeClient.QueueError.invalidResponse }
+            }
+            return .init(status: 200, body: try JSONSerialization.data(withJSONObject: ["accepted": events.count, "rejected": 0]))
+        })
+        defer { client.close() }
+        _ = try client.ensureSession()
+        try client.track(name: "first")
+        let stop = try client.startAutoReplay(interval: 3600)
+        defer { stop() }
+        // Release the blocked transport before any teardown waits for the client lock.
+        defer { release.signal() }
+        XCTAssertEqual(entered.wait(timeout: .now() + 5), .success)
+        DispatchQueue.global().async {
+            manualStarted.fulfill()
+            do { XCTAssertEqual(try client.flush(), 0) }
+            catch { XCTFail("manual flush failed: \(error)") }
+            manualFinished.fulfill()
+        }
+        wait(for: [manualStarted], timeout: 5)
+        release.signal()
+        wait(for: [manualFinished], timeout: 5)
+        stop()
+        try client.track(name: "second")
+        XCTAssertEqual(try client.flush(), 1)
+        XCTAssertEqual(try client.diagnostics().queuedEvents, 0)
+        sentLock.lock()
+        let recorded = names
+        sentLock.unlock()
+        XCTAssertEqual(recorded, ["first", "second"])
+    }
+
     func testRestartSelectiveReplayAndOwnership() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)

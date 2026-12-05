@@ -54,3 +54,7 @@ Session, admission and receipt requests use Fetch's `redirect: "manual"` policy 
 ### Automatic durable queue replay
 
 Call `const stop = client.startAutoReplay(5000, error => console.error(error));` to replay persisted events immediately and retry periodically. Use `receiptAwareFlush: true` for receipt-aware reconciliation. Call `stop()` during shutdown; an active flush may finish. The timer does not keep Node running by itself. Use one client per queue file; replay does not create sessions or provide cross-process locking.
+
+Only one automatic replay loop may be active per client. Stop it before restarting; repeated teardown of an older loop cannot stop a newer loop. In-flight manual and scheduled flushes share the queue lock.
+
+در هر کلاینت فقط یک حلقهٔ بازپخش خودکار فعال است. پیش از آغاز مجدد آن را متوقف کنید. توقف دوبارهٔ حلقهٔ قبلی روی حلقهٔ جدید اثری ندارد. تخلیهٔ دستی و خودکار از قفل مشترک صف استفاده می‌کنند.

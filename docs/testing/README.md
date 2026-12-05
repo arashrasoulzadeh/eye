@@ -169,7 +169,7 @@ The [CI workflow](https://github.com/arashrasoulzadeh/eye/blob/main/.github/work
 
 ## Independently paced PostgreSQL API fixture
 
-The `Open-loop PostgreSQL Ingestion` workflow starts an actual server with separate migration, runtime and scoped ingest roles in a disposable TimescaleDB database. Four independently paced producers offer 30 synthetic events each per 100 ms for 100 rounds (nominal 1,200 events/s, 12,000 offered events). Eight HTTP workers and a 16-batch waiting queue bound client concurrency and buffering; a full queue causes a recorded client drop, not delayed pacing. Payloads contain synthetic UTF-8 data and low-cardinality dimensions. The initial offered-load phase is followed by receipt reconciliation and one selective recovery pass after initial drain; retries reuse unchanged identities/content and never knowingly resend confirmed events. Future Retry-After deadlines defer retry work. No production credentials or external load targets are accepted.
+The `Open-loop PostgreSQL Ingestion` workflow starts an actual server with separate migration, runtime and scoped ingest roles in a disposable TimescaleDB database. Four independently paced producers offer 30 synthetic events each per 100 ms for 100 rounds (nominal 1,200 events/s, 12,000 offered events). Eight HTTP workers and a 16-batch waiting queue bound client concurrency and buffering; a full queue causes a recorded client drop, not delayed pacing. Payloads contain synthetic UTF-8 data and low-cardinality dimensions. The initial offered-load phase is followed by receipt reconciliation and one selective recovery pass after initial drain; retries reuse unchanged identities/content and never knowingly resend confirmed events. Future Retry-After deadlines defer retry work. Receipt reconciliation is paced separately below the default lookup rate and uses bounded, cancellation-aware Retry-After handling for HTTP 429. No production credentials or external load targets are accepted.
 
 The artifact `postgres-open-loop` reports offered, attempted, client-dropped, confirmed and unconfirmed counts, request p50/p95/p99, scheduled-to-response p95 (including client queue delay), retries, sample/rejection counts, sampled pending depth/age, database transaction and I/O counter deltas, per-tenant totals and elapsed times. Receipt confirmation is reconciled against the exact raw event/receipt identities, session counters, aggregate and minute bucket totals and materialized quota usage. The test allows measured load shedding; it must never mistake an offered event for a durable event or accept a receipt/materialization mismatch. This ten-second synthetic offer window is not a staging endurance result, production capacity measurement, CPU/RSS profile or SLA. Use the actual observed numbers from the workflow before making configuration decisions.
 
@@ -180,3 +180,22 @@ Run authenticated ingestion and representative analytics queries against an isol
 Record the commit, image digests, hardware, dataset size, tenant distribution, event rate, concurrent readers, cache state, request success rate, p50/p95/p99 latency, CPU, RSS, database connections and queue depth. Compare cold and warm runs with the last known release. Verify tenant isolation and exact aggregate counts against a known fixture.
 
 No throughput, latency or coverage target is considered achieved without measurements from that deployment. SQLite benchmark results alone do not establish production readiness.
+
+### Verified drain-floor and selective-retry CI profiles
+
+The following values come from the successful PostgreSQL Integration runs of [#68](https://github.com/arashrasoulzadeh/eye/actions/runs/46763868973), [#70](https://github.com/arashrasoulzadeh/eye/actions/runs/46838516691) and [#73](https://github.com/arashrasoulzadeh/eye/actions/runs/46850547509), using disposable PostgreSQL replica-failover fixtures.
+
+| PR / nominal offered events/s | Drain floor / adaptive cap | Mode | Confirmed events/s | Batch p95 (ms) | Retries | Sampled peak queue | Drain tail (ms) |
+|---|---|---|---:|---:|---:|---:|---:|
+| #68 / 320 | 50 / off | full_db | 65.1 | 1625 | 406 | 292 | 3430 |
+| #68 / 320 | 500 / off | full_db | 190.8 | 481 | 66 | 303 | 811 |
+| #70 / 400 | 500 / off | full_db | 209.9 | 964 | 330 | 380 | 809 |
+| #70 / 400 | 500 / 1000 | full_db | 209.5 | 1057 | 334 | 381 | 814 |
+| #73 / 400 | 500 / off | full_http | 221.6 | 990 | 305 | 385 | 1012 |
+| #73 / 400 | 500 / off | selective_http | 211.2 | 992 | 334 | 381 | 208 |
+
+Correction for #68: the sampled peak pending count in the 320/s floor-50 run was 292; the matched floor-500 run was 303. The floor-500 run reduced sampled oldest pending age from 5396 ms to 976 ms, rather than reducing sampled peak depth. #68 persisted all 804 events and receipts; #70 and #73 persisted all 4004 events and receipts for their 400/s profiles, with zero pending events.
+
+For #73, the full versus selective HTTP modes attempted 7050 versus 5996 events, including 3050 versus 1996 extra attempts. Known-admitted retransmissions fell from 1561 to zero. Combined ingest and receipt request-body bytes fell from 1694868 to 1476432 (12.9%); receipt requests were 356 versus 334. Selective mode did not increase measured confirmed throughput in this run.
+
+Each mode used four producers and batches of ten; the 320/s profiles had 20 rounds and the 400/s profiles 100 rounds. The nominal offered rate is pacing before waiting for admission/retry work; this is a finite **closed-loop CI** workload, not an independently paced production load test. Confirmed rate excludes the four seed events and divides workload events by admission elapsed time; batch p95 includes retry and reconciliation time. Sampled peak is a lower bound. Extra attempts are not necessarily duplicates and body bytes are not TCP traffic. Survivor-only sampled counters omit the killed replica. Use the original run logs and artifacts for reproducing comparisons; do not infer an SLA, change production defaults, or claim a causal effect from a single pair of runs.

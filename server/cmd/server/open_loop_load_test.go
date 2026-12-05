@@ -78,6 +78,27 @@ func openLoopRetryAfter(value string,now time.Time)time.Time{
 	return time.Time{}
 }
 
+func openLoopWait(ctx context.Context, delay time.Duration) error {
+	timer:=time.NewTimer(delay)
+	defer timer.Stop()
+	select {case <-ctx.Done():return ctx.Err();case <-timer.C:return ctx.Err()}
+}
+
+func openLoopLookupWithBackoff(ctx context.Context, post func()(int,http.Header,error), wait func(context.Context,time.Duration)error) error {
+	// Bound reconciliation requests independently of the offered load.
+	if err:=wait(ctx,25*time.Millisecond);err!=nil{return err}
+	for attempt:=0;attempt<3;attempt++{
+		if err:=ctx.Err();err!=nil{return err}
+		status,headers,err:=post()
+		if err!=nil{return err}
+		if status>=200&&status<300{return nil}
+		if status!=http.StatusTooManyRequests||attempt==2{return fmt.Errorf("receipt reconciliation status=%d",status)}
+		delay:=max(time.Second,time.Until(openLoopRetryAfter(headers.Get("Retry-After"),time.Now())))
+		if err:=wait(ctx,delay);err!=nil{return err}
+	}
+	return fmt.Errorf("receipt reconciliation exhausted")
+}
+
 func TestPostgresOpenLoopAPI(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS")!="true"||os.Getenv("EYE_TEST_OPEN_LOOP")!="1"||os.Getenv("EYE_TEST_MATERIALIZED_QUOTA")!="1"{t.Skip("isolated Actions open-loop fixture only")}
 	for env,user:=range map[string]string{"RUNTIME_DATABASE_URL":"eye_runtime","INGEST_DATABASE_URL":"eye_ingest"} {
@@ -158,7 +179,13 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 		items:=make([]map[string]string,len(a.events));requested:=map[string]bool{}
 		for i,e:=range a.events{items[i]=map[string]string{"session_id":e.SessionID,"event_id":e.EventID};requested[e.EventID]=true}
 		var body struct{IDs []string `json:"admitted_event_ids"`}
-		must("POST","/ingest/receipts","x-api-key",scopes[a.batch.tenant].key,map[string]any{"events":items},&body)
+		// Reconciliation is outside the offered-load phase. Pace it below
+		// the server's default 50-request/s receipt bucket; honor 429
+		// explicitly rather than mistaking throttling for missing receipts.
+		lookupErr:=openLoopLookupWithBackoff(ctx,func()(int,http.Header,error){
+			return post("POST","/ingest/receipts","x-api-key",scopes[a.batch.tenant].key,map[string]any{"events":items},&body)
+		},openLoopWait)
+		if lookupErr!=nil{t.Fatal(lookupErr)}
 		if body.IDs==nil{t.Fatal("missing receipt array")}
 		confirmed:=map[string]bool{}
 		for _,id:=range body.IDs{if !requested[id]||confirmed[id]{t.Fatal("foreign or duplicate receipt")};confirmed[id]=true}

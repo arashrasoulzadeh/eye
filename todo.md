@@ -29,7 +29,6 @@ Use TDD and the repository rules in [AGENTS.md](AGENTS.md) and [phases.md](phase
 - [ ] Tune adaptive sampling and retry pressure using measured queue age/depth, admission capacity and rejection reasons; preserve explicit load shedding and durability semantics.
 - [ ] Add bounded queue-pressure-driven horizontal autoscaling with safe scale-in, resource limits and documented thresholds; validate shared DB bottlenecks before increasing replica count.
 - [ ] Extend existing Prometheus/Grafana/alerting with SDK delivery, receipt lookup, retry amplification, backlog age, restore-drill health and user-facing SLOs where gaps remain.
-- [ ] Update deployment and testing guides with verified drain-floor, sustained failover and selective-retry measurements (PRs #68, #70, #73); distinguish CI results from production capacity claims.
 - [ ] Validate optional external stream infrastructure and partitioning against current durable PostgreSQL queue; adopt Kafka/Redpanda or another broker only if workload and operational evidence justify it.
 
 ## P1 — Historical design goals requiring verification or a decision

@@ -304,23 +304,33 @@ public final class DurableEyeClient {
     }
 
     public func flush() throws -> Int {
-        try serialized {
+        try serialized { try flushLocked() }
+    }
+
+    // The caller must own lock. Scheduled admission checks its generation
+    // under the very same lock, so a stopped timer cannot start a stale flush.
+    private func flushLocked() throws -> Int {
+        try prune()
+        var total = 0
+        while let first = state.events.first {
+            if nowMs() < state.notBeforeMs { throw QueueError.deferred(state.notBeforeMs) }
+            let chunk = Array(state.events.prefix(100).prefix { $0.sessionId == first.sessionId })
+            let ids = try confirmed(chunk)
+            let pending = chunk.filter { !ids.contains($0.eventId) }
+            var next = state
+            next.events = pending + Array(state.events.dropFirst(chunk.count))
+            try save(next)
+            total += ids.count
+            if !pending.isEmpty { throw QueueError.unconfirmed(pending.count) }
             try prune()
-            var total = 0
-            while let first = state.events.first {
-                if nowMs() < state.notBeforeMs { throw QueueError.deferred(state.notBeforeMs) }
-                let chunk = Array(state.events.prefix(100).prefix { $0.sessionId == first.sessionId })
-                let ids = try confirmed(chunk)
-                let pending = chunk.filter { !ids.contains($0.eventId) }
-                var next = state
-                next.events = pending + Array(state.events.dropFirst(chunk.count))
-                try save(next)
-                total += ids.count
-                if !pending.isEmpty { throw QueueError.unconfirmed(pending.count) }
-                try prune()
-            }
-            return total
         }
+        return total
+    }
+
+    private func replayIfActive(_ token: UUID) throws {
+        lock.lock(); defer { lock.unlock() }
+        guard !closed, replayToken == token else { return }
+        _ = try flushLocked()
     }
 
     /// Starts immediate and periodic delivery on a private serial worker.
@@ -337,11 +347,7 @@ public final class DurableEyeClient {
         timer.schedule(deadline: .now(), repeating: interval)
         timer.setEventHandler { [weak self] in
             guard let self = self else { return }
-            self.lock.lock()
-            let active = !self.closed && self.replayToken == token
-            self.lock.unlock()
-            guard active else { return }
-            do { _ = try self.flush() }
+            do { try self.replayIfActive(token) }
             catch { onError?(error) }
         }
         timer.resume()

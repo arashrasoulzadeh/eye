@@ -52,7 +52,7 @@ function retryAfter(response: Response): number | undefined {
   if (!raw) return;
   const now = Date.now();
   const deadline = /^\d+$/.test(raw)
-    ? Math.min(8640000000000000, now + Number(raw) * 1000)
+    ? now + Math.min(Number(raw), 86400) * 1000
     : /^[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(raw) ? Date.parse(raw) : NaN;
   if (Number.isFinite(deadline) && deadline > now) return deadline;
 }

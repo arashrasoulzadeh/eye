@@ -192,3 +192,41 @@ describe("credentialed redirect policy", () => {
     }
   });
 });
+
+
+describe("scheduled and manual replay coordination", () => {
+  it("allows only one scheduler and serializes new arrivals with manual flush", async () => {
+    let entered!: () => void, release!: () => void;
+    const started = new Promise<void>(resolve => { entered=resolve; });
+    const blocked = new Promise<void>(resolve => { release=resolve; });
+    const sent: Event[][] = [];
+    const {client} = await setup(async (input, init) => {
+      if (String(input).endsWith("/sessions")) return json({ID:"s"});
+      sent.push(events(init));
+      if(sent.length===1){entered();await blocked;}
+      return json({accepted:sent.at(-1)!.length,rejected:0});
+    });
+    await client.ensureSession();
+    await client.track("first");
+    const stop=client.startAutoReplay(1000);
+    try {
+      await started;
+      expect(()=>client.startAutoReplay(1000)).toThrow("already running");
+      const payload={nested:{value:"original"}};
+      const next=client.track("second",payload);
+      payload.nested.value="mutated";
+      const manual=client.flush();
+      release();
+      await next;
+      expect(await manual).toBe(1);
+      expect(sent.map(batch=>batch.map(event=>event.event_name))).toEqual([["first"],["second"]]);
+      expect(sent[1][0].payload).toEqual({nested:{value:"original"}});
+      expect((await client.diagnostics()).queuedEvents).toBe(0);
+    } finally {release();stop();}
+    const restart=client.startAutoReplay(1000);
+    stop(); // stale teardown must not clear a newer loop
+    expect(()=>client.startAutoReplay(1000)).toThrow("already running");
+    restart();
+    await client.diagnostics(); // wait for any active replay before fixture removal
+  });
+});

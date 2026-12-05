@@ -57,7 +57,7 @@ PY
 reconcile=false
 : "${DRILL_REQUIRE_RECONCILIATION:=false}"
 [[ "$DRILL_REQUIRE_RECONCILIATION" == true || "$DRILL_REQUIRE_RECONCILIATION" == false ]] || { echo "Invalid reconciliation requirement" >&2; exit 1; }
-if [[ "$DRILL_REQUIRE_RECONCILIATION" == true || -e "$BACKUP_FILE.manifest.age" ]]; then
+if [[ "$DRILL_REQUIRE_RECONCILIATION" == true || -n "${DRILL_MAX_SNAPSHOT_AGE_SECONDS:-}" || -e "$BACKUP_FILE.manifest.age" ]]; then
   [[ "$backup_format" == age ]] || { echo "Reconciled backup must be encrypted" >&2; exit 1; }
   python3 "$(dirname -- "${BASH_SOURCE[0]}")/snapshot-reconcile.py" preflight "$BACKUP_FILE"
   reconcile=true
