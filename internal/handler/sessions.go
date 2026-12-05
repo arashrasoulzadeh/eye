@@ -24,6 +24,8 @@ type SessionsHandler struct {
 	DisableIP        bool
 	DisableUserAgent bool
 	DisableDeviceInfo bool
+	PIIFields []string
+	DetectPII bool
 }
 
 // clientIP prefers the leftmost X-Forwarded-For entry (the original client,
@@ -59,7 +61,7 @@ func (h *SessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		idBytes := make([]byte, 16)
 		_, _ = rand.Read(idBytes)
 		now := time.Now()
-		deviceJSON, _ := json.Marshal(b.Device)
+		deviceJSON, _ := json.Marshal(service.ApplyPIIPolicy(b.Device,h.PIIFields,h.DetectPII))
 		s := &model.Session{
 			ID:         hex.EncodeToString(idBytes),
 			TenantID:   b.TenantID,
@@ -173,7 +175,7 @@ func (h *SessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if h.DisableDeviceInfo {
 			updates["DeviceInfo"] = "{}"
 		} else if b.Device != nil {
-			deviceJSON, _ := json.Marshal(b.Device)
+			deviceJSON, _ := json.Marshal(service.ApplyPIIPolicy(b.Device,h.PIIFields,h.DetectPII))
 			updates["DeviceInfo"] = string(deviceJSON)
 		}
 		if h.DisableIP {

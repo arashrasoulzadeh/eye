@@ -128,23 +128,15 @@ func (p *StreamIngestPipeline) prepareIngest(tenantID string, events []map[strin
 					rejected++
 					continue
 				}
-				piiFields := p.PIIFields
-				if p.DetectPII {
-					piiFields = append(append([]string{}, piiFields...), DetectPIIFields(payloadMap)...)
-				}
-				redactedPayload, _ := RedactPII(payloadMap, piiFields).(map[string]any)
+				redactedPayload, _ := ApplyPIIPolicy(payloadMap,p.PIIFields,p.DetectPII).(map[string]any)
 				if errs, validationErr := ValidateEventAgainstSchema(redactedPayload, &schema); validationErr != nil || len(errs) > 0 {
 					rejected++
 					continue
 				}
 			}
 		}
-		piiFields := p.PIIFields
-		if p.DetectPII {
-			piiFields = append(append([]string{}, piiFields...), DetectPIIFields(e["payload"])...)
-		}
-		payload, _ := json.Marshal(RedactPII(e["payload"], piiFields))
-		dims, _ := json.Marshal(e["dims"])
+		payload, _ := json.Marshal(ApplyPIIPolicy(e["payload"],p.PIIFields,p.DetectPII))
+		dims, _ := json.Marshal(ApplyPIIPolicy(e["dims"],p.PIIFields,p.DetectPII))
 		userID := eventUserID(e)
 		source, _ := e["source"].(string)
 		if source == "" {

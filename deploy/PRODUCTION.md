@@ -100,6 +100,16 @@ Verify `/healthz`, tenant creation with `x-admin-key`, session creation with `x-
 
 Install `deploy/k8s/prometheus-rules.yaml` and configure the receiver in `deploy/k8s/alertmanager-config.yaml` with the deployment's Slack, PagerDuty, or internal webhook endpoint.
 
+## Repository credential audit
+
+The `Repository Secret Audit` workflow scans the committed tree and its full reachable Git history using a checksum-pinned Gitleaks binary, with no repository-side allow comments or baseline suppressions. The workflow logs only rule, file location, line and commit metadata; raw scanner output and temporary reports are not uploaded. Manual dispatch can also scan all fetched branch and tag references. A finding requires review: generated fixture values may be false positives. Two historical loopback Compose test findings are reviewed by exact rule, file, line and immutable commit; the audit reports their count separately. No current-tree finding is exempted. Do not copy matched credentials into issues or logs. For confirmed exposure, revoke or rotate the affected credential in its actual provider, remove the tracked value, and coordinate any history remediation separately.
+
+A passing pattern-based scan is not proof that every secret is absent. Deleted or inaccessible refs, deployment secret stores, private logs, external backups and unsupported encodings are outside its scope.
+
+### بررسی اعتبارنامه‌های مخزن
+
+گردش‌کار `Repository Secret Audit` درخت ثبت‌شده و تاریخچهٔ کامل قابل‌دسترسی آن را با نسخهٔ Gitleaks دارای checksum ثابت بررسی می‌کند. خروجی فقط شناسهٔ قاعده، مسیر، شمارهٔ خط و commit را ثبت می‌کند؛ مقدار تطبیق‌یافته و گزارش خام منتشر نمی‌شوند. اجرای دستی می‌تواند همهٔ شاخه‌ها و برچسب‌های دریافت‌شده را نیز بررسی کند. هر یافته نیازمند بازبینی است. دو یافتهٔ تاریخی مربوط به آزمون محلی Compose فقط با تطبیق دقیق قاعده، مسیر، خط و commit مستثنی شده‌اند؛ هیچ یافته‌ای در درخت فعلی مستثنی نیست. در صورت افشای واقعی، اعتبارنامه را در ارائه‌دهندهٔ مربوط باطل یا بچرخانید و اصلاح تاریخچه را جداگانه هماهنگ کنید. موفقیت ابزار تضمین نبود همهٔ اسرار نیست؛ انبار اسرار تولید، تاریخچهٔ حذف‌شده و منابع خارج از مخزن پوشش داده نمی‌شوند.
+
 ### Workspace role boundary
 
 Named owner and admin sessions retain existing mutation privileges; analyst and viewer sessions may read general administrative resources and calculate a funnel using POST /analytics/funnel, but cannot modify them. Existing owner-only and owner/admin routes remain restricted. Unknown account roles fail authentication. Anonymous shared-key sessions remain owner-equivalent for migration compatibility. These roles are workspace-wide, not tenant-scoped permissions; deploy only to trusted workspace members.

@@ -55,7 +55,7 @@ func redactPII(value any, keys map[string]struct{}) any {
 	case map[string]any:
 		out := make(map[string]any, len(typed))
 		for key, item := range typed {
-			if _, ok := keys[strings.ToLower(key)]; ok {
+			if _, ok := keys[strings.ToLower(strings.TrimSpace(key))]; ok {
 				out[key] = "[REDACTED]"
 			} else {
 				out[key] = redactPII(item, keys)
@@ -71,4 +71,11 @@ func redactPII(value any, keys map[string]struct{}) any {
 	default:
 		return value
 	}
+}
+
+// ApplyPIIPolicy uses the same key-based redaction at every JSON persistence
+// boundary without mutating caller data or the configured field slice.
+func ApplyPIIPolicy(value any, fields []string, detect bool) any {
+	if detect { fields=append(append([]string{},fields...),DetectPIIFields(value)...) }
+	return RedactPII(value,fields)
 }
