@@ -15,6 +15,7 @@ type Config struct {
 	DBDriver            string `mapstructure:"db_driver"`
 	DatabaseURL         string `mapstructure:"database_url"`
 	IngestDatabaseURL string `mapstructure:"ingest_database_url"`
+	RequireScopedIngest bool `mapstructure:"require_scoped_ingest"`
 	DBMigrationMode string `mapstructure:"db_migration_mode"`
 	MaterializedQuotaUsage bool `mapstructure:"materialized_quota_usage"`
 	CORSOrigins         string `mapstructure:"cors_origins"`
@@ -73,6 +74,7 @@ func Load() (*Config, error) {
 		"db_driver",
 		"database_url",
 		"ingest_database_url",
+		"require_scoped_ingest",
 		"db_migration_mode",
 		"materialized_quota_usage",
 		"cors_origins",
@@ -113,6 +115,7 @@ func Load() (*Config, error) {
 	viper.SetDefault("db_path", "eye.db")
 	viper.SetDefault("db_driver", "sqlite")
 	viper.SetDefault("db_migration_mode", "startup")
+	viper.SetDefault("require_scoped_ingest", false)
 	viper.SetDefault("materialized_quota_usage", false)
 	viper.SetDefault("api_key_salt", "dev-insecure-salt")
 	viper.SetDefault("admin_key", "dev-insecure-admin-key")
@@ -167,6 +170,9 @@ func Load() (*Config, error) {
 			return nil, err
 		}
 		*secret.value = value
+	}
+	if c.RequireScopedIngest && (strings.TrimSpace(c.IngestDatabaseURL) == "" || strings.TrimSpace(c.DatabaseURL) == "") {
+		return nil, fmt.Errorf("required scoped ingestion needs both runtime and ingestion database credentials")
 	}
 	if strings.TrimSpace(c.IngestDatabaseURL) != "" && (!c.IsPostgres() || !c.EnablePostgresRLS || c.DBMigrationMode != "external") {
 		return nil, fmt.Errorf("ingest_database_url requires PostgreSQL, enabled RLS and external migration mode")
