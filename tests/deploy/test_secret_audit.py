@@ -36,6 +36,20 @@ class SecretAuditTest(unittest.TestCase):
             self.assertNotIn("NEVER_EMIT_THIS_FIXTURE", value)
             self.assertIn("findings=1", value)
 
+    def test_only_exact_reviewed_historical_fixture_is_exempt(self):
+        item = {"RuleID": "curl-auth-header", "File": ".github/workflows/e2e-compose.yml",
+                "StartLine": 37, "Commit": "49840fbc3e976122674c229d3a491533479d1825"}
+        with tempfile.TemporaryDirectory() as work:
+            report = Path(work) / "report.json"
+            report.write_text(json.dumps([item]))
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(MODULE.summarize(report, "history"), 0)
+                self.assertEqual(MODULE.summarize(report, "tree"), 1)
+                for change in ({"StartLine": 38}, {"Commit": "a" * 40},
+                               {"File": "other.yml"}, {"RuleID": "other-rule"}):
+                    report.write_text(json.dumps([{**item, **change}]))
+                    self.assertEqual(MODULE.summarize(report, "history"), 1)
+
     def test_invalid_report_is_not_a_clean_scan(self):
         with tempfile.TemporaryDirectory() as work:
             report = Path(work) / "report.json"
