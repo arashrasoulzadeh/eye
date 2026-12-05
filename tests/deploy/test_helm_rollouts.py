@@ -1,0 +1,91 @@
+"""Render actual Helm manifests, including fail-closed HA configuration."""
+import subprocess
+import unittest
+from pathlib import Path
+
+import yaml
+
+CHART = Path(__file__).resolve().parents[2] / "deploy/helm/eye"
+BASE = ["--set", "server.existingAuthSecret=auth"]
+HA = [
+    "--set", "server.replicas=2",
+    "--set", "server.existingDatabaseSecret=database",
+    "--set", "server.databaseMigrationMode=external",
+    "--set", "server.enablePostgresRLS=true",
+]
+
+
+def render(*args, ok=True):
+    result = subprocess.run(
+        ["helm", "template", "fixture", str(CHART), *BASE, *args],
+        capture_output=True, text=True, timeout=30,
+    )
+    if not ok:
+        if result.returncode == 0:
+            raise AssertionError("invalid deployment rendered successfully")
+        return result.stderr
+    if result.returncode:
+        raise AssertionError(result.stderr)
+    return [doc for doc in yaml.safe_load_all(result.stdout) if doc]
+
+
+def resource(docs, kind, name="fixture-eye-server"):
+    return next(d for d in docs if d["kind"] == kind and d["metadata"]["name"] == name)
+
+
+class HelmRolloutTests(unittest.TestCase):
+    def test_external_replicas_require_scoped_credentials_and_safe_rollout(self):
+        docs = render(*HA)
+        spec = resource(docs, "Deployment")["spec"]
+        self.assertEqual(spec["replicas"], 2)
+        self.assertEqual(spec["strategy"], {
+            "type": "RollingUpdate",
+            "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1},
+        })
+        pod = spec["template"]["spec"]
+        self.assertGreaterEqual(pod["terminationGracePeriodSeconds"], 30)
+        self.assertFalse(pod["automountServiceAccountToken"])
+        server = pod["containers"][0]
+        self.assertEqual(server["startupProbe"]["httpGet"], {"path": "/healthz", "port": "http"})
+        self.assertEqual(server["readinessProbe"]["httpGet"], {"path": "/readyz", "port": "http"})
+        env = {entry["name"]: entry for entry in server["env"]}
+        self.assertEqual(env["EYE_ENV"]["value"], "production")
+        self.assertEqual(env["REQUIRE_SCOPED_INGEST"]["value"], "true")
+        self.assertFalse(env["INGEST_DATABASE_URL"]["valueFrom"]["secretKeyRef"]["optional"])
+        self.assertEqual(env["DATABASE_URL"]["valueFrom"]["secretKeyRef"]["name"], "database")
+        self.assertEqual(env["INGEST_DATABASE_URL"]["valueFrom"]["secretKeyRef"]["name"], "database")
+        pdb = resource(docs, "PodDisruptionBudget")["spec"]
+        self.assertEqual(pdb["maxUnavailable"], 1)
+        self.assertEqual(pdb["selector"]["matchLabels"], spec["selector"]["matchLabels"])
+        self.assertEqual(pod["topologySpreadConstraints"][0]["topologyKey"], "kubernetes.io/hostname")
+        self.assertIn({"name": "grpc", "port": 50052, "targetPort": "grpc"}, resource(docs, "Service")["spec"]["ports"])
+        self.assertFalse(any(d["kind"] == "Secret" for d in docs))
+
+    def test_reject_unsafe_replica_configurations(self):
+        for args in [
+            ["--set", "server.replicas=2"],
+            [*HA, "--set", "server.databaseMigrationMode=startup"],
+            [*HA, "--set", "server.enablePostgresRLS=false"],
+            ["--set", "server.replicas=2", "--set", "dependencies.postgres.enabled=true",
+             "--set", "dependencies.postgres.password=fixture", "--set", "server.databaseMigrationMode=external",
+             "--set", "server.enablePostgresRLS=true"],
+            ["--set", "server.replicas=2", "--set", "server.databaseURL=postgres://runtime@db/eye",
+             "--set", "server.databaseMigrationMode=external", "--set", "server.enablePostgresRLS=true"],
+            ["--set", "server.databaseMigrationMode=only"],
+            [*HA, "--set", "server.terminationGracePeriodSeconds=5"],
+        ]:
+            with self.subTest(args=args):
+                render(*args, ok=False)
+
+    def test_single_replica_legacy_mode_remains_available(self):
+        docs = render()
+        spec = resource(docs, "Deployment")["spec"]
+        env = {entry["name"]: entry for entry in spec["template"]["spec"]["containers"][0]["env"]}
+        self.assertEqual(env["DB_DRIVER"]["value"], "sqlite")
+        self.assertEqual(env["REQUIRE_SCOPED_INGEST"]["value"], "false")
+        self.assertTrue(env["INGEST_DATABASE_URL"]["valueFrom"]["secretKeyRef"]["optional"])
+        self.assertFalse(any(d["kind"] == "PodDisruptionBudget" for d in docs))
+
+
+if __name__ == "__main__":
+    unittest.main()
