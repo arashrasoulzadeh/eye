@@ -99,3 +99,11 @@ Verify `/healthz`, tenant creation with `x-admin-key`, session creation with `x-
 ## Alerting
 
 Install `deploy/k8s/prometheus-rules.yaml` and configure the receiver in `deploy/k8s/alertmanager-config.yaml` with the deployment's Slack, PagerDuty, or internal webhook endpoint.
+
+### Workspace role boundary
+
+Named owner and admin sessions retain existing mutation privileges; analyst and viewer sessions may read general administrative resources and calculate a funnel using POST /analytics/funnel, but cannot modify them. Existing owner-only and owner/admin routes remain restricted. Unknown account roles fail authentication. Anonymous shared-key sessions remain owner-equivalent for migration compatibility. These roles are workspace-wide, not tenant-scoped permissions; deploy only to trusted workspace members.
+
+### محدودهٔ نقش‌های فضای کاری
+
+نشست‌های نام‌دار مالک و مدیر همچنان مجاز به تغییر داده هستند. تحلیل‌گر و مشاهده‌گر فقط مجاز به خواندن منابع عمومی مدیریتی و محاسبهٔ قیف با POST /analytics/funnel هستند. مسیرهای ویژهٔ مالک یا مالک و مدیر همچنان محدودند. نقش ناشناخته پذیرفته نمی‌شود. نشست‌های بدون نام مبتنی بر کلید مشترک برای سازگاری با مهاجرت معادل مالک هستند. این نقش‌ها در سطح فضای کاری‌اند و مجوز محدود به مستأجر نیستند.
