@@ -9,6 +9,23 @@
 {{- end -}}
 
 {{- define "eye.validateDatabase" -}}
+{{- if not (has .Values.server.databaseMigrationMode (list "startup" "external")) -}}
+{{- fail "server.databaseMigrationMode must be startup or external; run migration-only separately" -}}
+{{- end -}}
+{{- if lt (int .Values.server.replicas) 1 -}}
+{{- fail "server.replicas must be at least one" -}}
+{{- end -}}
+{{- if lt (int .Values.server.terminationGracePeriodSeconds) 30 -}}
+{{- fail "server.terminationGracePeriodSeconds must be at least 30" -}}
+{{- end -}}
+{{- if gt (int .Values.server.replicas) 1 -}}
+{{- if or .Values.dependencies.postgres.enabled (ne .Values.server.databaseMigrationMode "external") (not .Values.server.enablePostgresRLS) -}}
+{{- fail "multiple server replicas require external PostgreSQL, external migration mode and enabled RLS" -}}
+{{- end -}}
+{{- if not (or .Values.server.existingDatabaseSecret (and .Values.server.databaseURL .Values.server.ingestDatabaseURL)) -}}
+{{- fail "multiple server replicas require both runtime and ingestion database credentials" -}}
+{{- end -}}
+{{- end -}}
 {{- if and .Values.server.existingDatabaseSecret (or .Values.server.databaseURL .Values.server.ingestDatabaseURL .Values.dependencies.postgres.enabled) -}}
 {{- fail "server.existingDatabaseSecret cannot be combined with inline database URLs or bundled PostgreSQL" -}}
 {{- end -}}
