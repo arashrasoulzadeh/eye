@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"strings"
 	"time"
 
@@ -54,6 +56,17 @@ func cors(origins string, next http.Handler) http.Handler {
 }
 
 func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx); err != nil {
+		logger.Error("server stopped", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context) error {
+	lifecycle := newServerLifecycle()
+	defer lifecycle.stop()
 	cfg, err := config.Load()
 	if err != nil {
 		logger.Error("config load failed", "err", err)
@@ -68,7 +81,11 @@ func main() {
 		logger.Error("otlp tracing setup failed", "err", err)
 		os.Exit(1)
 	}
-	defer func() { _ = shutdownTracing(context.Background()) }()
+	defer func() {
+		traceCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = shutdownTracing(traceCtx)
+	}()
 	db, err := storage.OpenDatabase(cfg)
 	if err != nil {
 		logger.Error("db open failed", "err", err)
@@ -87,7 +104,7 @@ func main() {
 	}
 	if cfg.DBMigrationMode == "only" {
 		logger.Info("database migrations completed")
-		return
+		return nil
 	}
 	ingestDB, closeIngestDB, err := openIngestDatabase(context.Background(), db, cfg)
 	if err != nil {
@@ -288,7 +305,11 @@ func main() {
 	}
 	streamCtx, cancelStream := context.WithCancel(context.Background())
 	defer cancelStream()
-	go ingestQueue.Run(streamCtx, logger)
+	drainDone := make(chan struct{})
+	go func() {
+		defer close(drainDone)
+		ingestQueue.Run(streamCtx, logger)
+	}()
 	go liveSessions.RunRevisionWatcher(streamCtx, db, logger)
 	mux.Handle("/readyz", handler.ReadinessHandler{Ping: func(ctx context.Context) error {
 		pool, err := db.DB()
@@ -439,18 +460,14 @@ func main() {
 		logger.Error("grpc listen failed", "err", err)
 		os.Exit(1)
 	}
-	gs := grpc.NewServer(grpc.StreamInterceptor(handler.AdminGRPCStreamAuth(db, cfg.AdminKey)))
+	gs := grpc.NewServer(grpc.ChainStreamInterceptor(lifecycle.streamInterceptor, handler.AdminGRPCStreamAuth(db, cfg.AdminKey)))
 	eyev1.RegisterCollectorServer(gs, &service.QueryStreamServer{Svc: qs, PageSize: 100, Hub: liveCounters})
 	healthSrv := health.NewServer()
 	healthSrv.SetServingStatus("eye.v1.Collector", healthpb.HealthCheckResponse_SERVING)
 	healthpb.RegisterHealthServer(gs, healthSrv)
 	reflection.Register(gs)
-	go func() {
-		logger.Info("grpc query server listening", "addr", ":50052")
-		if err := gs.Serve(grpcLis); err != nil {
-			logger.Error("grpc serve failed", "err", err)
-		}
-	}()
+	defer grpcLis.Close()
+	logger.Info("grpc query server listening", "addr", ":50052")
 
 	logger.Info("server starting", "addr", cfg.Addr())
 	origins := cfg.CORSOrigins
@@ -460,12 +477,35 @@ func main() {
 	// Bound header reads while preserving long-lived SSE responses.
 	httpServer := &http.Server{
 		Addr: cfg.Addr(),
-		Handler: handler.Observability(cors(origins, mux)),
+		Handler: handler.Observability(cors(origins, lifecycle.httpHandler(mux))),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout: 60 * time.Second,
 	}
-	if err := httpServer.ListenAndServe(); err != nil {
-		logger.Error("server stopped", "err", err)
-		os.Exit(1)
+	httpLis, err := net.Listen("tcp", cfg.Addr())
+	if err != nil {
+		return err
 	}
+	defer httpLis.Close()
+	serveErr := serveUntilShutdown(ctx, lifecycle, httpServer, httpLis, gs, grpcLis, healthSrv, 20*time.Second)
+	// The durable queue remains available to other replicas. Finish or roll
+	// back the current drain transaction before closing database pools.
+	cancelStream()
+	cancelQueue()
+	cancelIntelligence()
+	cancelRetention()
+	cancelCohort()
+	cancelAgg()
+	cancelAlert()
+	cancelAnomaly()
+	cancelSnapshot()
+	cancelDashboardCache()
+	select {
+	case <-drainDone:
+	case <-time.After(3*time.Second):
+		logger.Warn("ingestion drain worker did not exit within shutdown budget")
+	}
+	if serveErr == nil {
+		logger.Info("server shutdown complete")
+	}
+	return serveErr
 }
