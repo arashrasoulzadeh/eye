@@ -7,6 +7,11 @@ type LanguageContextValue = { language: Language; setLanguage: (language: Langua
 const LanguageContext = createContext<LanguageContextValue | null>(null);
 const STORAGE_KEY = "eye.admin.language";
 const TRANSLATIONS: Record<string, string> = {
+  "Committed event count": "تعداد رویدادهای ثبت‌شده",
+  "Counter live": "زنده",
+  "Counter disconnected": "قطع اتصال",
+  "Counter connecting": "در حال اتصال",
+  "Retained events committed to storage; retention and erasure can reduce this count.": "رویدادهای ثبت‌شده در ذخیره‌سازی؛ حذف و دوره نگهداری می‌توانند این تعداد را کاهش دهند.",
   "Could not rename report.": "تغییر نام گزارش انجام نشد.",
   "Insights may not represent the entire time range": "بینش‌ها ممکن است نماینده کل بازه زمانی نباشند",
   "No events in this scope": "رویدادی در این محدوده وجود ندارد",
