@@ -18,6 +18,31 @@ class DurableEyeClientTest {
         return (0 until array.length()).map { array.getJSONObject(it) }
     }
 
+    @Test fun automaticReplayDeliversPersistedEvents() {
+        val dir = tempDir()
+        try {
+            val file = File(dir,"queue.json")
+            val delivered = java.util.concurrent.CountDownLatch(1)
+            val post: (String, JSONObject) -> EyeHttpResponse = { route, body ->
+                if (route == "/sessions") json(JSONObject().put("ID","s"))
+                else {
+                    delivered.countDown()
+                    json(JSONObject().put("accepted",events(body).size).put("rejected",0))
+                }
+            }
+            DurableEyeClient(options(),file,post).use { client ->
+                client.ensureSession()
+                client.track("startup")
+            }
+            DurableEyeClient(options(),file,post).use { client ->
+                client.startAutoReplay(1000).use {
+                    assertTrue(delivered.await(5,java.util.concurrent.TimeUnit.SECONDS))
+                    assertEquals(0,client.diagnostics().queuedEvents)
+                }
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun replayKeepsOnlyUnconfirmedOriginalEventsAfterReopen() {
         val dir = tempDir()
         try {
