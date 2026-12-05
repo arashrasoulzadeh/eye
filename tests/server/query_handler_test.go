@@ -127,3 +127,27 @@ func TestQueryHandlerFiltersByTenantSessionAndTimeRangeWithPagination(t *testing
 		t.Fatalf("pagination: expected 1, got %d", len(list3))
 	}
 }
+
+
+func TestFreshSessionQueryBypassesCachedHistoryAfterErasure(t *testing.T) {
+	db := newQueryTestDB(t)
+	if err := db.Create(&model.Event{EventID:"gone", TenantID:"t1", SessionID:"s1", ClientTS:100}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.Event{EventID:"other", TenantID:"t2", SessionID:"s1", ClientTS:100}).Error; err != nil { t.Fatal(err) }
+	h := &handler.QueryHandler{Svc:&service.QueryService{DB:db}}
+	read := func(suffix string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/query"+suffix, nil))
+		return w
+	}
+	scope := "?tenant_id=t1&session_id=s1"
+	before := read(scope)
+	var original []model.Event
+	if err := json.Unmarshal(before.Body.Bytes(), &original); err != nil || len(original) != 1 || original[0].EventID != "gone" { t.Fatalf("warm cache: %s (%v)", before.Body.String(), err) }
+	if err := db.Where("event_id = ?", "gone").Delete(&model.Event{}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.Event{EventID:"new", TenantID:"t1", SessionID:"s1", ClientTS:200}).Error; err != nil { t.Fatal(err) }
+	w := read(scope+"&fresh=true&page=true")
+	var page struct { Items []model.Event; Total int64 }
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &page) != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].EventID != "new" { t.Fatalf("fresh history: %d %s", w.Code,w.Body.String()) }
+	if w := read("?tenant_id=t1&fresh=true"); w.Code != http.StatusBadRequest { t.Fatalf("unscoped fresh read status: %d",w.Code) }
+	if w := read(scope+"&fresh=true&limit=501"); w.Code != http.StatusBadRequest { t.Fatalf("unbounded fresh read status: %d",w.Code) }
+}
