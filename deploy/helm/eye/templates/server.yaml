@@ -6,17 +6,38 @@ metadata:
   name: {{ include "eye.fullname" . }}-server
 spec:
   replicas: {{ .Values.server.replicas }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  minReadySeconds: 5
   selector:
     matchLabels: { app: {{ include "eye.fullname" . }}-server }
   template:
     metadata:
       labels: { app: {{ include "eye.fullname" . }}-server }
     spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.server.terminationGracePeriodSeconds }}
+      {{- if gt (int .Values.server.replicas) 1 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app: {{ include "eye.fullname" . }}-server }
+      {{- end }}
       containers:
         - name: server
           image: {{ .Values.image.server }}
           ports: [{ name: http, containerPort: 8080 }, { name: grpc, containerPort: 50052 }]
+          resources: {{- toYaml .Values.server.resources | nindent 12 }}
           env:
+            - name: EYE_ENV
+              value: production
+            - name: REQUIRE_SCOPED_INGEST
+              value: {{ gt (int .Values.server.replicas) 1 | quote }}
             - name: ADMIN_KEY
               valueFrom: { secretKeyRef: { name: {{ include "eye.authSecret" . | quote }}, key: ADMIN_KEY } }
             - name: API_KEY_SALT
@@ -24,7 +45,7 @@ spec:
             - name: DATABASE_URL
               valueFrom: { secretKeyRef: { name: {{ include "eye.databaseSecret" . | quote }}, key: DATABASE_URL } }
             - name: INGEST_DATABASE_URL
-              valueFrom: { secretKeyRef: { name: {{ include "eye.databaseSecret" . | quote }}, key: INGEST_DATABASE_URL, optional: true } }
+              valueFrom: { secretKeyRef: { name: {{ include "eye.databaseSecret" . | quote }}, key: INGEST_DATABASE_URL, optional: {{ le (int .Values.server.replicas) 1 }} } }
             - name: DB_DRIVER
               value: {{ include "eye.databaseDriver" . | quote }}
             - name: DB_MIGRATION_MODE
@@ -47,6 +68,11 @@ spec:
               value: {{ if .Values.dependencies.redis.enabled }}"redis://{{ include "eye.fullname" . }}-redis:6379"{{ else }}""{{ end }}
             - name: DEAD_LETTER_NOTIFY_URL
               value: {{ .Values.server.deadLetterNotifyURL | quote }}
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+            timeoutSeconds: 3
           # Match the durable queue readiness contract used by the raw manifests.
           readinessProbe:
             httpGet: { path: /readyz, port: http }
