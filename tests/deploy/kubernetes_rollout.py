@@ -125,7 +125,7 @@ def main():
         "-e", "POSTGRES_USER=eye", "-e", "POSTGRES_PASSWORD=fixture-db",
         "-e", "POSTGRES_DB=eye", "timescale/timescaledb:latest-pg17", timeout=180)
     eventually("external database ready",
-               lambda: run("docker", "exec", DB, "pg_isready", "-U", "eye", "-d", "eye").strip())
+               lambda: run("docker", "exec", DB, "pg_isready", "-h", "127.0.0.1", "-U", "eye", "-d", "eye").strip())
     db_ip = run("docker", "inspect", "-f", "{{(index .NetworkSettings.Networks \"kind\").IPAddress}}", DB).strip()
     assert db_ip and db_ip != "<no value>"
     db_base = f"@{db_ip}:5432/eye?sslmode=disable"
