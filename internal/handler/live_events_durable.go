@@ -127,6 +127,7 @@ func (h *LiveEventsHandler) serveDurableEvents(w http.ResponseWriter, r *http.Re
 	if err != nil { http.Error(w,"durable live events unavailable",http.StatusServiceUnavailable);return }
 	if !page.found && after == nil {
 		w.Header().Set("X-Eye-Live-Mode","durable-events-v1")
+	w.Header().Set("X-Eye-Live-Checkpoint-Version",strconv.Itoa(durableEventCursorVersion))
 		http.Error(w,"session not found",http.StatusNotFound);return
 	}
 	if after == nil { cursor.Sequence = page.count; cursor.Revision = page.revision }
@@ -135,6 +136,7 @@ func (h *LiveEventsHandler) serveDurableEvents(w http.ResponseWriter, r *http.Re
 	w.Header().Set("Cache-Control","no-cache")
 	w.Header().Set("X-Accel-Buffering","no")
 	w.Header().Set("X-Eye-Live-Mode","durable-events-v1")
+	w.Header().Set("X-Eye-Live-Checkpoint-Version",strconv.Itoa(durableEventCursorVersion))
 	controller := http.NewResponseController(w)
 	write := func(message string) bool {
 		err := controller.SetWriteDeadline(time.Now().Add(5*time.Second))
