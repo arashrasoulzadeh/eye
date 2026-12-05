@@ -43,6 +43,53 @@ class DurableEyeClientTest {
         } finally { dir.deleteRecursively() }
     }
 
+    @Test fun scheduledAndManualFlushShareOneAdmission() {
+        val dir = tempDir()
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val names = mutableListOf<String>()
+        try {
+            val post: (String, JSONObject) -> EyeHttpResponse = { route, body ->
+                if (route == "/sessions") json(JSONObject().put("ID","s"))
+                else {
+                    val batch = events(body)
+                    names.addAll(batch.map { it.getString("event_name") })
+                    if (names.size == 1) {
+                        entered.countDown()
+                        check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                    }
+                    json(JSONObject().put("accepted",batch.size).put("rejected",0))
+                }
+            }
+            DurableEyeClient(options(),File(dir,"queue.json"),post).use { client ->
+                client.ensureSession()
+                client.track("first")
+                client.startAutoReplay(3600000).use {
+                    try {
+                        assertTrue(entered.await(5,java.util.concurrent.TimeUnit.SECONDS))
+                        val manualStarted=java.util.concurrent.CountDownLatch(1)
+                        val manual=executor.submit<Int> {
+                            manualStarted.countDown()
+                            client.flush()
+                        }
+                        assertTrue(manualStarted.await(5,java.util.concurrent.TimeUnit.SECONDS))
+                        release.countDown()
+                        assertEquals(0,manual.get(5,java.util.concurrent.TimeUnit.SECONDS))
+                    } finally { release.countDown() }
+                }
+                client.track("second")
+                assertEquals(1,client.flush())
+                assertEquals(0,client.diagnostics().queuedEvents)
+                assertEquals(listOf("first","second"),names)
+            }
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun replayKeepsOnlyUnconfirmedOriginalEventsAfterReopen() {
         val dir = tempDir()
         try {
