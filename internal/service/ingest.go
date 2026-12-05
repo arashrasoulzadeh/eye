@@ -141,7 +141,8 @@ func (s *IngestService) prepareIngest(tenantID string, events []map[string]any) 
 		}
 		payload, _ := json.Marshal(ApplyPIIPolicy(e["payload"],s.PIIFields,s.DetectPII))
 		dims, _ := json.Marshal(ApplyPIIPolicy(e["dims"],s.PIIFields,s.DetectPII))
-		userID := eventUserID(e)
+		userID := ""
+		if !identityPIISuppressed(s.PIIFields) { userID=eventUserID(e) }
 		source, _ := e["source"].(string)
 		if source == "" {
 			source = "client"
