@@ -1,0 +1,80 @@
+name: Kubernetes Helm E2E
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "deploy/helm/**"
+      - "deploy/postgres/**"
+      - "internal/**"
+      - "server/**"
+      - "Dockerfile"
+      - "admin/Dockerfile"
+      - "tests/deploy/kubeprobe/**"
+      - "tests/deploy/kubernetes_rollout.py"
+      - ".github/workflows/kubernetes-helm-e2e.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  helm-rollout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.17.3
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: v1.33.1
+      - name: Build current commit images and in-cluster probe
+        run: |
+          set -euo pipefail
+          docker build -t eye-kube-server:fixture .
+          docker build -t eye-kube-admin:fixture admin
+          mkdir -p "$RUNNER_TEMP/eye-probe"
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/eye-probe/eye-probe" ./tests/deploy/kubeprobe
+          docker build -t eye-kube-probe:fixture -f - "$RUNNER_TEMP/eye-probe" <<'DOCKERFILE'
+          FROM eye-kube-server:fixture
+          COPY --chmod=755 eye-probe /app/eye-probe
+          DOCKERFILE
+      - name: Create disposable multi-node Kubernetes cluster
+        run: |
+          set -euo pipefail
+          GOBIN="$RUNNER_TEMP/bin" go install sigs.k8s.io/kind@v0.29.0
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          cat > "$RUNNER_TEMP/kind.yaml" <<'YAML'
+          kind: Cluster
+          apiVersion: kind.x-k8s.io/v1alpha4
+          nodes:
+            - role: control-plane
+            - role: worker
+            - role: worker
+          YAML
+          "$RUNNER_TEMP/bin/kind" create cluster --name eye-ci --config "$RUNNER_TEMP/kind.yaml" --wait 120s
+          "$RUNNER_TEMP/bin/kind" load docker-image --name eye-ci eye-kube-server:fixture eye-kube-admin:fixture eye-kube-probe:fixture
+      - name: Exercise actual Helm rollout and PDB-aware pod eviction
+        env:
+          EYE_KUBE_FIXTURE: "1"
+        run: |
+          set -euo pipefail
+          python tests/deploy/kubernetes_rollout.py | tee kubernetes-rollout.txt
+          grep '^KUBERNETES_HELM_ROLLOUT ' kubernetes-rollout.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Collect disposable cluster diagnostics
+        if: failure()
+        run: |
+          kubectl --context kind-eye-ci -n eye-fixture get pods,svc,endpointslices,pdb -o wide || true
+          kubectl --context kind-eye-ci -n eye-fixture get events --sort-by=.lastTimestamp || true
+          kubectl --context kind-eye-ci -n eye-fixture logs -l app=fixture-eye-server --all-containers --tail=100 || true
+          docker logs --tail 100 eye-kube-fixture-db || true
+      - name: Clean up disposable database and cluster
+        if: always()
+        run: |
+          docker rm -fv eye-kube-fixture-db || true
+          "$RUNNER_TEMP/bin/kind" delete cluster --name eye-ci || true
