@@ -149,6 +149,8 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 		if session.ID==""{t.Fatal("missing session")}
 		scopes[i]=scope{tenant.ID,session.ID,key}
 	}
+	// Use the stream route for all offered events and retries: unlike /ingest,
+	// it maintains AggregateCount as well as the shared minute buckets.
 	// IDs and content are generated once; selective retries reuse them.
 	makeEvents:=func(b openLoopBatch)[]openLoopEvent{
 		events:=make([]openLoopEvent,batchSize)
@@ -164,7 +166,7 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 		a:=openLoopAttempt{batch:b,events:events}
 		var counts struct{Accepted,Rejected,Sampled *int}
 		start:=time.Now()
-		status,headers,err:=post("POST","/ingest?sampling_details=1","x-api-key",scopes[b.tenant].key,map[string]any{"events":events},&counts)
+		status,headers,err:=post("POST","/ingest/stream?sampling_details=1","x-api-key",scopes[b.tenant].key,map[string]any{"events":events},&counts)
 		a.latency=time.Since(start);a.scheduledLatency=time.Since(b.due);a.status=status;a.err=err
 		if status==200&&err==nil{
 			if counts.Accepted==nil||counts.Rejected==nil||counts.Sampled==nil||*counts.Accepted<0||*counts.Rejected<0||*counts.Sampled<0||*counts.Sampled>*counts.Rejected||*counts.Accepted+*counts.Rejected!=len(events){
@@ -309,7 +311,7 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 			q:=db.Model(table).Where("tenant_id = ?",s.id)
 			if _,ok:=table.(*model.EventBucket);ok{q=q.Where("bucket = ?","minute")}
 			var total int64
-			if err:=q.Select("COALESCE(SUM(count),0)").Scan(&total).Error;err!=nil||total!=n{t.Fatalf("derived count mismatch tenant=%d table=%T",i,table)}
+			if err:=q.Select("COALESCE(SUM(count),0)").Scan(&total).Error;err!=nil||total!=n{t.Fatalf("derived count mismatch tenant=%d table=%T got=%d want=%d err=%v",i,table,total,n,err)}
 		}
 		var usage struct{EventCount,StorageBytes int64}
 		if err:=db.Raw("SELECT COALESCE(SUM(event_count),0) AS event_count,COALESCE(SUM(storage_bytes),0) AS storage_bytes FROM public.eye_monthly_event_usage WHERE tenant_id = ?",s.id).Scan(&usage).Error;err!=nil{t.Fatal(err)}
@@ -323,6 +325,6 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	}
 	offered:=pacing.offered*batchSize
 	attempted:=len(attempts)*batchSize
-	t.Logf("OPEN_LOOP_LOAD nominal_offered_eps=%d offered=%d attempted=%d client_dropped=%d offer_seconds=%.3f producer_max_lag_ms=%.3f initial_request_seconds=%.3f initial_drain_seconds=%.3f initial_reported_accepted=%d initial_confirmed=%d initial_sampled=%d initial_reported_rejected=%d transient_http=%d transport_or_response_errors=%d retry_requests=%d retry_events=%d retry_deferred=%d retry_errors=%d final_confirmed=%d unconfirmed_attempted=%d total_not_confirmed=%d initial_confirmed_eps=%.2f total_seconds=%.3f completed_eps=%.2f http_p50_ms=%.3f http_p95_ms=%.3f http_p99_ms=%.3f scheduled_p95_ms=%.3f sampled_peak_pending=%d sampled_oldest_pending_ms=%d db_commits_delta=%d db_rollbacks_delta=%d db_blocks_read_delta=%d db_blocks_hit_delta=%d db_temp_bytes_delta=%d db_deadlocks_delta=%d per_tenant=%v",
+	t.Logf("OPEN_LOOP_LOAD nominal_offered_eps=%d route=/ingest/stream offered=%d attempted=%d client_dropped=%d offer_seconds=%.3f producer_max_lag_ms=%.3f initial_request_seconds=%.3f initial_drain_seconds=%.3f initial_reported_accepted=%d initial_confirmed=%d initial_sampled=%d initial_reported_rejected=%d transient_http=%d transport_or_response_errors=%d retry_requests=%d retry_events=%d retry_deferred=%d retry_errors=%d final_confirmed=%d unconfirmed_attempted=%d total_not_confirmed=%d initial_confirmed_eps=%.2f total_seconds=%.3f completed_eps=%.2f http_p50_ms=%.3f http_p95_ms=%.3f http_p99_ms=%.3f scheduled_p95_ms=%.3f sampled_peak_pending=%d sampled_oldest_pending_ms=%d db_commits_delta=%d db_rollbacks_delta=%d db_blocks_read_delta=%d db_blocks_hit_delta=%d db_temp_bytes_delta=%d db_deadlocks_delta=%d per_tenant=%v",
 		producers*batchSize*int(time.Second/interval),offered,attempted,pacing.dropped*batchSize,offerElapsed.Seconds(),float64(pacing.maxLag)/float64(time.Millisecond),firstDone.Sub(start).Seconds(),firstDrained.Sub(firstDone).Seconds(),initialReportedAccepted,len(initial),initialSampled,initialRejected,transient,transportErrors,len(retries),retryEvents,retryDeferred,retryErrors,len(final),attempted-len(final),offered-len(final),float64(len(initial))/firstDone.Sub(start).Seconds(),time.Since(start).Seconds(),float64(len(final))/time.Since(start).Seconds(),pct(latencies,50),pct(latencies,95),pct(latencies,99),pct(scheduledLatencies,95),peak.Depth,peak.OldestMS,after.Commits-before.Commits,after.Rollbacks-before.Rollbacks,after.BlocksRead-before.BlocksRead,after.BlocksHit-before.BlocksHit,after.TempBytes-before.TempBytes,after.Deadlocks-before.Deadlocks,perTenant)
 }
