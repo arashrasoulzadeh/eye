@@ -6,8 +6,8 @@ set -euo pipefail
 
 # Verify the downloaded bytes, not a possibly absolute or malicious path
 # stored in the original checksum sidecar. Never print connection secrets.
-python3 - <<'PY'
-import hashlib, hmac, os, re
+backup_format="$(python3 - <<'PY'
+import hashlib, hmac, os, re, shutil
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qsl
 version = os.environ.get("DRILL_TIMESCALE_VERSION", "")
@@ -22,11 +22,23 @@ if len(fields) != 1 or not re.fullmatch(r"[a-fA-F0-9]{64}(?:[ \t].*)?", fields[0
     raise SystemExit("invalid backup checksum sidecar")
 expected = fields[0][:64].lower()
 digest = hashlib.sha256()
+magic = b"age-encryption.org/v1\n"
 with dump.open("rb") as stream:
+    encrypted = stream.read(len(magic)) == magic
+    stream.seek(0)
     for block in iter(lambda: stream.read(1024 * 1024), b""):
         digest.update(block)
 if not hmac.compare_digest(expected, digest.hexdigest()):
     raise SystemExit("backup checksum mismatch")
+required = os.environ.get("DRILL_REQUIRE_ENCRYPTION", "false")
+if required not in ("true", "false"):
+    raise SystemExit("invalid encryption requirement")
+if not encrypted and (required == "true" or dump.name.endswith(".age")):
+    raise SystemExit("encrypted backup required")
+if encrypted:
+    identity = os.environ.get("DRILL_AGE_IDENTITY_FILE", "")
+    if not identity or not Path(identity).is_file() or not os.access(identity, os.R_OK) or not shutil.which("age"):
+        raise SystemExit("encrypted backup requires age CLI and readable drill identity")
 try:
     url = urlsplit(os.environ["DRILL_DATABASE_URL"])
     allowed = {"sslmode", "sslrootcert", "sslcert", "sslkey", "connect_timeout", "application_name"}
@@ -38,7 +50,9 @@ try:
         raise ValueError()
 except ValueError:
     raise SystemExit("drill URL must identify a dedicated PostgreSQL server's /postgres maintenance database, without connection overrides") from None
+print("age" if encrypted else "plain")
 PY
+)"
 
 name="$(python3 -c 'import uuid; print("eye_drill_" + uuid.uuid4().hex)')"
 target="$(python3 - "$name" <<'PY'
@@ -71,7 +85,13 @@ if [[ -n "${DRILL_TIMESCALE_VERSION:-}" ]]; then
   psql -X --dbname="$target" -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS timescaledb VERSION '$DRILL_TIMESCALE_VERSION'"
   psql -X --dbname="$target" -v ON_ERROR_STOP=1 -c 'SELECT public.timescaledb_pre_restore()'
 fi
-pg_restore --exit-on-error --no-owner --no-acl --dbname="$target" "$BACKUP_FILE"
+if [[ "$backup_format" == age ]]; then
+  # A failed decrypt/restore drops only the disposable database. Do not
+  # materialize the plaintext dump on the runner filesystem.
+  age --decrypt -i "$DRILL_AGE_IDENTITY_FILE" "$BACKUP_FILE" | pg_restore --format=custom --exit-on-error --no-owner --no-acl --dbname="$target"
+else
+  pg_restore --exit-on-error --no-owner --no-acl --dbname="$target" "$BACKUP_FILE"
+fi
 if [[ -n "${DRILL_TIMESCALE_VERSION:-}" ]]; then
   psql -X --dbname="$target" -v ON_ERROR_STOP=1 -c 'SELECT public.timescaledb_post_restore()'
   hypertable="$(psql -X --dbname="$target" -v ON_ERROR_STOP=1 -At -c "SELECT count(*) FROM timescaledb_information.hypertables WHERE hypertable_schema='public' AND hypertable_name='events'")"
