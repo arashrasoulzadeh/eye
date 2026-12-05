@@ -175,7 +175,9 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	type queueSample struct{Depth,OldestMS int64}
 	sampleCtx,stopSample:=context.WithCancel(ctx)
 	samples:=make(chan queueSample,1)
+	sampleDone:=make(chan struct{})
 	go func(){
+		defer close(sampleDone)
 		var peak queueSample
 		defer func(){samples<-peak}()
 		ticker:=time.NewTicker(250*time.Millisecond);defer ticker.Stop()
@@ -187,7 +189,7 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 			peak.Depth=max(peak.Depth,row.Depth);peak.OldestMS=max(peak.OldestMS,row.OldestMS)
 		}
 	}()
-	defer stopSample()
+	defer func(){stopSample();<-sampleDone}()
 	jobs:=make(chan openLoopBatch,queueSize)
 	results:=make(chan openLoopAttempt,producers*rounds)
 	var wg sync.WaitGroup
