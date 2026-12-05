@@ -109,3 +109,11 @@ A passing pattern-based scan is not proof that every secret is absent. Deleted o
 ### بررسی اعتبارنامه‌های مخزن
 
 گردش‌کار `Repository Secret Audit` درخت ثبت‌شده و تاریخچهٔ کامل قابل‌دسترسی آن را با نسخهٔ Gitleaks دارای checksum ثابت بررسی می‌کند. خروجی فقط شناسهٔ قاعده، مسیر، شمارهٔ خط و commit را ثبت می‌کند؛ مقدار تطبیق‌یافته و گزارش خام منتشر نمی‌شوند. اجرای دستی می‌تواند همهٔ شاخه‌ها و برچسب‌های دریافت‌شده را نیز بررسی کند. هر یافته نیازمند بازبینی است. دو یافتهٔ تاریخی مربوط به آزمون محلی Compose فقط با تطبیق دقیق قاعده، مسیر، خط و commit مستثنی شده‌اند؛ هیچ یافته‌ای در درخت فعلی مستثنی نیست. در صورت افشای واقعی، اعتبارنامه را در ارائه‌دهندهٔ مربوط باطل یا بچرخانید و اصلاح تاریخچه را جداگانه هماهنگ کنید. موفقیت ابزار تضمین نبود همهٔ اسرار نیست؛ انبار اسرار تولید، تاریخچهٔ حذف‌شده و منابع خارج از مخزن پوشش داده نمی‌شوند.
+
+### Workspace role boundary
+
+Named owner and admin sessions retain existing mutation privileges; analyst and viewer sessions may read general administrative resources and calculate a funnel using POST /analytics/funnel, but cannot modify them. Existing owner-only and owner/admin routes remain restricted. Unknown account roles fail authentication. Anonymous shared-key sessions remain owner-equivalent for migration compatibility. These roles are workspace-wide, not tenant-scoped permissions; deploy only to trusted workspace members.
+
+### محدودهٔ نقش‌های فضای کاری
+
+نشست‌های نام‌دار مالک و مدیر همچنان مجاز به تغییر داده هستند. تحلیل‌گر و مشاهده‌گر فقط مجاز به خواندن منابع عمومی مدیریتی و محاسبهٔ قیف با POST /analytics/funnel هستند. مسیرهای ویژهٔ مالک یا مالک و مدیر همچنان محدودند. نقش ناشناخته پذیرفته نمی‌شود. نشست‌های بدون نام مبتنی بر کلید مشترک برای سازگاری با مهاجرت معادل مالک هستند. این نقش‌ها در سطح فضای کاری‌اند و مجوز محدود به مستأجر نیستند.
