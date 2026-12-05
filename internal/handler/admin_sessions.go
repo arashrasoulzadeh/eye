@@ -6,12 +6,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/arashrasoulzadeh/eye/internal/model"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func adminSessionToken() (string, string) {
@@ -38,11 +41,10 @@ func authenticateAdmin(ctx context.Context, db *gorm.DB, legacyKey, key, token s
 	hash := sha256.Sum256([]byte(token))
 	err := db.WithContext(ctx).Where("token_hash = ? AND revoked_at = 0 AND expires_at > ?", hex.EncodeToString(hash[:]), time.Now().Unix()).First(&session).Error
 	if err != nil { return session,false }
-	if session.UserID != "" || session.Email != "" {
+	if session.UserID == "" && session.Email != "" { return session,false }
+	if session.UserID != "" {
 		var user model.AdminUser
-		query := db.WithContext(ctx).Where("status = ?", "active")
-		if session.UserID != "" { query=query.Where("id = ?",session.UserID) } else { query=query.Where("email = ?",session.Email) }
-		if err:=query.First(&user).Error;err!=nil || user.Email=="" { return session,false }
+		if err:=db.WithContext(ctx).Where("status = ? AND id = ?", "active",session.UserID).First(&user).Error;err!=nil || user.Email=="" { return session,false }
 		session.Email=user.Email
 	}
 	return session,true
@@ -125,28 +127,30 @@ func (h *AdminSessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		UserID string `json:"user_id"`
 	}
 	if r.Body != nil {
-		_ = json.NewDecoder(r.Body).Decode(&body)
-	}
-	if body.Email != "" || body.UserID != "" {
-		var user model.AdminUser
-		query := h.DB.Where("status = ?", "active")
-		if body.UserID != "" {
-			query = query.Where("id = ?", body.UserID)
-		} else {
-			query = query.Where("email = ?", strings.TrimSpace(body.Email))
+		decoder:=json.NewDecoder(http.MaxBytesReader(w,r.Body,16<<10))
+		if err:=decoder.Decode(&body);err!=nil && !errors.Is(err,io.EOF) {
+			http.Error(w,"invalid session request",http.StatusBadRequest);return
 		}
-		if err := query.First(&user).Error; err != nil {
-			http.Error(w, "active admin user not found", http.StatusForbidden)
-			return
-		}
-		body.Email, body.UserID = user.Email, user.ID
 	}
+	body.Email=strings.TrimSpace(body.Email)
+	body.UserID=strings.TrimSpace(body.UserID)
 	token, hash := adminSessionToken()
 	now := time.Now().Unix()
-	session := model.AdminSession{ID: adminSessionID(), TokenHash: hash, UserID: body.UserID, Email: strings.TrimSpace(body.Email), CreatedAt: now, ExpiresAt: now + 8*60*60}
-	if err := h.DB.Create(&session).Error; err != nil {
-		http.Error(w, err.Error(), 500)
-		return
+	session := model.AdminSession{ID: adminSessionID(), TokenHash: hash, CreatedAt: now, ExpiresAt: now + 8*60*60}
+	err:=h.DB.WithContext(r.Context()).Transaction(func(tx *gorm.DB)error{
+		if body.Email!="" || body.UserID!="" {
+			var user model.AdminUser
+			query:=tx.Clauses(clause.Locking{Strength:"UPDATE"}).Where("status = ?","active")
+			if body.UserID!="" { query=query.Where("id = ?",body.UserID) }
+			if body.Email!="" { query=query.Where("email = ?",body.Email) }
+			if err:=query.First(&user).Error;err!=nil { return err }
+			session.Email,session.UserID=user.Email,user.ID
+		}
+		return tx.Create(&session).Error
+	})
+	if errors.Is(err,gorm.ErrRecordNotFound) {
+		http.Error(w,"active admin user not found",http.StatusForbidden);return
 	}
+	if err!=nil { http.Error(w,"admin session unavailable",http.StatusServiceUnavailable);return }
 	json.NewEncoder(w).Encode(map[string]any{"token": token, "expires_at": session.ExpiresAt, "email": session.Email})
 }
