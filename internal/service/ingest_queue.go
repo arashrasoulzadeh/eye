@@ -404,7 +404,7 @@ func (q *IngestQueue) drainBatch(ctx context.Context, limit int) (int, error) {
 			for end < len(events) && events[end].TenantID == events[start].TenantID {
 				end++
 			}
-			inserted, err := q.insertEvents(tx, events[start:end])
+			inserted, sessions, err := q.insertEvents(tx, events[start:end])
 			if err != nil {
 				return err
 			}
@@ -420,10 +420,6 @@ func (q *IngestQueue) drainBatch(ctx context.Context, limit int) (int, error) {
 				}
 			}
 			if err := upsertQueuedAggregates(tx, aggregateEvents); err != nil {
-				return err
-			}
-			sessions, err := updateQueuedSessions(tx, events[start].TenantID, newEvents)
-			if err != nil {
 				return err
 			}
 			if q.Sessions != nil {
@@ -461,10 +457,10 @@ func (q *IngestQueue) drainBatch(ctx context.Context, limit int) (int, error) {
 
 // insertEvents scopes each multi-row insert to one tenant. Already-persisted
 // IDs can be present in the pending table after upgrading from the old worker.
-func (q *IngestQueue) insertEvents(tx *gorm.DB, events []*model.Event) (map[string]bool, error) {
+func (q *IngestQueue) insertEvents(tx *gorm.DB, events []*model.Event) (map[string]bool, map[string]*model.Session, error) {
 	if q.SetTenantContext != nil {
 		if err := q.SetTenantContext(tx, events[0].TenantID); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	ids := make([]string, 0, len(events))
@@ -473,7 +469,7 @@ func (q *IngestQueue) insertEvents(tx *gorm.DB, events []*model.Event) (map[stri
 	}
 	var existing []string
 	if err := tx.Model(&model.Event{}).Where("event_id IN ?", ids).Pluck("event_id", &existing).Error; err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	inserted := make(map[string]bool, len(events))
 	for _, id := range existing {
@@ -486,12 +482,31 @@ func (q *IngestQueue) insertEvents(tx *gorm.DB, events []*model.Event) (map[stri
 			inserted[event.EventID] = true
 		}
 	}
-	if len(newEvents) > 0 {
-		if err := tx.Create(&newEvents).Error; err != nil {
-			return nil, err
+	// The atomic session counter update reserves one contiguous range per
+	// session. Its row lock (and the existing tenant drain lock) is held
+	// until the event inserts, counters and queue removal commit together.
+	// Unlike admission/client timestamps, these numbers cannot be overtaken
+	// by a later committed drain for the same session.
+	sessions, err := updateQueuedSessions(tx, events[0].TenantID, newEvents)
+	if err != nil { return nil, nil, err }
+	next := make(map[string]int64, len(sessions))
+	for id, session := range sessions { next[id] = session.EventCount + 1 }
+	for _, event := range newEvents {
+		if _, ok := next[event.SessionID]; ok { next[event.SessionID]-- }
+	}
+	for _, event := range newEvents {
+		event.LiveSequence = 0
+		if sequence, ok := next[event.SessionID]; ok {
+			event.LiveSequence = sequence
+			next[event.SessionID]++
 		}
 	}
-	return inserted, nil
+	if len(newEvents) > 0 {
+		if err := tx.Create(&newEvents).Error; err != nil {
+			return nil, nil, err
+		}
+	}
+	return inserted, sessions, nil
 }
 
 // upsertQueuedAggregates combines duplicate keys into one row before the
