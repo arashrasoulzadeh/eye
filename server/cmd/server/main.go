@@ -414,7 +414,7 @@ func run(ctx context.Context) error {
 	// Phase 14: event replay — re-ingests a tenant's historical events for a
 	// time range through the real ingest path (see service.ReplayService's
 	// doc comment for the additive, non-duplicating design).
-	mux.Handle("/replay", adminAuth(&handler.ReplayHandler{Svc: &service.ReplayService{DB: db, Ingest: svc}}))
+	mux.Handle("/replay", adminAuth(&handler.ReplayHandler{Svc: &service.ReplayService{DB: db, Ingest: &queuedIngest}}))
 
 	// Phase 14: audit log listing (writes happen via the Audit middleware
 	// wrapping adminAuth above).
