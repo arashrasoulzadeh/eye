@@ -323,7 +323,7 @@ func main() {
 	// stream above serves.
 	mux.Handle("/live-counters", adminAuth(&handler.LiveCountersHandler{Hub: liveCounters, Query: qs}))
 	// Phase 14: SSE bridge for live per-session updates (EventCount, LastSeen).
-	mux.Handle("/live-session", adminAuth(&handler.LiveSessionHandler{Hub: liveSessions}))
+	mux.Handle("/live-session", adminAuth(&handler.LiveSessionHandler{DB: db}))
 	// Phase 14: SSE bridge for live per-session events.
 	mux.Handle("/live-events", adminAuth(&handler.LiveEventsHandler{Hub: liveSessions, Intelligence: intelligenceSvc}))
 

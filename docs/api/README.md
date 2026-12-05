@@ -183,6 +183,8 @@ data: {"count": 1236}
 ```
 
 ### Live Session
+
+Reads committed session state from the shared database, including events drained by another replica. On every connection the server sends the current snapshot, then polls approximately once per second and sends changed snapshots. Optional `tenant_id` restricts the session lookup; missing, erased, or out-of-scope sessions return a zero count and zero timestamp. The `X-Eye-Live-Mode: snapshot-v1` header identifies this contract. Reconnect to recover the latest state; intermediate updates may be coalesced, and individual event replay is not provided. A database failure returns 503 before streaming or disconnects an established stream. Clients must replace their local state with each snapshot.
 ```http
 GET /live-session?session_id=a1b2c3d4e5f6...
 Cookie: admin_key=<admin_key>
