@@ -57,11 +57,12 @@ func TestAdminSessionAuthAcceptsAndRevokesSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.AdminSession{}); err != nil {
+	if err := db.AutoMigrate(&model.AdminSession{},&model.AdminUser{}); err != nil {
 		t.Fatal(err)
 	}
+	if err:=db.Create(&model.AdminUser{ID:"u1",Email:"a@example.com",Status:"active",Role:"admin"}).Error;err!=nil { t.Fatal(err) }
 	token, hash := adminSessionToken()
-	if err := db.Create(&model.AdminSession{ID: "s1", TokenHash: hash, Email: "a@example.com", ExpiresAt: time.Now().Add(time.Hour).Unix()}).Error; err != nil {
+	if err := db.Create(&model.AdminSession{ID: "s1", UserID:"u1", TokenHash: hash, Email: "a@example.com", ExpiresAt: time.Now().Add(time.Hour).Unix()}).Error; err != nil {
 		t.Fatal(err)
 	}
 	h := AdminSessionAuth(db, "legacy-key", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
