@@ -213,9 +213,40 @@ class DurableEyeClient internal constructor(
         save(State())
     }
 
+    private var replayExecutor: java.util.concurrent.ScheduledExecutorService? = null
+
+    /** Immediate and periodic delivery on a private worker. Closing the
+     * returned handle stops future attempts; an active request may finish. */
+    @Synchronized fun startAutoReplay(intervalMs: Long = 5000, onError: (Exception) -> Unit = {}): Closeable {
+        checkOpen()
+        require(intervalMs in 1000L..3600000L) { "invalid replay interval" }
+        check(replayExecutor == null) { "automatic replay already running" }
+        val executor = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { task ->
+            Thread(task, "eye-durable-replay").apply { isDaemon = true }
+        }
+        replayExecutor = executor
+        executor.scheduleWithFixedDelay({
+            try {
+                synchronized(this) {
+                    if (replayExecutor === executor && !closed) flush()
+                }
+            } catch (error: Exception) {
+                try { onError(error) } catch (_: Exception) { /* observer must not stop replay */ }
+            }
+        }, 0, intervalMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        return Closeable {
+            synchronized(this) {
+                if (replayExecutor === executor) replayExecutor = null
+                executor.shutdown()
+            }
+        }
+    }
+
     @Synchronized override fun close() {
         if (!closed) {
             closed = true
+            replayExecutor?.shutdown()
+            replayExecutor = null
             synchronized(paths) { paths.remove(path.path) }
         }
     }
