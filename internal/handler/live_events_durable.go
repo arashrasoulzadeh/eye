@@ -15,6 +15,7 @@ import (
 )
 
 const durableEventPageSize = 50
+const durableEventCursorVersion = 2
 var durableEventReadSlots = make(chan struct{}, 16)
 
 // A cursor belongs to one tenant/session and refers to a committed sequence,
@@ -24,6 +25,7 @@ type durableEventCursor struct {
 	Tenant string `json:"t"`
 	Session string `json:"s"`
 	Sequence int64 `json:"n"`
+	Revision string `json:"r,omitempty"`
 }
 
 func encodeDurableEventCursor(c durableEventCursor) string {
@@ -36,7 +38,7 @@ func parseDurableEventCursor(raw, tenant, session string) (durableEventCursor, e
 	if len(raw) > 4096 { return cursor, errors.New("invalid live cursor") }
 	data, err := base64.RawURLEncoding.DecodeString(raw)
 	if err != nil { return cursor, errors.New("invalid live cursor") }
-	if err := json.Unmarshal(data, &cursor); err != nil || cursor.Version != 1 || cursor.Tenant != tenant || cursor.Session != session || cursor.Sequence < 0 {
+	if err := json.Unmarshal(data, &cursor); err != nil || (cursor.Version != 1 && cursor.Version != durableEventCursorVersion) || cursor.Tenant != tenant || cursor.Session != session || cursor.Sequence < 0 {
 		return cursor, errors.New("invalid live cursor")
 	}
 	return cursor, nil
@@ -46,6 +48,8 @@ type durableEventPage struct {
 	count int64
 	found bool
 	rows []model.Event
+	revision string
+	revisionChanged bool
 }
 
 func (h *LiveEventsHandler) durablePage(ctx context.Context, tenant, session string, after *int64) (durableEventPage, error) {
@@ -56,17 +60,33 @@ func (h *LiveEventsHandler) durablePage(ctx context.Context, tenant, session str
 	case <-ctx.Done(): return durableEventPage{}, ctx.Err()
 	}
 	db := h.DB.WithContext(ctx)
-	var state model.Session
-	err := db.Select("event_count").Where("id = ? AND tenant_id = ?",session,tenant).Take(&state).Error
-	if errors.Is(err,gorm.ErrRecordNotFound) { return durableEventPage{},nil }
+	readRevision := func() (string, error) {
+		var row model.LiveCacheRevision
+		err := db.Where("id = ?", 1).Find(&row).Error
+		return row.Revision, err
+	}
+	before, err := readRevision()
 	if err != nil { return durableEventPage{},err }
-	page := durableEventPage{count:state.EventCount, found:true}
-	if after == nil || *after >= page.count { return page,nil }
-	// Bound the query by the observed committed counter. Later commits are
-	// read in a subsequent page, so concurrent inserts cannot move the cursor.
-	err = db.Where("tenant_id = ? AND session_id = ? AND live_sequence > ? AND live_sequence <= ?",tenant,session,*after,page.count).
-		Order("live_sequence ASC").Limit(durableEventPageSize).Find(&page.rows).Error
-	return page,err
+	page := durableEventPage{revision:before}
+	var state model.Session
+	err = db.Select("event_count").Where("id = ? AND tenant_id = ?",session,tenant).Take(&state).Error
+	if err != nil && !errors.Is(err,gorm.ErrRecordNotFound) { return durableEventPage{},err }
+	if err == nil {
+		page.count, page.found = state.EventCount, true
+		if after != nil && *after < page.count {
+			// Bound the query by the observed committed counter. Later commits
+			// cannot move the cursor until the next page.
+			err = db.Where("tenant_id = ? AND session_id = ? AND live_sequence > ? AND live_sequence <= ?",tenant,session,*after,page.count).
+				Order("live_sequence ASC").Limit(durableEventPageSize).Find(&page.rows).Error
+			if err != nil { return durableEventPage{},err }
+		}
+	}
+	// The erasure revision is replaced in the same transaction as data
+	// deletion. If it changed during these reads, discard the entire page.
+	end, err := readRevision()
+	if err != nil { return durableEventPage{},err }
+	page.revisionChanged = before != end
+	return page,nil
 }
 
 func (h *LiveEventsHandler) serveDurableEvents(w http.ResponseWriter, r *http.Request, session string) {
@@ -92,7 +112,7 @@ func (h *LiveEventsHandler) serveDurableEvents(w http.ResponseWriter, r *http.Re
 		}
 	}
 	if from != 0 && to != 0 && from > to { http.Error(w,"invalid time filter",http.StatusBadRequest);return }
-	cursor := durableEventCursor{Version:1,Tenant:tenant,Session:session}
+	cursor := durableEventCursor{Version:durableEventCursorVersion,Tenant:tenant,Session:session}
 	raw := r.Header.Get("Last-Event-ID")
 	if raw == "" { raw = r.URL.Query().Get("after") }
 	var after *int64
@@ -105,8 +125,8 @@ func (h *LiveEventsHandler) serveDurableEvents(w http.ResponseWriter, r *http.Re
 	ctx := r.Context()
 	page,err := h.durablePage(ctx,tenant,session,after)
 	if err != nil { http.Error(w,"durable live events unavailable",http.StatusServiceUnavailable);return }
-	if !page.found { http.Error(w,"session not found",http.StatusNotFound);return }
-	if after == nil { cursor.Sequence = page.count }
+	if !page.found && after == nil { http.Error(w,"session not found",http.StatusNotFound);return }
+	if after == nil { cursor.Sequence = page.count; cursor.Revision = page.revision }
 
 	w.Header().Set("Content-Type","text/event-stream")
 	w.Header().Set("Cache-Control","no-cache")
@@ -142,7 +162,7 @@ func (h *LiveEventsHandler) serveDurableEvents(w http.ResponseWriter, r *http.Re
 	defer heartbeat.Stop()
 	first := true
 	for {
-		if !page.found || page.count < cursor.Sequence || (page.count > cursor.Sequence && len(page.rows) == 0) {
+		if !page.found || page.revisionChanged || cursor.Version != durableEventCursorVersion || cursor.Revision != page.revision || page.count < cursor.Sequence || (page.count > cursor.Sequence && len(page.rows) == 0) {
 			reset();return
 		}
 		for i,row := range page.rows {
