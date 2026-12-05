@@ -688,7 +688,17 @@ backend query_nodes
 		}
 		var totals struct{EventCount,StorageBytes int64}
 		if err:=db.Raw("SELECT COALESCE(SUM(event_count),0) AS event_count, COALESCE(SUM(storage_bytes),0) AS storage_bytes FROM public.eye_monthly_event_usage WHERE tenant_id = ?",tenant.ID).Scan(&totals).Error;err!=nil||totals.EventCount!=5||totals.StorageBytes!=20{t.Fatalf("quota totals %+v: %v",totals,err)}
-		t.Log("LIVE_DURABLE_FAILOVER cross_replica_replay=true proxy_reconnect=true sequence_order=true committed_snapshots=true")
+		// Commit actual compliance erasure on one replica and verify
+		// the disconnected checkpoint and both snapshot types on another.
+		var erased struct { EventsDeleted int64 `json:"events_deleted"` }
+		request(b,"DELETE","/compliance/erase","x-admin-key",admin,map[string]string{"session_id":session.ID},&erased)
+		if erased.EventsDeleted!=5 { t.Fatalf("erased events=%d want=5",erased.EventsDeleted) }
+		erasedStream,erasedScanner:=openLive(replacement,livePath,"durable-events-v1",liveCheckpoint)
+		if frame:=nextLive(erasedScanner);frame.kind!="reset-required" || frame.reason!="session_unavailable" || len(frame.events)!=0 { t.Fatalf("erased resume: %+v",frame) }
+		erasedStream.Body.Close()
+		assertSnapshots(replacement,0)
+		if count(&model.Event{})!=0 || count(&model.IngestReceipt{})!=0 || count(&model.Session{})!=0 { t.Fatal("session erasure left raw data or receipt identities") }
+		t.Log("LIVE_DURABLE_FAILOVER cross_replica_replay=true proxy_reconnect=true sequence_order=true committed_snapshots=true erasure_reset=true")
 		t.Logf("REDUNDANT_PROXY_FAILOVER terminated_stream=true explicit_reconnect=true replacement_discovered=true persisted=5 receipts=5 elapsed_ms=%d",recovery.Milliseconds())
 		return
 	}
