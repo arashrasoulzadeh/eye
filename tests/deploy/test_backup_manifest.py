@@ -23,6 +23,7 @@ class BackupManifest(unittest.TestCase):
         self.assertEqual(env["BACKUP_DIR"]["value"], "/backup")
         self.assertEqual(env["BACKUP_REQUIRE_ENCRYPTION"]["value"], "true")
         self.assertEqual(env["BACKUP_REQUIRE_REMOTE"]["value"], "true")
+        self.assertEqual(env["BACKUP_REQUIRE_RECONCILIATION"]["value"], "true")
         self.assertEqual(env["BACKUP_AGE_RECIPIENT_FILE"]["value"], "/etc/eye-backup/recipients.txt")
         self.assertIn({"name":"recipients","mountPath":"/etc/eye-backup","readOnly":True},container["volumeMounts"])
         self.assertIn({"name":"recipients","secret":{"secretName":"eye-backup-recipients"}},pod["volumes"])

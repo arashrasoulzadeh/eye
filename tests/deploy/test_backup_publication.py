@@ -20,7 +20,7 @@ class BackupPublication(unittest.TestCase):
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
                         DATABASE_URL='postgres://fixture.invalid/eye', BACKUP_DIR=str(self.backups),
                         BACKUP_RETENTION_DAYS='14', BACKUP_S3_URI='', BACKUP_REQUIRE_ENCRYPTION='false',
-                        BACKUP_REQUIRE_REMOTE='false', BACKUP_AGE_RECIPIENT_FILE='', UPLOAD_LOG=str(self.root / 'uploads'))
+                        BACKUP_REQUIRE_REMOTE='false', BACKUP_REQUIRE_RECONCILIATION='false', BACKUP_AGE_RECIPIENT_FILE='', UPLOAD_LOG=str(self.root / 'uploads'))
         self.stub('pg_dump', '''#!/usr/bin/env python3
 import os, pathlib, sys
 paths = [a.split('=', 1)[1] for a in sys.argv if a.startswith('--file=')]
@@ -101,6 +101,8 @@ if os.environ.get('FAIL_UPLOAD') == '1' and sys.argv[-1].endswith('.sha256'): sy
             dict(BACKUP_REQUIRE_REMOTE='true'),
             dict(BACKUP_REQUIRE_ENCRYPTION='not-a-bool'),
             dict(BACKUP_REQUIRE_REMOTE='not-a-bool'),
+            dict(BACKUP_REQUIRE_RECONCILIATION='true'),
+            dict(BACKUP_REQUIRE_RECONCILIATION='not-a-bool'),
             dict(BACKUP_AGE_RECIPIENT_FILE=str(self.root / 'missing')),
         ):
             self.assertNotEqual(self.run_backup(**overrides).returncode, 0)

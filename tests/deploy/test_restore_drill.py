@@ -46,7 +46,7 @@ if name=="psql":
         self.env = dict(os.environ, PATH=str(bin_dir)+os.pathsep+os.environ["PATH"],
                         DRILL_DATABASE_URL="postgresql://drill:example@isolated.test/postgres?sslmode=require",
                         BACKUP_FILE=str(self.dump), DRILL_TEST_LOG=str(self.log),
-                        DRILL_REQUIRE_ENCRYPTION="false", DRILL_AGE_IDENTITY_FILE="")
+                        DRILL_REQUIRE_ENCRYPTION="false", DRILL_REQUIRE_RECONCILIATION="false", DRILL_AGE_IDENTITY_FILE="")
     def checksum(self, digest=None):
         value = digest or hashlib.sha256(self.dump.read_bytes()).hexdigest()
         Path(str(self.dump)+".sha256").write_text(value+"  /old/backup/location/eye.dump\n")
@@ -84,6 +84,13 @@ if name=="psql":
         self.assertEqual(commands[0][0],"createdb")
         self.assertEqual(commands[-1][0],"dropdb")
         self.assertEqual(commands[-1][-1],commands[0][-1])
+
+    def test_required_reconciliation_missing_manifest_never_accesses_database(self):
+        self.checksum()
+        self.assertNotEqual(self.run_drill(DRILL_REQUIRE_RECONCILIATION="true").returncode,0)
+        self.assertEqual(self.commands(),[])
+        self.assertNotEqual(self.run_drill(DRILL_REQUIRE_RECONCILIATION="invalid").returncode,0)
+        self.assertEqual(self.commands(),[])
 
     def test_relocated_checksum_and_fresh_database(self):
         self.checksum()

@@ -49,6 +49,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/eye-backup"
           aws s3 cp "$BACKUP_URI" "$RUNNER_TEMP/eye-backup/eye.dump"
           aws s3 cp "${BACKUP_URI}.sha256" "$RUNNER_TEMP/eye-backup/eye.dump.sha256"
+          aws s3 cp "${BACKUP_URI}.manifest.age" "$RUNNER_TEMP/eye-backup/eye.dump.manifest.age"
       - name: Run isolated encrypted restore drill
         env:
           DRILL_AGE_IDENTITY: ${{ secrets.EYE_DRILL_AGE_IDENTITY }}
@@ -62,7 +63,7 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" \
             -v "$RUNNER_TEMP/eye-backup:/backup:ro" \
             -e DRILL_DATABASE_URL -e DRILL_TIMESCALE_VERSION \
-            -e DRILL_REQUIRE_ENCRYPTION=true \
+            -e DRILL_REQUIRE_ENCRYPTION=true -e DRILL_REQUIRE_RECONCILIATION=true \
             -e DRILL_AGE_IDENTITY_FILE=/backup/identity \
             -e BACKUP_FILE=/backup/eye.dump \
             --entrypoint /usr/local/bin/eye-restore-drill eye-restore-drill:ci
@@ -109,17 +110,19 @@ jobs:
           export DATABASE_URL="postgresql://postgres:local-ci-only@127.0.0.1:5432/eye_fixture?sslmode=disable"
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
           CREATE TABLE tenants (id text PRIMARY KEY);
-          CREATE TABLE sessions (id text PRIMARY KEY);
-          CREATE TABLE events (event_id text PRIMARY KEY);
-          CREATE TABLE pending_stream_events (event_id text PRIMARY KEY, quota_bytes bigint);
-          CREATE TABLE ingest_receipts (event_id text PRIMARY KEY);
-          CREATE TABLE aggregate_counts (count bigint);
+          CREATE TABLE sessions (id text PRIMARY KEY, event_count bigint NOT NULL DEFAULT 0);
+          CREATE TABLE events (event_id text PRIMARY KEY, ingest_ts timestamptz NOT NULL DEFAULT now(), payload text NOT NULL DEFAULT '{}', dims text NOT NULL DEFAULT '{}');
+          CREATE TABLE pending_stream_events (event_id text PRIMARY KEY, quota_bytes bigint, quota_tenant_id text, quota_month bigint, payload text);
+          CREATE TABLE ingest_receipts (event_id text PRIMARY KEY, tenant_id text, session_id text);
+          CREATE TABLE aggregate_counts (tenant_id text, event_name text, dims_key text, count bigint, PRIMARY KEY (tenant_id,event_name,dims_key));
+          CREATE TABLE eye_monthly_event_usage (tenant_id text, month_start bigint, event_count bigint, storage_bytes bigint, PRIMARY KEY (tenant_id,month_start));
           INSERT INTO tenants VALUES ('a'), ('b');
-          INSERT INTO sessions VALUES ('s1'), ('s2'), ('s3');
-          INSERT INTO events VALUES ('e1'), ('e2'), ('e3'), ('e4');
-          INSERT INTO pending_stream_events VALUES ('e5', 123);
-          INSERT INTO ingest_receipts VALUES ('e1'), ('e2'), ('e3'), ('e4'), ('e5');
-          INSERT INTO aggregate_counts VALUES (2), (3);
+          INSERT INTO sessions VALUES ('s1',2), ('s2',1), ('s3',1);
+          INSERT INTO events(event_id,payload) VALUES ('e1','{"marker":"before"}'), ('e2','{}'), ('e3','{}'), ('e4','{}');
+          INSERT INTO pending_stream_events VALUES ('e5',123,'a',1,'{"pending":true}');
+          INSERT INTO ingest_receipts VALUES ('e1','a','s1'), ('e2','a','s1'), ('e3','b','s2'), ('e4','b','s3'), ('e5','a','s1');
+          INSERT INTO aggregate_counts VALUES ('a','click','all',2), ('b','click','all',3);
+          INSERT INTO eye_monthly_event_usage VALUES ('a',1,2,23), ('b',1,2,8);
           SQL
           export BACKUP_DIR="$RUNNER_TEMP/eye-backup-fixture"
           BACKUP_FILE="$(bash deploy/backup/postgres-backup.sh)"
@@ -144,8 +147,23 @@ jobs:
           age-keygen -y "$RUNNER_TEMP/drill-identity" > "$RUNNER_TEMP/recipients.txt"
           export BACKUP_REQUIRE_ENCRYPTION=true
           export BACKUP_AGE_RECIPIENT_FILE="$RUNNER_TEMP/recipients.txt"
-          export BACKUP_FILE="$(bash deploy/backup/postgres-backup.sh)"
+          export BACKUP_REQUIRE_RECONCILIATION=true
+          # Mutate the live source after the reconciliation queries but before
+          # pg_dump starts; importing the exported snapshot must exclude it.
+          export REAL_PG_DUMP="$(command -v pg_dump)"
+          mkdir -p "$RUNNER_TEMP/snapshot-bin"
+          cat > "$RUNNER_TEMP/snapshot-bin/pg_dump" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "UPDATE events SET payload='{}' WHERE event_id='e1'; INSERT INTO events(event_id) VALUES ('after-snapshot');" >&2
+          exec "$REAL_PG_DUMP" "$@"
+          SH
+          chmod +x "$RUNNER_TEMP/snapshot-bin/pg_dump"
+          export BACKUP_FILE="$(PATH="$RUNNER_TEMP/snapshot-bin:$PATH" bash deploy/backup/postgres-backup.sh)"
           [[ "$BACKUP_FILE" == *.dump.age ]]
+          test -s "$BACKUP_FILE.manifest.age"
+          test "$(psql "$DATABASE_URL" -At -c 'SELECT count(*) FROM events')" = 5
+          export DRILL_REQUIRE_RECONCILIATION=true
           export DRILL_REQUIRE_ENCRYPTION=true
           export DRILL_AGE_IDENTITY_FILE="$RUNNER_TEMP/drill-identity"
           bash deploy/backup/restore-drill.sh | tee "$RUNNER_TEMP/encrypted-restore-result"
@@ -156,8 +174,18 @@ jobs:
           assert counts(sys.argv[1]) == counts(sys.argv[2])
           PY
           test "$(psql "$DRILL_DATABASE_URL" -At -c "SELECT count(*) FROM pg_database WHERE datname LIKE 'eye_drill_%'")" = 0
+          grep -q '^reconciliation_verified=true$' "$RUNNER_TEMP/encrypted-restore-result"
+          grep -q '^snapshot_age_seconds=' "$RUNNER_TEMP/encrypted-restore-result"
+          # A validly encrypted but incorrect sample manifest must fail
+          # reconciliation and leave no disposable database behind.
+          age -d -i "$RUNNER_TEMP/drill-identity" "$BACKUP_FILE.manifest.age" |
+            python3 -c 'import json,sys; d=json.load(sys.stdin); d["metrics"]["samples"]["events"][0]="0"*64; print(json.dumps(d))' |
+            age -e -R "$RUNNER_TEMP/recipients.txt" -o "$RUNNER_TEMP/incorrect.manifest.age"
+          mv "$RUNNER_TEMP/incorrect.manifest.age" "$BACKUP_FILE.manifest.age"
+          if bash deploy/backup/restore-drill.sh; then echo "incorrect reconciliation manifest accepted"; exit 1; fi
+          test "$(psql "$DRILL_DATABASE_URL" -At -c "SELECT count(*) FROM pg_database WHERE datname LIKE 'eye_drill_%'")" = 0
           rm -f -- "$RUNNER_TEMP/drill-identity"
-          echo "ENCRYPTED_RESTORE_FIXTURE ciphertext=true isolated_restore=true exact_counts=true" >> "$GITHUB_STEP_SUMMARY"
+          echo "ENCRYPTED_RESTORE_FIXTURE ciphertext=true isolated_restore=true exact_counts=true exported_snapshot=true representative_hashes=true" >> "$GITHUB_STEP_SUMMARY"
 
   timescale-restore-contract:
     name: TimescaleDB Hypertable Restore
