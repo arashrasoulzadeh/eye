@@ -121,15 +121,18 @@ describe("React Native receipt-aware durable replay", () => {
     const {client} = await setup(fetch);
     await client.ensureSession();
     await client.track("a");
-    const first = client.flush();
-    await admission;
-    const track = client.track("b");
-    const second = client.flush();
-    release();
-    expect(await first).toBe(1);
-    await track;
-    expect(await second).toBe(1);
-    expect((await client.diagnostics()).queuedEvents).toBe(0);
+    const stop = client.startAutoReplay(3600000);
+    try {
+      await admission;
+      const track = client.track("b");
+      const second = client.flush();
+      release();
+      await track;
+      expect(await second).toBe(1);
+      expect((await client.diagnostics()).queuedEvents).toBe(0);
+      expect(fetch.mock.calls.filter(([url]) => String(url).endsWith("/ingest"))
+        .map(([, init]) => events(init).map(e => e.event_name))).toEqual([["a"], ["b"]]);
+    } finally { release(); stop(); }
   });
 });
 
