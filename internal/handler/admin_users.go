@@ -5,12 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/arashrasoulzadeh/eye/internal/model"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type AdminUsersHandler struct{ DB *gorm.DB }
@@ -32,11 +34,24 @@ func invitationToken() (string, string) {
 	return token, hex.EncodeToString(hash[:])
 }
 
+// Account mutations and session issuance serialize on the same account row.
+// A suspended or deleted account's existing tokens must not revive later.
+func revokeAccountSessions(tx *gorm.DB,id string) error {
+	return tx.Model(&model.AdminSession{}).Where("user_id = ? AND revoked_at = 0",id).Update("revoked_at",time.Now().Unix()).Error
+}
+
 func (h *AdminUsersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/admin-users"), "/")
 	if id != "" {
 		if r.Method == http.MethodDelete {
-			if err := h.DB.Delete(&model.AdminUser{}, "id = ?", id).Error; err != nil {
+			if err := h.DB.WithContext(r.Context()).Transaction(func(tx *gorm.DB)error{
+				var user model.AdminUser
+				err:=tx.Clauses(clause.Locking{Strength:"UPDATE"}).First(&user,"id = ?",id).Error
+				if errors.Is(err,gorm.ErrRecordNotFound) { return nil }
+				if err!=nil { return err }
+				if err:=revokeAccountSessions(tx,id);err!=nil { return err }
+				return tx.Delete(&user).Error
+			}); err != nil {
 				http.Error(w, err.Error(), 500)
 				return
 			}
@@ -53,19 +68,22 @@ func (h *AdminUsersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var user model.AdminUser
-		if err := h.DB.First(&user, "id = ?", id).Error; err != nil {
-			http.Error(w, "not found", 404)
-			return
-		}
-		user.Email = strings.TrimSpace(body.Email)
-		user.Name = strings.TrimSpace(body.Name)
-		user.Role = body.Role
-		user.Status = body.Status
-		user.UpdatedAt = time.Now().Unix()
-		if err := h.DB.Save(&user).Error; err != nil {
-			http.Error(w, err.Error(), 400)
-			return
-		}
+		err:=h.DB.WithContext(r.Context()).Transaction(func(tx *gorm.DB)error{
+			if err:=tx.Clauses(clause.Locking{Strength:"UPDATE"}).First(&user,"id = ?",id).Error;err!=nil { return err }
+			previousEmail,previousRole,previousStatus:=user.Email,user.Role,user.Status
+			user.Email=strings.TrimSpace(body.Email)
+			user.Name=strings.TrimSpace(body.Name)
+			user.Role=body.Role
+			user.Status=body.Status
+			user.UpdatedAt=time.Now().Unix()
+			if err:=tx.Save(&user).Error;err!=nil { return err }
+			if user.Email!=previousEmail || user.Role!=previousRole || user.Status!=previousStatus {
+				return revokeAccountSessions(tx,id)
+			}
+			return nil
+		})
+		if errors.Is(err,gorm.ErrRecordNotFound) { http.Error(w,"not found",404);return }
+		if err!=nil { http.Error(w,"admin account update failed",400);return }
 		json.NewEncoder(w).Encode(user)
 		return
 	}
