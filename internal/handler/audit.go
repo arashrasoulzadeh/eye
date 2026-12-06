@@ -51,6 +51,7 @@ func (w *auditRecordingResponseWriter) Unwrap() http.ResponseWriter {return w.Re
 //
 // Named sessions carry an authenticated immutable account ID. The legacy
 // shared key and anonymous sessions remain the unattributed "admin" actor.
+// Verified tenant session creation carries the authenticated tenant ID.
 // Never infer attribution from an untrusted request header or credential.
 func Audit(db *gorm.DB, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -61,6 +62,8 @@ func Audit(db *gorm.DB, next http.Handler) http.Handler {
 		actor:="admin"
 		if principal,ok:=r.Context().Value(adminPrincipalKey{}).(adminPrincipal);ok&&principal.UserID!="" {
 			actor="user:"+principal.UserID
+		} else if tenant,ok:=r.Context().Value(authenticatedSessionTenantKey{}).(string);ok&&tenant!="" {
+			actor="tenant:"+tenant
 		}
 		rw := &auditRecordingResponseWriter{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rw, r)

@@ -90,12 +90,15 @@ func TenantOrAdminAuth(adminKey string, verify func(tenantID, apiKey string) boo
 		if admin { next.ServeHTTP(w,r); return }
 		var b struct { TenantID string `json:"tenant_id"` }
 		if json.Unmarshal(body, &b) == nil && b.TenantID != "" && verify(b.TenantID, apiKey) {
-			next.ServeHTTP(w,r)
+			ctx := context.WithValue(r.Context(), authenticatedSessionTenantKey{}, b.TenantID)
+			next.ServeHTTP(w,r.WithContext(ctx))
 			return
 		}
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 	})
 }
+
+type authenticatedSessionTenantKey struct{}
 
 const maxSessionRequestBytes = 64 << 10
 
