@@ -1,7 +1,7 @@
 package metrics
 
 import (
-	"sync/atomic"
+	"sync"
 
 	"github.com/arashrasoulzadeh/eye/internal/model"
 	"github.com/prometheus/client_golang/prometheus"
@@ -47,8 +47,14 @@ var IngestReceiptCleanupSaturated = prometheus.NewCounter(prometheus.CounterOpts
 var IngestSampleRate = prometheus.NewGauge(prometheus.GaugeOpts{Name: "ingest_sample_rate"})
 
 var HTTPRequestDuration = prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "http_request_duration_seconds", Help: "HTTP request duration by method and status."}, []string{"method", "status"})
-var HTTPRequestsTotal = prometheus.NewGauge(prometheus.GaugeOpts{Name: "http_requests_total", Help: "Total HTTP requests observed by the process."})
-var HTTPErrorsTotal = prometheus.NewGauge(prometheus.GaugeOpts{Name: "http_errors_total", Help: "Total HTTP 5xx responses observed by the process."})
+var HTTPRequestsTotal = prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "http_requests_total", Help: "Total HTTP requests observed by the process."}, func() float64 {
+	total, _ := HTTPRequestSnapshot()
+	return float64(total)
+})
+var HTTPErrorsTotal = prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "http_errors_total", Help: "Total HTTP 5xx responses observed by the process."}, func() float64 {
+	_, errors := HTTPRequestSnapshot()
+	return float64(errors)
+})
 var StoredEvents = prometheus.NewGauge(prometheus.GaugeOpts{Name: "eye_stored_events", Help: "Non-aggregated events currently stored."})
 var StoredSessions = prometheus.NewGauge(prometheus.GaugeOpts{Name: "eye_stored_sessions", Help: "Sessions currently stored."})
 var StoredTenants = prometheus.NewGauge(prometheus.GaugeOpts{Name: "eye_stored_tenants", Help: "Tenants currently stored."})
@@ -69,14 +75,20 @@ var IntelligenceDriftScore = prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "
 var IntelligenceCalibrationError = prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "eye_intelligence_calibration_error", Help: "Latest model calibration error by tenant and label."}, []string{"tenant", "label"})
 var IntelligenceHealth = prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "eye_intelligence_health", Help: "Latest model health: 1 healthy, 0.5 warning, 0 drifted."}, []string{"tenant", "label"})
 
-var httpRequests atomic.Int64
-var httpErrors atomic.Int64
+// Keep the process SLO snapshot coherent under concurrent request completions.
+// The lock covers only integer updates or reads, never database or network I/O.
+var httpCounts struct {
+	sync.Mutex
+	total, errors int64
+}
 
 func RecordHTTPRequest(status int) {
-	httpRequests.Add(1)
+	httpCounts.Lock()
+	httpCounts.total++
 	if status >= 500 {
-		httpErrors.Add(1)
+		httpCounts.errors++
 	}
+	httpCounts.Unlock()
 }
 
 func RefreshDatabaseStats(db *gorm.DB) {
@@ -153,12 +165,13 @@ func RefreshDatabaseStats(db *gorm.DB) {
 		MLAnomalyScoreAverage.Set(anomaly / float64(len(profiles)))
 		MLPredictionConfidenceAverage.Set(confidence / float64(len(profiles)))
 	}
-	total, errors := HTTPRequestSnapshot()
-	HTTPRequestsTotal.Set(float64(total))
-	HTTPErrorsTotal.Set(float64(errors))
 }
 
-func HTTPRequestSnapshot() (total, errors int64) { return httpRequests.Load(), httpErrors.Load() }
+func HTTPRequestSnapshot() (total, errors int64) {
+	httpCounts.Lock()
+	defer httpCounts.Unlock()
+	return httpCounts.total, httpCounts.errors
+}
 
 func Init() {
 	IngestReceiptLookupIDs.WithLabelValues("confirmed")
