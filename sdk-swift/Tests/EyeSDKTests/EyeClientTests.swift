@@ -237,6 +237,69 @@ final class EyeClientTests: XCTestCase {
         XCTAssertEqual(client.bufferCount, 1)
     }
 
+    func testLegacyFlushSerializesFailureAndSnapshotsPayload() throws {
+        let started = expectation(description: "first request started")
+        let finished = expectation(description: "first flush failed")
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal(); MockURLProtocol.handler = nil }
+        var batches: [[EyeEvent]] = []
+        MockURLProtocol.handler = { req in
+            struct Batch: Decodable { let events: [EyeEvent] }
+            guard let raw = req.httpBody_mockable,
+                  let batch = try? JSONDecoder().decode(Batch.self, from: raw) else { return (400, Data()) }
+            batches.append(batch.events)
+            if batches.count == 1 {
+                started.fulfill()
+                guard release.wait(timeout: .now() + 5) == .success else { return (500, Data()) }
+                return (503, Data())
+            }
+            return (200, Data("{}".utf8))
+        }
+        var opts = EyeClient.Options(endpoint: "https://example.invalid", apiKey: "k", tenantId: "t")
+        opts.batchSize = 0
+        opts.flushIntervalSeconds = 0
+        let client = EyeClient(options: opts, store: MockStore(), urlSession: mockSession())
+        client.setSessionId("s")
+        let nested = NSMutableDictionary(dictionary: ["value": "original"])
+        XCTAssertTrue(client.track(name: "first", payload: ["nested": AnyCodable(nested)]))
+        nested["value"] = "changed"
+        client.flush { result in
+            if case .success = result { XCTFail("expected failed first flush") }
+            finished.fulfill()
+        }
+        wait(for: [started], timeout: 3)
+        XCTAssertTrue(client.track(name: "second"))
+        let overlap = expectation(description: "overlap refused")
+        client.flush { result in
+            if case .failure(let error) = result {
+                guard let eyeError = error as? EyeClient.EyeError, case .flushInProgress = eyeError else {
+                    XCTFail("unexpected overlap error: \(error)"); overlap.fulfill(); return
+                }
+            } else { XCTFail("overlapping flush accepted") }
+            overlap.fulfill()
+        }
+        wait(for: [overlap], timeout: 1)
+        release.signal()
+        wait(for: [finished], timeout: 3)
+        XCTAssertEqual(client.bufferCount, 2)
+        let retry = expectation(description: "ordered retry")
+        client.flush { result in
+            if case .failure(let error) = result { XCTFail("retry failed: \(error)") }
+            retry.fulfill()
+        }
+        wait(for: [retry], timeout: 3)
+        XCTAssertEqual(client.bufferCount, 0)
+        XCTAssertEqual(batches.map { $0.map { $0.eventName } }, [["first"], ["first", "second"]])
+        guard batches.count == 2, let first = batches[0].first, let retried = batches[1].first else {
+            return XCTFail("expected two admission attempts")
+        }
+        XCTAssertEqual(first.eventId, retried.eventId)
+        XCTAssertEqual((first.payload["nested"]?.value as? [String: Any])?["value"] as? String, "original")
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        XCTAssertEqual(try encoder.encode(first), try encoder.encode(retried))
+    }
+
 }
 
 private extension URLRequest {
