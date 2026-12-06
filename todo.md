@@ -7,7 +7,6 @@ Use TDD and the repository rules in [AGENTS.md](AGENTS.md) and [phases.md](phase
 ## P0 — SDK delivery reliability
 
 - [ ] Verify and align receipt-aware behavior across existing Go, Web, Node, Python, Android, Swift, Flutter and React Native SDKs; implement only missing capabilities and use shared wire-contract tests.
-- [ ] Review client payload immutability, retry ordering and flush concurrency; add regression tests for mutation after enqueue and simultaneous scheduled/manual flushes.
 
 ## P0 — Deployment, security and recovery
 
