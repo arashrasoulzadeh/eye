@@ -33,7 +33,10 @@ type traceResponseWriter struct {
 }
 
 func (w *traceResponseWriter) WriteHeader(status int) {
-	w.status = status
+	if w.status != 0 { return }
+	if status >= 200 || status == http.StatusSwitchingProtocols {
+		w.status = status
+	}
 	w.ResponseWriter.WriteHeader(status)
 }
 func (w *traceResponseWriter) Write(body []byte) (int, error) {
@@ -57,11 +60,33 @@ func (w *streamingTraceResponseWriter) FlushError() error {
 	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
+// Bound method labels even for custom methods accepted by net/http.
+func observedMethod(method string) string {
+	switch method {
+	case http.MethodGet,http.MethodHead,http.MethodPost,http.MethodPut,http.MethodPatch,http.MethodDelete,http.MethodConnect,http.MethodOptions,http.MethodTrace:
+		return method
+	default:
+		return "OTHER"
+	}
+}
+
+// ServeMux may report a concrete path instead of a registered pattern for
+// internally generated slash redirects. Never export those paths.
+func observedRoute(r *http.Request,status int) string {
+	switch status {
+	case http.StatusMovedPermanently,http.StatusFound,http.StatusSeeOther,http.StatusTemporaryRedirect,http.StatusPermanentRedirect:
+		return "redirect"
+	}
+	if r.Pattern == "" { return "unmatched" }
+	return r.Pattern
+}
+
 // Observability adds a low-cardinality request metric and a correlation ID.
 func Observability(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		parentContext := propagation.TraceContext{}.Extract(r.Context(), propagation.HeaderCarrier(r.Header))
-		ctx, span := otel.Tracer("eye/http").Start(parentContext, r.Method+" "+r.URL.Path, trace.WithSpanKind(trace.SpanKindServer))
+		method := observedMethod(r.Method)
+		ctx, span := otel.Tracer("eye/http").Start(parentContext, method+" HTTP", trace.WithSpanKind(trace.SpanKindServer))
 		defer span.End()
 		r = r.WithContext(ctx)
 		traceParentValue, traceID := traceParent(r)
@@ -82,12 +107,11 @@ func Observability(next http.Handler) http.Handler {
 		if status == 0 {
 			status = http.StatusOK
 		}
-		metrics.HTTPRequestDuration.WithLabelValues(r.Method, fmt.Sprint(status)).Observe(time.Since(started).Seconds())
-		route := r.Pattern
-		if route == "" {
-			route = r.URL.Path
-		}
-		metrics.HTTPRouteDuration.WithLabelValues(route, r.Method, fmt.Sprint(status)).Observe(time.Since(started).Seconds())
+		route := observedRoute(r,status)
+		span.SetName(method+" "+route)
+		elapsed := time.Since(started).Seconds()
+		metrics.HTTPRequestDuration.WithLabelValues(method, fmt.Sprint(status)).Observe(elapsed)
+		metrics.HTTPRouteDuration.WithLabelValues(route, method, fmt.Sprint(status)).Observe(elapsed)
 		metrics.RecordHTTPRequest(status)
 	})
 }
