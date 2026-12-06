@@ -159,3 +159,42 @@ func TestTenantIngestBatchBootstrap(t *testing.T) {
 	h.ServeHTTP(w,req)
 	if w.Code!=http.StatusUnauthorized || calls!=1 { t.Fatalf("invalid session reached bootstrap: %d %d",w.Code,calls) }
 }
+
+func TestTenantOrAdminAuthBoundsSessionBody(t *testing.T) {
+	const valid = `{"tenant_id":"t"}`
+	limit := maxSessionRequestBytes
+	for _, tc := range []struct{
+		name, tenantKey, adminKey, body string
+		want, verifies, handled int
+	}{
+		{"valid tenant", "client", "", valid, 204, 1, 1},
+		{"exact bound", "client", "", valid+strings.Repeat(" ",limit-len(valid)),204,1,1},
+		{"oversized tenant","client","",valid+strings.Repeat(" ",limit-len(valid)+1),413,0,0},
+		{"oversized admin","","admin",valid+strings.Repeat(" ",limit-len(valid)+1),413,0,0},
+		{"missing credentials","","",valid,401,0,0},
+		{"malformed tenant","client","",valid+"{}",401,0,0},
+		{"valid admin","","admin",valid,204,0,1},
+	}{
+		t.Run(tc.name,func(t *testing.T){
+			verified, handled := 0,0
+			h:=TenantOrAdminAuth("admin",func(tenant,key string)bool{
+				verified++
+				return tenant=="t"&&key=="client"
+			},http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+				handled++
+				raw,err:=io.ReadAll(r.Body)
+				if err!=nil||string(raw)!=tc.body{t.Fatal("body was not preserved")}
+				w.WriteHeader(204)
+			}))
+			r:=httptest.NewRequest(http.MethodPost,"/sessions",strings.NewReader(tc.body))
+			r.ContentLength=-1 // also enforce the streaming/chunked case
+			r.Header.Set("x-api-key",tc.tenantKey)
+			r.Header.Set("x-admin-key",tc.adminKey)
+			w:=httptest.NewRecorder()
+			h.ServeHTTP(w,r)
+			if w.Code!=tc.want||verified!=tc.verifies||handled!=tc.handled{
+				t.Fatalf("status=%d verify=%d handled=%d",w.Code,verified,handled)
+			}
+		})
+	}
+}
