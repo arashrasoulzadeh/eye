@@ -23,6 +23,8 @@ export type ReactNativeOptions = {
   maxQueueSize?: number;
   fetch?: typeof globalThis.fetch;
   receiptAwareFlush?: boolean;
+  /** Omit client runtime metadata for new sessions when false. Default true. */
+  collectDeviceInfo?: boolean;
   maxQueueBytes?: number;
   maxEventAgeMs?: number;
   receiptRetry?: ReceiptRetryPolicy;
@@ -45,7 +47,7 @@ const emptyState = (): QueueState => ({ sessionId: null, events: [], droppedEven
 const eventId = () => typeof globalThis.crypto?.randomUUID === "function" ? globalThis.crypto.randomUUID() : Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
 
 export class EyeReactNativeClient {
-  private readonly opts: Required<Pick<ReactNativeOptions, "endpoint" | "apiKey" | "tenantId" | "storage" | "storageKey" | "maxQueueSize">> & { fetch: typeof globalThis.fetch; receiptAwareFlush: boolean; maxQueueBytes?: number; maxEventAgeMs?: number };
+  private readonly opts: Required<Pick<ReactNativeOptions, "endpoint" | "apiKey" | "tenantId" | "storage" | "storageKey" | "maxQueueSize">> & { fetch: typeof globalThis.fetch; receiptAwareFlush: boolean; collectDeviceInfo: boolean; maxQueueBytes?: number; maxEventAgeMs?: number };
   private state: QueueState = emptyState();
   private loaded = false;
   private lock: Promise<void> = Promise.resolve();
@@ -57,7 +59,7 @@ export class EyeReactNativeClient {
     if (options.maxQueueBytes !== undefined && (!Number.isSafeInteger(options.maxQueueBytes) || options.maxQueueBytes < 2)) throw new Error("maxQueueBytes must be an integer of at least 2");
     if (options.maxEventAgeMs !== undefined && (!Number.isSafeInteger(options.maxEventAgeMs) || options.maxEventAgeMs < 1)) throw new Error("maxEventAgeMs must be a positive integer");
     this.retryPolicy = normalizeRetryPolicy(options.receiptRetry);
-    this.opts = { maxQueueBytes: options.maxQueueBytes, maxEventAgeMs: options.maxEventAgeMs, receiptAwareFlush: options.receiptAwareFlush ?? false, endpoint: options.endpoint.replace(/\/$/, ""), apiKey: options.apiKey, tenantId: options.tenantId, storage: options.storage, storageKey: options.storageKey ?? "eye_react_native_queue", maxQueueSize: options.maxQueueSize ?? 10000, fetch: options.fetch ?? globalThis.fetch };
+    this.opts = { collectDeviceInfo: options.collectDeviceInfo ?? true, maxQueueBytes: options.maxQueueBytes, maxEventAgeMs: options.maxEventAgeMs, receiptAwareFlush: options.receiptAwareFlush ?? false, endpoint: options.endpoint.replace(/\/$/, ""), apiKey: options.apiKey, tenantId: options.tenantId, storage: options.storage, storageKey: options.storageKey ?? "eye_react_native_queue", maxQueueSize: options.maxQueueSize ?? 10000, fetch: options.fetch ?? globalThis.fetch };
   }
 
   private async withLock<T>(work: () => Promise<T>): Promise<T> {
@@ -120,7 +122,7 @@ export class EyeReactNativeClient {
     return this.withLock(async () => {
       await this.load();
       if (this.state.sessionId) return this.state.sessionId;
-      const response = await this.opts.fetch(`${this.opts.endpoint}/sessions`, { method: "POST", redirect: "manual", headers: { "content-type": "application/json", "x-api-key": this.opts.apiKey }, body: JSON.stringify({ tenant_id: this.opts.tenantId, device: { runtime: "react-native" } }) });
+      const response = await this.opts.fetch(`${this.opts.endpoint}/sessions`, { method: "POST", redirect: "manual", headers: { "content-type": "application/json", "x-api-key": this.opts.apiKey }, body: JSON.stringify({ tenant_id: this.opts.tenantId, device: this.opts.collectDeviceInfo ? { runtime: "react-native" } : {} }) });
       if (!response.ok) throw new Error(`session creation failed: HTTP ${response.status}`);
       const body = await response.json() as { ID?: string; id?: string; session_id?: string };
       const id = body.session_id ?? body.ID ?? body.id;
