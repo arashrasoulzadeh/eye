@@ -6,6 +6,10 @@ import java.io.IOException
 
 internal data class EyeHttpResponse(val status: Int, val body: String?, val retryAfter: String? = null)
 
+// Freeze nested JSON at admission to either in-memory delivery mode.
+internal fun snapshotEvent(event: JSONObject): JSONObject =
+    JSONObject(checkNotNull(event.toString()) { "invalid event JSON" })
+
 internal object ReceiptReconciler {
     const val MAX_BYTES = 64 * 1024
     private val transient = setOf(408, 429, 500, 502, 503, 504)
