@@ -47,7 +47,7 @@ class Diagnostics:
 class EyeClient:
     """Small Python client with SQLite-backed, retry-safe event delivery."""
 
-    def __init__(self, endpoint: str, api_key: str, tenant_id: str, queue_path: str = ".eye-queue.sqlite3", max_queue_size: int = 10000, *, receipt_aware_flush: bool = False, max_queue_bytes: int | None = None, max_event_age_ms: int | None = None):
+    def __init__(self, endpoint: str, api_key: str, tenant_id: str, queue_path: str = ".eye-queue.sqlite3", max_queue_size: int = 10000, *, receipt_aware_flush: bool = False, max_queue_bytes: int | None = None, max_event_age_ms: int | None = None, collect_device_info: bool = True):
         self.endpoint = endpoint.rstrip("/")
         self.api_key = api_key
         self.tenant_id = tenant_id
@@ -61,6 +61,7 @@ class EyeClient:
         self.max_queue_bytes = max_queue_bytes
         self.max_event_age_ms = max_event_age_ms
         self.receipt_aware_flush = receipt_aware_flush
+        self.collect_device_info = collect_device_info
         self.db = sqlite3.connect(queue_path)
         self.db.execute("CREATE TABLE IF NOT EXISTS eye_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS eye_events (id INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT NOT NULL)")
@@ -108,7 +109,7 @@ class EyeClient:
         current = self._meta("session_id")
         if current:
             return current
-        body = json.dumps({"tenant_id": self.tenant_id, "device": {"runtime": "python"}}).encode()
+        body = json.dumps({"tenant_id": self.tenant_id, "device": {"runtime": "python"} if self.collect_device_info else {}}).encode()
         response = _open_request(request.Request(self.endpoint + "/sessions", data=body, headers={"Content-Type": "application/json", "x-api-key": self.api_key}, method="POST"))
         data = json.loads(response.read())
         session_id = data.get("session_id") or data.get("ID") or data.get("id")

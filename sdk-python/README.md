@@ -53,3 +53,7 @@ Session, admission and receipt requests do not follow redirects. Configure the f
 ### Automatic replay in asyncio applications
 
 Inside a running event loop, call `task = client.start_auto_replay(5000, on_error=print)` to flush persisted events immediately and retry periodically. Enable `receipt_aware_flush=True` for selective receipt reconciliation. Cancel and await the task (handling `asyncio.CancelledError`) before closing the client. The loop uses the client's owning thread to preserve SQLite thread affinity; synchronous HTTP calls can block the event loop. This is not a background-thread or multi-process delivery guarantee. Use a single client per queue.
+
+For new sessions, set `collect_device_info=False` to omit client-provided runtime metadata in both delivery modes. The default remains `{"runtime":"python"}`. This option does not change existing sessions, server-side IP/User-Agent policies, or manually supplied events.
+
+برای نشست جدید، گزینهٔ `collect_device_info=False` فرادادهٔ محیط اجرای کلاینت را در هر دو حالت حذف می‌کند. پیش‌فرض `{"runtime":"python"}` حفظ می‌شود. نشست قبلی، سیاست IP و User-Agent سرور و رویداد دستی تغییر نمی‌کنند.
