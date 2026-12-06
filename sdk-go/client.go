@@ -40,6 +40,10 @@ type Options struct {
 	BatchSize     int
 	FlushInterval time.Duration
 	HTTPClient    *http.Client
+	// DisableDeviceInfo omits all client-supplied platform metadata.
+	DisableDeviceInfo bool
+	// IncludeHostname explicitly opts into sending the machine hostname.
+	IncludeHostname bool
 	// ReceiptAwareFlush retains unconfirmed events after partial or ambiguous
 	// admission. Requires the API server's /ingest/receipts endpoint.
 	ReceiptAwareFlush bool
@@ -161,7 +165,7 @@ func (c *Client) EnsureSession(ctx context.Context) (string, error) {
 	// "device" field carries what a Go process can report about itself
 	// that the server genuinely can't derive, the Go-appropriate analog of
 	// web-sdk's browser device info (screen size, platform, etc.).
-	body, _ := json.Marshal(map[string]any{"tenant_id": c.opts.TenantID, "device": serverDeviceInfo()})
+	body, _ := json.Marshal(map[string]any{"tenant_id": c.opts.TenantID, "device": serverDeviceInfo(c.opts.DisableDeviceInfo, c.opts.IncludeHostname)})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.opts.Endpoint+"/sessions", bytes.NewReader(body))
 	if err != nil {
 		return "", err
@@ -226,13 +230,14 @@ func (c *Client) withIdentity(dims map[string]any) map[string]any {
 }
 
 // serverDeviceInfo reports what this Go process can say about itself — os,
-// arch, hostname — the server-context equivalent of web-sdk's browser
+// arch, optional hostname — the server-context equivalent of web-sdk's browser
 // device info (which reports screen size, platform, timezone, etc.: things
 // the server can't derive from the request, same reasoning here).
-func serverDeviceInfo() map[string]any {
+func serverDeviceInfo(disabled, includeHostname bool) map[string]any {
+	if disabled { return map[string]any{} }
 	info := map[string]any{"os": runtime.GOOS, "arch": runtime.GOARCH}
-	if host, err := os.Hostname(); err == nil {
-		info["hostname"] = host
+	if includeHostname {
+		if host, err := os.Hostname(); err == nil { info["hostname"] = host }
 	}
 	return info
 }

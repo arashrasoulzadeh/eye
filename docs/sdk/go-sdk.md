@@ -67,6 +67,8 @@ type Options struct {
     BatchSize     int           // Default: 20
     FlushInterval time.Duration // Default: 5s (0 = disabled)
     HTTPClient    *http.Client  // Default: http.DefaultClient
+    DisableDeviceInfo bool      // Omit client platform metadata
+    IncludeHostname bool        // Explicit hostname opt-in
     Debug         bool          // Enable logging
     Logger        *log.Logger   // Custom logger (default: log.Default())
 }
@@ -79,7 +81,7 @@ Creates client and starts background flush timer (if `FlushInterval > 0`).
 
 ### `EnsureSession(ctx) (string, error)`
 Creates session via `POST /sessions` if none exists. Returns session ID.
-- Sends server device info: `{ "os": "linux", "arch": "amd64", "hostname": "..." }`
+- Sends server device info: `{ "os": "linux", "arch": "amd64" }` by default; `IncludeHostname: true` opts into hostname collection; `DisableDeviceInfo: true` omits all client device fields (takes precedence)
 - No localStorage equivalent - call `SetSessionID()` to restore
 
 ### `SetSessionID(id string)`
@@ -164,7 +166,7 @@ Validation errors returned instead of silently buffering.
 | Batch flush | ✓ | ✓ |
 | Time-based flush | ✓ | ✓ |
 | Identify/user_id | ✓ | ✓ |
-| Device info | browser | server (os/arch/hostname) |
+| Device info | browser | server (os/arch; hostname opt-in) |
 | Debug mode | ✓ | ✓ |
 | Payload validation | ✓ | ✓ |
 
@@ -193,3 +195,5 @@ Receipt-aware flushes are serialized per client. An overlapping manual `Flush` r
 ### Credentialed HTTP redirects
 
 The Go SDK does not follow HTTP redirects for session creation, ingestion or receipt lookups, including when a custom `http.Client` is supplied. Configure the final API base URL directly. This prevents sending tenant credentials or event data to a redirect destination and avoids turning an ingestion POST into a GET. A redirect is reported as a failure; buffered events remain subject to the configured queue limits. The SDK copies the supplied HTTP client without modifying its original redirect policy, transport or timeout.
+
+Both `Options` and `DurableOptions` support these privacy controls for newly created sessions. They do not alter server-side IP/user-agent policy, manually supplied event data, or previously stored session metadata.

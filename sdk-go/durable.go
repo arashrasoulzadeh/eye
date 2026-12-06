@@ -25,6 +25,8 @@ type DurableOptions struct {
 	MaxQueueBytes int
 	MaxEventAge time.Duration
 	ReceiptMaxAttempts int
+	DisableDeviceInfo bool
+	IncludeHostname bool
 }
 
 type DurableDiagnostics struct {
@@ -87,7 +89,7 @@ func NewDurableClient(opts DurableOptions) (*DurableClient,error) {
 	defer func(){if !success {durablePaths.Delete(path)}}()
 	c:=&DurableClient{
 		opts:opts,path:path,gate:make(chan struct{},1),
-		wire:&Client{opts:Options{Endpoint:opts.Endpoint,APIKey:opts.APIKey,TenantID:opts.TenantID,ReceiptAwareFlush:true,ReceiptMaxAttempts:opts.ReceiptMaxAttempts},http:noSDKRedirects(opts.HTTPClient)},
+		wire:&Client{opts:Options{Endpoint:opts.Endpoint,APIKey:opts.APIKey,TenantID:opts.TenantID,ReceiptAwareFlush:true,ReceiptMaxAttempts:opts.ReceiptMaxAttempts,DisableDeviceInfo:opts.DisableDeviceInfo,IncludeHostname:opts.IncludeHostname},http:noSDKRedirects(opts.HTTPClient)},
 	}
 	c.state=c.empty()
 	info,err:=os.Lstat(path)
