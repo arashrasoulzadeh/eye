@@ -104,7 +104,7 @@ public final class EyeClient {
     private let queue = DispatchQueue(label: "eyesdk.client")
 
     private var buffer: [EyeEvent] = []
-    private var receiptActive = false
+    private var flushActive = false
     private var sessionId: String?
     private var timer: Timer?
 
@@ -206,11 +206,10 @@ public final class EyeClient {
                 payload: payload,
                 dims: dims
             )
-            if opts.receiptAwareFlush {
-                guard let raw = try? JSONEncoder().encode(ev),
-                      let snapshot = try? JSONDecoder().decode(EyeEvent.self, from: raw) else { ok = false; return }
-                ev = snapshot
-            }
+            // Freeze the wire content before accepting the event in either mode.
+            guard let raw = try? JSONEncoder().encode(ev),
+                  let snapshot = try? JSONDecoder().decode(EyeEvent.self, from: raw) else { ok = false; return }
+            ev = snapshot
             guard opts.maxBufferSize > 0 else { ok = false; return }
             if buffer.count >= opts.maxBufferSize {
                 buffer.removeFirst()
@@ -232,15 +231,17 @@ public final class EyeClient {
             flushReceiptAware(completion: completion)
             return
         }
-        let events: [EyeEvent] = queue.sync {
-            let e = buffer
+        let events: [EyeEvent]? = queue.sync {
+            if flushActive { return nil }
+            let detached = buffer
             buffer = []
-            return e
+            if !detached.isEmpty { flushActive = true }
+            return detached
         }
+        guard let events = events else { completion(.failure(EyeError.flushInProgress)); return }
         guard !events.isEmpty else { completion(.success(())); return }
         guard let url = URL(string: opts.endpoint + "/ingest") else {
-            requeue(events)
-            completion(.failure(EyeError.invalidResponse))
+            finishFlush(events, error: EyeError.invalidResponse, completion: completion)
             return
         }
         var req = URLRequest(url: url)
@@ -248,8 +249,7 @@ public final class EyeClient {
         req.setValue("application/json", forHTTPHeaderField: "content-type")
         req.setValue(opts.apiKey, forHTTPHeaderField: "x-api-key")
         guard let body = try? JSONEncoder().encode(["events": events]) else {
-            requeue(events)
-            completion(.failure(EyeError.invalidResponse))
+            finishFlush(events, error: EyeError.invalidResponse, completion: completion)
             return
         }
         req.httpBody = body
@@ -257,27 +257,25 @@ public final class EyeClient {
         session.dataTask(with: req) { [weak self] _, resp, err in
             guard let self = self else { return }
             if let err = err {
-                self.requeue(events)
-                completion(.failure(err))
+                self.finishFlush(events, error: err, completion: completion)
                 return
             }
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                self.requeue(events)
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
-                completion(.failure(EyeError.http(code)))
+                self.finishFlush(events, error: EyeError.http(code), completion: completion)
                 return
             }
-            completion(.success(()))
+            self.finishFlush([], error: nil, completion: completion)
         }.resume()
     }
 
 
     private func flushReceiptAware(completion: @escaping (Result<Void, Error>) -> Void) {
         let events: [EyeEvent]? = queue.sync {
-            if receiptActive { return nil }
+            if flushActive { return nil }
             let detached = buffer
             buffer = []
-            if !detached.isEmpty { receiptActive = true }
+            if !detached.isEmpty { flushActive = true }
             return detached
         }
         guard let events = events else { completion(.failure(EyeError.flushInProgress)); return }
@@ -285,10 +283,10 @@ public final class EyeClient {
         flushReceiptChunks(events, offset: 0, completion: completion)
     }
 
-    private func finishReceipt(_ pending: [EyeEvent], error: Error?, completion: @escaping (Result<Void, Error>) -> Void) {
+    private func finishFlush(_ pending: [EyeEvent], error: Error?, completion: @escaping (Result<Void, Error>) -> Void) {
         queue.sync {
             buffer = Array((pending + buffer).suffix(max(0, opts.maxBufferSize)))
-            receiptActive = false
+            flushActive = false
         }
         if let error = error { completion(.failure(error)) }
         else { completion(.success(())) }
@@ -296,7 +294,7 @@ public final class EyeClient {
 
     private func flushReceiptChunks(_ events: [EyeEvent], offset: Int, completion: @escaping (Result<Void, Error>) -> Void) {
         if offset == events.count {
-            finishReceipt([], error: nil, completion: completion)
+            finishFlush([], error: nil, completion: completion)
             return
         }
         var end = offset + 1
@@ -306,13 +304,13 @@ public final class EyeClient {
         receiptAttempt(chunk) { result in
             switch result {
             case .failure(let error):
-                self.finishReceipt(Array(events[offset...]), error: error, completion: completion)
+                self.finishFlush(Array(events[offset...]), error: error, completion: completion)
             case .success(let confirmed):
                 let pending = chunk.filter { !confirmed.contains($0.eventId) }
                 if pending.isEmpty {
                     self.flushReceiptChunks(events, offset: nextOffset, completion: completion)
                 } else {
-                    self.finishReceipt(pending + Array(events[nextOffset...]), error: EyeError.unconfirmed(pending.count), completion: completion)
+                    self.finishFlush(pending + Array(events[nextOffset...]), error: EyeError.unconfirmed(pending.count), completion: completion)
                 }
             }
         }
@@ -389,12 +387,4 @@ public final class EyeClient {
         }.resume()
     }
 
-    private func requeue(_ events: [EyeEvent]) {
-        queue.sync {
-            buffer = events + buffer
-            if buffer.count > opts.maxBufferSize {
-                buffer.removeFirst(buffer.count - opts.maxBufferSize)
-            }
-        }
-    }
 }
