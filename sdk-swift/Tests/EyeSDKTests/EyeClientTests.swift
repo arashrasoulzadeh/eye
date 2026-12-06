@@ -253,7 +253,7 @@ final class EyeClientTests: XCTestCase {
                 guard release.wait(timeout: .now() + 5) == .success else { return (500, Data()) }
                 return (503, Data())
             }
-            return (200, Data("{}" .utf8))
+            return (200, Data("{}".utf8))
         }
         var opts = EyeClient.Options(endpoint: "https://example.invalid", apiKey: "k", tenantId: "t")
         opts.batchSize = 0
@@ -272,7 +272,7 @@ final class EyeClientTests: XCTestCase {
         let overlap = expectation(description: "overlap refused")
         client.flush { result in
             if case .failure(let error) = result {
-                guard case EyeClient.EyeError.flushInProgress = error else {
+                guard let eyeError = error as? EyeClient.EyeError, case .flushInProgress = eyeError else {
                     XCTFail("unexpected overlap error: \(error)"); overlap.fulfill(); return
                 }
             } else { XCTFail("overlapping flush accepted") }
