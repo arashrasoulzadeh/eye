@@ -6,6 +6,10 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/arashrasoulzadeh/eye/internal/metrics"
+	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 )
 
 func TestObservabilityAddsTraceID(t *testing.T) {
@@ -79,4 +83,49 @@ func TestObservabilityDoesNotAdvertiseUnsupportedFlush(t *testing.T) {
 	recorder:=httptest.NewRecorder()
 	h.ServeHTTP(nonFlushingWriter{recorder},httptest.NewRequest(http.MethodGet,"/test",nil))
 	if recorder.Code!=http.StatusAccepted { t.Fatalf("status=%d",recorder.Code) }
+}
+
+func routeSampleCount(t *testing.T, route, method, status string) uint64 {
+	t.Helper()
+	h := metrics.HTTPRouteDuration.WithLabelValues(route, method, status)
+	var m dto.Metric
+	if err := h.(prometheus.Metric).Write(&m); err != nil { t.Fatal(err) }
+	return m.GetHistogram().GetSampleCount()
+}
+
+func TestObservabilityBoundsRouteAndMethodLabels(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/test-observe/{id}", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	mux.HandleFunc("/test-observe-redirect/{id}/", func(w http.ResponseWriter,r *http.Request){})
+	h := Observability(mux)
+	cases := []struct{ method, path, route, label, status string }{
+		{"GET", "/test-observe/private-id", "/test-observe/{id}", "GET", "202"},
+		{"GET", "/unmatched-private-id", "unmatched", "GET", "404"},
+		{"PRIVATE-METHOD", "/unmatched-private-id", "unmatched", "OTHER", "404"},
+		{"GET", "/test-observe-redirect/private-id", "redirect", "GET", "301"},
+	}
+	for _, tc := range cases {
+		before := routeSampleCount(t,tc.route,tc.label,tc.status)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w,httptest.NewRequest(tc.method,tc.path,nil))
+		if got:=routeSampleCount(t,tc.route,tc.label,tc.status);got!=before+1 {
+			t.Fatalf("route=%s method=%s status=%s samples=%d want=%d",tc.route,tc.label,tc.status,got,before+1)
+		}
+	}
+}
+
+func TestObservabilityImplicitAndInformationalStatus(t *testing.T) {
+	w := &traceResponseWriter{ResponseWriter:httptest.NewRecorder()}
+	w.WriteHeader(http.StatusEarlyHints)
+	if w.status != 0 {t.Fatal("informational status treated as final")}
+	w.WriteHeader(http.StatusCreated)
+	w.WriteHeader(http.StatusInternalServerError)
+	if w.status != http.StatusCreated {t.Fatalf("status=%d",w.status)}
+	w = &traceResponseWriter{ResponseWriter:httptest.NewRecorder()}
+	_,_ = w.Write([]byte("ok"))
+	w.WriteHeader(http.StatusInternalServerError)
+	if w.status != http.StatusOK {t.Fatalf("implicit status=%d",w.status)}
 }
