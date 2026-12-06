@@ -1,7 +1,7 @@
 {
   "title": "eye — ingest & stream",
   "schemaVersion": 39,
-  "version": 2,
+  "version": 3,
   "editable": true,
   "timezone": "browser",
   "time": { "from": "now-6h", "to": "now" },
@@ -224,6 +224,131 @@
         { "expr": "sum by (method, status) (rate(http_request_duration_seconds_count[5m]))", "legendFormat": "{{method}} {{status}}", "refId": "A" }
       ],
       "fieldConfig": { "defaults": { "unit": "reqps", "min": 0 }, "overrides": [] }
+    },
+    {
+      "id": 17,
+      "title": "Receipt lookup IDs/s",
+      "description": "Membership checks, not unique events or loss; repeated IDs count again.",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 82
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "sum by (outcome) (rate(eye_ingest_receipt_lookup_ids_total[5m]))",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 18,
+      "title": "Receipt lookup requests/s",
+      "description": "HTTP status includes authentication, throttling and database failures.",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 82
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "sum by (status) (rate(http_route_duration_seconds_count{route=\"/ingest/receipts\"}[5m]))",
+          "legendFormat": "{{status}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 19,
+      "title": "Oldest active queued event (seconds)",
+      "description": "Per-replica sampled age; empty queues have no series in this panel, not an epoch-sized age.",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 90
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "clamp_min(time() - (eye_ingest_oldest_pending_timestamp_seconds > 0), 0)",
+          "legendFormat": "{{instance}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 20,
+      "title": "Ingest worker readiness and quarantine",
+      "description": "Readiness is 0 or 1; quarantine rows are sampled counts. Do not sum shared queue counts across replicas.",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 90
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "eye_ingest_worker_ready",
+          "legendFormat": "ready {{instance}}",
+          "refId": "A"
+        },
+        {
+          "expr": "eye_ingest_quarantined_rows",
+          "legendFormat": "quarantined {{instance}}",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      }
     }
   ],
   "templating": {
