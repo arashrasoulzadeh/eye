@@ -18,6 +18,32 @@ class DurableEyeClientTest {
         return (0 until array.length()).map { array.getJSONObject(it) }
     }
 
+    @Test fun sessionMetadataPrivacyOptions() {
+        val dir = tempDir()
+        try {
+            for (enabled in listOf(false,true)) {
+                val memory = sessionRequestBody("tenant","platform","android",enabled)
+                assertEquals("tenant",memory.getString("tenant_id"))
+                assertEquals(if (enabled) "android" else "",memory.getJSONObject("device").optString("platform"))
+                var calls = 0
+                val post: (String,JSONObject)->EyeHttpResponse = { route,body ->
+                    calls++
+                    assertEquals("/sessions",route)
+                    assertEquals("tenant",body.getString("tenant_id"))
+                    val device = body.getJSONObject("device")
+                    assertEquals(if (enabled) 1 else 0,device.length())
+                    assertEquals(if (enabled) "android-durable" else "",device.optString("runtime"))
+                    json(JSONObject().put("ID","s"))
+                }
+                DurableEyeClient(options().copy(collectDeviceInfo=enabled),File(dir,"privacy-$enabled.json"),post).use { client ->
+                    assertEquals("s",client.ensureSession())
+                    assertEquals("s",client.ensureSession())
+                    assertEquals(1,calls)
+                }
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun automaticReplayDeliversPersistedEvents() {
         val dir = tempDir()
         try {
