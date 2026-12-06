@@ -64,4 +64,31 @@ class ReceiptReconcilerTest {
         val events = (0..100).map { event(it.toString()) } + listOf(event("b","other"))
         assertEquals(listOf(100,1,1), ReceiptReconciler.chunks(events).map { it.size })
     }
+
+    @Test fun retryAfterDefersLaterAdmissionsButAllowsCurrentLookup() {
+        var now = 1000L
+        val cooldown = ReceiptCooldown { now }
+        val calls = mutableListOf<String>()
+        val batch = listOf(event("a"))
+        val confirmed = ReceiptReconciler.confirmed(batch) { route, _ ->
+            calls.add(route)
+            val reply = if (route == "/ingest") EyeHttpResponse(429,"","60")
+                else response(200, """{"admitted_event_ids":["a"]}""")
+            cooldown.observe(reply)
+            reply
+        }
+        assertEquals(setOf("a"),confirmed)
+        assertEquals(listOf("/ingest","/ingest/receipts"),calls)
+        assertEquals(61000L,cooldown.notBeforeMs)
+        val failure = assertFailsWith<ReceiptRetryDeferredException> { cooldown.checkAdmission() }
+        assertEquals(61000L,failure.notBeforeMs)
+        cooldown.observe(EyeHttpResponse(503,"","1"))
+        assertEquals(61000L,cooldown.notBeforeMs)
+        cooldown.observe(EyeHttpResponse(401,"","999999"))
+        assertEquals(61000L,cooldown.notBeforeMs)
+        now = 61000L
+        cooldown.checkAdmission()
+        cooldown.observe(EyeHttpResponse(503,"","999999999999999999999999"))
+        assertEquals(now+86400000L,cooldown.notBeforeMs)
+    }
 }
