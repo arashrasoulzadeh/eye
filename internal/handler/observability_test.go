@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -105,16 +106,30 @@ func TestObservabilityBoundsRouteAndMethodLabels(t *testing.T) {
 		{"GET", "/test-observe/private-id", "/test-observe/{id}", "GET", "202"},
 		{"GET", "/unmatched-private-id", "unmatched", "GET", "404"},
 		{"PRIVATE-METHOD", "/unmatched-private-id", "unmatched", "OTHER", "404"},
-		{"GET", "/test-observe-redirect/private-id", "redirect", "GET", "301"},
 	}
 	for _, tc := range cases {
 		before := routeSampleCount(t,tc.route,tc.label,tc.status)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w,httptest.NewRequest(tc.method,tc.path,nil))
+		if strconv.Itoa(w.Code)!=tc.status{t.Fatalf("HTTP status=%d want=%s",w.Code,tc.status)}
 		if got:=routeSampleCount(t,tc.route,tc.label,tc.status);got!=before+1 {
 			t.Fatalf("route=%s method=%s status=%s samples=%d want=%d",tc.route,tc.label,tc.status,got,before+1)
 		}
 	}
+	// The mux may change its redirect status between Go releases. Compare
+	// with its actual unwrapped response instead of assuming 301.
+	redirectPath := "/test-observe-redirect/private-id"
+	raw := httptest.NewRecorder()
+	mux.ServeHTTP(raw,httptest.NewRequest(http.MethodGet,redirectPath,nil))
+	if raw.Code < 300 || raw.Code >= 400 {t.Fatalf("mux did not redirect: %d",raw.Code)}
+	status := strconv.Itoa(raw.Code)
+	before := routeSampleCount(t,"redirect","GET",status)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w,httptest.NewRequest(http.MethodGet,redirectPath,nil))
+	if w.Code!=raw.Code||routeSampleCount(t,"redirect","GET",status)!=before+1{
+		t.Fatalf("redirect status=%d want=%d or metric missing",w.Code,raw.Code)
+	}
+
 }
 
 func TestObservabilityImplicitAndInformationalStatus(t *testing.T) {
