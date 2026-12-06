@@ -366,3 +366,38 @@ it("bounds excessive Retry-After delta seconds across restart", async () => {
     expect(admission).toBe(1);
   } finally {clock.mockRestore();}
 });
+
+it("snapshots legacy payloads before waiting for failed admission", async () => {
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  const sent: RNEvent[][] = [];
+  const {options} = await setup(async (input, init) => {
+    if (String(input).endsWith("/sessions")) return json({ID:"s"});
+    sent.push(events(init));
+    if (sent.length === 1) { entered(); await blocked; return json({},503); }
+    return json({});
+  });
+  const client = new EyeReactNativeClient({...options, receiptAwareFlush:false});
+  await client.ensureSession();
+  await client.track("first");
+  const failed = expect(client.flush()).rejects.toThrow("HTTP 503");
+  try {
+    await started;
+    const payload = {nested:{value:"original"}};
+    const dims = {nested:["original"]};
+    const tracked = client.track("second",payload,dims);
+    payload.nested.value = "changed";
+    dims.nested[0] = "changed";
+    const retry = client.flush();
+    release();
+    await failed;
+    await tracked;
+    expect(await retry).toBe(2);
+    expect(sent.map(batch=>batch.map(event=>event.event_name))).toEqual([["first"],["first","second"]]);
+    expect(sent[1][0]).toEqual(sent[0][0]);
+    expect(sent[1][1].payload).toEqual({nested:{value:"original"}});
+    expect(sent[1][1].dims).toEqual({nested:["original"]});
+    expect((await client.diagnostics()).queuedEvents).toBe(0);
+  } finally { release(); await failed; }
+});

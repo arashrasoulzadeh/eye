@@ -58,3 +58,7 @@ Call `const stop = client.startAutoReplay(5000, error => console.error(error));`
 Only one automatic replay loop may be active per client. Stop it before restarting; repeated teardown of an older loop cannot stop a newer loop. In-flight manual and scheduled flushes share the queue lock.
 
 در هر کلاینت فقط یک حلقهٔ بازپخش خودکار فعال است. پیش از آغاز مجدد آن را متوقف کنید. توقف دوبارهٔ حلقهٔ قبلی روی حلقهٔ جدید اثری ندارد. تخلیهٔ دستی و خودکار از قفل مشترک صف استفاده می‌کنند.
+
+Both legacy and receipt-aware modes freeze JSON payloads and dimensions before asynchronous queue work. Failed legacy admissions retain their original event identities and ordering under the existing queue lock and eviction limits.
+
+در هر دو حالت قدیمی و بررسی رسید، داده و ابعاد JSON پیش از کار ناهمگام صف ثابت می‌شوند. پذیرش ناموفق قدیمی شناسه و ترتیب اصلی را با رعایت قفل و محدودیت حذف صف حفظ می‌کند.

@@ -54,3 +54,7 @@ Call `const stop = client.startAutoReplay(5000, console.error)` when the app is 
 Numeric Retry-After delta seconds are capped at 24 hours, matching the other durable SDKs; future HTTP-date values remain absolute deadlines. The cap prevents malformed oversized numeric hints from disabling replay indefinitely.
 
 مقدار عددی Retry-After بر حسب ثانیه مانند سایر SDKهای پایدار حداکثر ۲۴ ساعت است؛ تاریخ HTTP آینده همچنان مهلت مطلق است. این سقف از تعویق نامحدود بازپخش با مقدار عددی غیرعادی جلوگیری می‌کند.
+
+Both legacy and receipt-aware modes freeze JSON payloads and dimensions before asynchronous queue work. Failed legacy admissions retain their original event identities and ordering under the existing queue lock and eviction limits.
+
+در هر دو حالت قدیمی و بررسی رسید، داده و ابعاد JSON پیش از کار ناهمگام صف ثابت می‌شوند. پذیرش ناموفق قدیمی شناسه و ترتیب اصلی را با رعایت قفل و محدودیت حذف صف حفظ می‌کند.

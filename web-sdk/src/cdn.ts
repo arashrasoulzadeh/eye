@@ -1,4 +1,5 @@
 import { searchQuery } from "./search-privacy";
+import { automaticURL } from "./auto-url-privacy";
 import { EyeClient, type EyeClientOptions } from "./index";
 
 /**
@@ -209,9 +210,9 @@ class EyeGlobal {
 
     if (auto.pageView) {
       safeTrack("page_view", {
-        url: window.location.href,
+        url: automaticURL(window.location.href),
         path: window.location.pathname,
-        referrer: document.referrer,
+        referrer: automaticURL(document.referrer),
         title: document.title,
       });
     }
@@ -238,7 +239,7 @@ class EyeGlobal {
         }
         if (!el) return;
 
-        const href = el.tagName === "A" ? (el as HTMLAnchorElement).href : undefined;
+        const href = el.tagName === "A" ? automaticURL((el as HTMLAnchorElement).href, window.location.href) : undefined;
         const isOutbound = !!href && (() => {
           try {
             return new URL(href, window.location.href).hostname !== window.location.hostname;
@@ -246,7 +247,7 @@ class EyeGlobal {
             return false;
           }
         })();
-        const isDownload = !!href && DOWNLOAD_EXTENSIONS.test(href);
+        const isDownload = !!href && DOWNLOAD_EXTENSIONS.test(new URL(href).pathname);
 
         if (auto.clicks) {
           safeTrack("click", {
@@ -305,7 +306,7 @@ class EyeGlobal {
 
     if (auto.jsErrors) {
       const onError = (e: ErrorEvent) => {
-        safeTrack("js_error", { message: e.message, source: e.filename, line: e.lineno, col: e.colno });
+        safeTrack("js_error", { message: e.message, source: automaticURL(e.filename, window.location.href), line: e.lineno, col: e.colno });
       };
       const onRejection = (e: PromiseRejectionEvent) => {
         safeTrack("js_error", { message: String(e.reason), kind: "unhandled_rejection" });
@@ -329,9 +330,9 @@ class EyeGlobal {
 
     if (auto.video) {
       const bind = (video: HTMLVideoElement) => {
-        const onPlay = () => safeTrack("video_play", { src: video.currentSrc, time: video.currentTime });
-        const onPause = () => safeTrack("video_pause", { src: video.currentSrc, time: video.currentTime });
-        const onEnded = () => safeTrack("video_ended", { src: video.currentSrc });
+        const onPlay = () => safeTrack("video_play", { src: automaticURL(video.currentSrc, window.location.href), time: video.currentTime });
+        const onPause = () => safeTrack("video_pause", { src: automaticURL(video.currentSrc, window.location.href), time: video.currentTime });
+        const onEnded = () => safeTrack("video_ended", { src: automaticURL(video.currentSrc, window.location.href) });
         video.addEventListener("play", onPlay);
         video.addEventListener("pause", onPause);
         video.addEventListener("ended", onEnded);

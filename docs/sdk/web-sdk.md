@@ -245,3 +245,5 @@ A valid Retry-After on a transient admission or receipt lookup response also def
 ### HTTP redirect policy and legacy flush failures
 
 All credentialed browser session, ingestion and receipt requests request Fetch's `redirect: "manual"` policy. Configure the final HTTPS API URL directly; redirect and opaque redirect responses fail without confirming events. Legacy in-memory flushes now requeue detached events on HTTP, network and JSON serialization failures, subject to their existing oldest-first buffer eviction policy. Successful legacy 2xx responses still do not prove individual durable admission; enable receipt-aware or durable mode for that guarantee. Custom Fetch implementations must honor redirect handling.
+
+Automatically collected page, referrer, link, error-source and video URLs now retain only their HTTP(S) origin and path. Credentials, query strings, fragments and non-HTTP(S) URLs are excluded. Manual event content is unaffected. Paths, page titles, click text and error messages can still contain sensitive information; disable the relevant autoTrack categories where necessary. Previously collected data is not erased by this change.
