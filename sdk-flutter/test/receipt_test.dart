@@ -22,6 +22,22 @@ class FakeTransport implements EyeTransport {
 Future<void> main() async {
   final directory = await Directory.systemTemp.createTemp('eye-flutter-receipts-');
   try {
+    for (final receipt in [false,true]) {
+      for (final enabled in [false,true]) {
+        var calls = 0;
+        final privacyClient = EyeClient(endpoint:'https://eye.test',apiKey:'key',tenantId:'t',
+          queuePath:'${directory.path}/privacy-$receipt-$enabled.json',
+          receiptAwareFlush:receipt,collectDeviceInfo:enabled,
+          transport:FakeTransport((url,body) async {
+            calls++;
+            check(url.endsWith('/sessions'),'unexpected privacy request');
+            check(jsonEncode(body['device']) == (enabled ? '{"runtime":"flutter"}' : '{}'),'wrong device metadata');
+            return jsonResponse({'ID':'s'});
+          }));
+        check(await privacyClient.ensureSession()=='s','session creation failed');
+        check(await privacyClient.ensureSession()=='s' && calls==1,'cached session changed');
+      }
+    }
     final path = '${directory.path}/queue.json';
     final sent = <List<dynamic>>[];
     final transport = FakeTransport((url, body) async {
