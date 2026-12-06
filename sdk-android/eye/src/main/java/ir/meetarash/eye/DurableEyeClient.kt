@@ -20,6 +20,7 @@ data class DurableEyeOptions(
     val maxBufferSize: Int = 1000,
     val maxQueueBytes: Int = 1024 * 1024,
     val maxEventAgeMs: Long = 7L * 24 * 60 * 60 * 1000,
+    val collectDeviceInfo: Boolean = true,
 )
 
 data class DurableEyeDiagnostics(
@@ -147,8 +148,7 @@ class DurableEyeClient internal constructor(
         checkOpen()
         prune()
         if (!forceNew) state.sessionId?.let { return it }
-        val response = post("/sessions", JSONObject().put("tenant_id",options.tenantId)
-            .put("device",JSONObject().put("runtime","android-durable")))
+        val response = post("/sessions", sessionRequestBody(options.tenantId,"runtime","android-durable",options.collectDeviceInfo))
         check(response.status in 200..299) { "session creation failed: HTTP ${response.status}" }
         val body = JSONObject(response.body ?: error("invalid session response"))
         val id = body.opt("session_id") ?: body.opt("ID") ?: body.opt("id")

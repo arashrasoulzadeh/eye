@@ -15,6 +15,7 @@ data class EyeOptions(
     val maxBufferSize: Int = 1000,
     val flushIntervalMs: Long = 5000L,
     val receiptAwareFlush: Boolean = false,
+    val collectDeviceInfo: Boolean = true,
 )
 
 /** Small dependency-free Android client matching the web/Go SDK contract. */
@@ -48,8 +49,7 @@ class EyeClient(context: Context, private val options: EyeOptions) {
         synchronized(lock) { sessionId }?.let { onResult(Result.success(it)); return }
         executor.execute {
             runCatching {
-                val response = request("/sessions", JSONObject().put("tenant_id", options.tenantId)
-                    .put("device", JSONObject().put("platform", "android")), "POST")
+                val response = request("/sessions", sessionRequestBody(options.tenantId, "platform", "android", options.collectDeviceInfo), "POST")
                 val id = response.optString("ID", response.optString("id"))
                 require(id.isNotBlank()) { "session response did not contain ID" }
                 synchronized(lock) { sessionId = id }
