@@ -14,6 +14,7 @@ final class MockStore: KeyValueStore {
 /// so tests don't need a real server.
 final class MockURLProtocol: URLProtocol {
     static var handler: ((URLRequest) -> (Int, Data))?
+    static var responseHeaders: [String: String]?
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -24,7 +25,7 @@ final class MockURLProtocol: URLProtocol {
             return
         }
         let (status, data) = handler(request)
-        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: MockURLProtocol.responseHeaders)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)
@@ -298,6 +299,58 @@ final class EyeClientTests: XCTestCase {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         XCTAssertEqual(try encoder.encode(first), try encoder.encode(retried))
+    }
+
+    func testReceiptRetryAfterDefersLaterChunksAndManualAdmission() throws {
+        var calls: [String] = []
+        var batches: [[EyeEvent]] = []
+        MockURLProtocol.responseHeaders = ["Retry-After": "60"]
+        defer { MockURLProtocol.responseHeaders = nil; MockURLProtocol.handler = nil }
+        MockURLProtocol.handler = { req in
+            calls.append(req.url!.path)
+            if req.url!.path == "/ingest/receipts" {
+                return (200, try! JSONSerialization.data(withJSONObject: ["admitted_event_ids": [batches[0][0].eventId]]))
+            }
+            struct Batch: Decodable { let events: [EyeEvent] }
+            guard let raw = req.httpBody_mockable,
+                  let batch = try? JSONDecoder().decode(Batch.self, from: raw) else { return (400, Data()) }
+            batches.append(batch.events)
+            return (429, Data())
+        }
+        var opts = EyeClient.Options(endpoint: "https://example.invalid", apiKey: "k", tenantId: "t")
+        opts.receiptAwareFlush = true
+        opts.batchSize = 0
+        opts.flushIntervalSeconds = 0
+        let client = EyeClient(options: opts, store: MockStore(), urlSession: mockSession())
+        client.setSessionId("first-session")
+        XCTAssertTrue(client.track(name: "first"))
+        client.setSessionId("second-session")
+        XCTAssertTrue(client.track(name: "second"))
+        let first = expectation(description: "later chunk deferred")
+        client.flush { result in
+            guard case .failure(let error) = result,
+                  let eyeError = error as? EyeClient.EyeError,
+                  case .retryDeferred(let deadline) = eyeError else {
+                XCTFail("expected retry deferral"); first.fulfill(); return
+            }
+            XCTAssertGreaterThan(deadline, Int64(Date().timeIntervalSince1970 * 1000))
+            first.fulfill()
+        }
+        wait(for: [first], timeout: 3)
+        XCTAssertEqual(client.bufferCount, 1)
+        XCTAssertEqual(calls, ["/ingest", "/ingest/receipts"])
+        let second = expectation(description: "manual flush deferred")
+        client.flush { result in
+            guard case .failure(let error) = result,
+                  let eyeError = error as? EyeClient.EyeError,
+                  case .retryDeferred = eyeError else {
+                XCTFail("expected retry deferral"); second.fulfill(); return
+            }
+            second.fulfill()
+        }
+        wait(for: [second], timeout: 1)
+        XCTAssertEqual(client.bufferCount, 1)
+        XCTAssertEqual(calls, ["/ingest", "/ingest/receipts"])
     }
 
 }

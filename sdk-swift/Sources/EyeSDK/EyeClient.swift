@@ -105,6 +105,7 @@ public final class EyeClient {
 
     private var buffer: [EyeEvent] = []
     private var flushActive = false
+    private var receiptNotBefore: Int64 = 0
     private var sessionId: String?
     private var timer: Timer?
 
@@ -144,6 +145,7 @@ public final class EyeClient {
         case invalidResponse
         case flushInProgress
         case unconfirmed(Int)
+        case retryDeferred(Int64)
     }
 
     /// Creates a session via POST /sessions if none is cached, persisting
@@ -215,7 +217,8 @@ public final class EyeClient {
                 buffer.removeFirst()
             }
             buffer.append(ev)
-            shouldFlush = opts.batchSize > 0 && buffer.count >= opts.batchSize
+            shouldFlush = opts.batchSize > 0 && buffer.count >= opts.batchSize &&
+                (!opts.receiptAwareFlush || receiptNotBefore <= receiptNowMs())
         }
         if !ok { return false }
         if shouldFlush {
@@ -271,16 +274,21 @@ public final class EyeClient {
 
 
     private func flushReceiptAware(completion: @escaping (Result<Void, Error>) -> Void) {
-        let events: [EyeEvent]? = queue.sync {
-            if flushActive { return nil }
-            let detached = buffer
+        let detached: Result<[EyeEvent], EyeError> = queue.sync {
+            if flushActive { return .failure(.flushInProgress) }
+            if buffer.isEmpty { return .success([]) }
+            if receiptNotBefore > receiptNowMs() { return .failure(.retryDeferred(receiptNotBefore)) }
+            let events = buffer
             buffer = []
-            if !detached.isEmpty { flushActive = true }
-            return detached
+            flushActive = true
+            return .success(events)
         }
-        guard let events = events else { completion(.failure(EyeError.flushInProgress)); return }
-        guard !events.isEmpty else { completion(.success(())); return }
-        flushReceiptChunks(events, offset: 0, completion: completion)
+        switch detached {
+        case .failure(let error): completion(.failure(error))
+        case .success(let events):
+            guard !events.isEmpty else { completion(.success(())); return }
+            flushReceiptChunks(events, offset: 0, completion: completion)
+        }
     }
 
     private func finishFlush(_ pending: [EyeEvent], error: Error?, completion: @escaping (Result<Void, Error>) -> Void) {
@@ -295,6 +303,11 @@ public final class EyeClient {
     private func flushReceiptChunks(_ events: [EyeEvent], offset: Int, completion: @escaping (Result<Void, Error>) -> Void) {
         if offset == events.count {
             finishFlush([], error: nil, completion: completion)
+            return
+        }
+        let deadline = queue.sync { receiptNotBefore }
+        if deadline > receiptNowMs() {
+            finishFlush(Array(events[offset...]), error: EyeError.retryDeferred(deadline), completion: completion)
             return
         }
         var end = offset + 1
@@ -331,7 +344,7 @@ public final class EyeClient {
             completion(.failure(EyeError.invalidResponse))
             return
         }
-        let transient: Set<Int> = [408, 429, 500, 502, 503, 504]
+        let transient = receiptTransientStatuses
         receiptPost("/ingest", body: admission) { status, data, error in
             struct Counts: Decodable { let accepted: Int; let rejected: Int }
             if status == 200, error == nil, let data = data,
@@ -376,7 +389,12 @@ public final class EyeClient {
         req.setValue(opts.apiKey, forHTTPHeaderField: "x-api-key")
         req.httpBody = body
         session.dataTask(with: req) { data, response, error in
-            let status = (response as? HTTPURLResponse)?.statusCode
+            let http = response as? HTTPURLResponse
+            let status = http?.statusCode
+            if let status = status, receiptTransientStatuses.contains(status) {
+                let deadline = receiptRetryAfterDeadline(http?.value(forHTTPHeaderField: "Retry-After"), now: receiptNowMs())
+                self.queue.sync { self.receiptNotBefore = max(self.receiptNotBefore, deadline) }
+            }
             if let error = error { completion(status, nil, error); return }
             // URLSession data tasks buffer bytes before this validation.
             guard let data = data, data.count <= 64 * 1024 else {

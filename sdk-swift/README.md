@@ -45,3 +45,7 @@ Both Swift clients reject HTTP redirects for credentialed session, ingestion and
 ### Durable automatic replay
 
 Call `let stop = try client.startAutoReplay(interval: 5)` for immediate delivery and periodic retries on a serial worker. Call `stop()` when leaving the foreground, or `client.close()` when disposing the client. An active or already dispatched flush may finish; shutdown can wait for blocking network I/O. Callbacks run on the replay worker. This does not schedule iOS background tasks or guarantee suspended-app execution. Use one process per queue path.
+
+The in-memory receipt-aware client now honors transient Retry-After advisories between admission chunks and across flush calls. Current receipt lookup can finish; a subsequent admission before the deadline returns EyeError.retryDeferred with the epoch millisecond deadline. The advisory is not persisted by the in-memory client. The durable client continues persisting deadlines. Legacy delivery is unchanged.
+
+کلاینت حافظه‌ای بررسی رسید اکنون Retry-After موقت را بین دسته‌ها و تخلیه‌ها رعایت می‌کند. بررسی رسید فعلی می‌تواند تمام شود؛ پذیرش بعدی پیش از مهلت خطای EyeError.retryDeferred همراه زمان میلی‌ثانیه‌ای می‌دهد. مهلت حافظه‌ای ذخیره نمی‌شود؛ کلاینت پایدار همچنان آن را ذخیره می‌کند. رفتار قدیمی تغییر نکرده است.
