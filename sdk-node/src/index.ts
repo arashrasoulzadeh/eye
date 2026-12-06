@@ -20,6 +20,8 @@ export type NodeClientOptions = {
   maxQueueSize?: number;
   fetch?: typeof globalThis.fetch;
   receiptAwareFlush?: boolean;
+  /** Omit client runtime metadata for new sessions when false. Default true. */
+  collectDeviceInfo?: boolean;
   maxQueueBytes?: number;
   maxEventAgeMs?: number;
 };
@@ -47,7 +49,7 @@ export class ReceiptRetryDeferredError extends Error {
 }
 
 export class EyeNodeClient {
-  private readonly opts: Required<Pick<NodeClientOptions, "endpoint" | "apiKey" | "tenantId" | "queueFile" | "maxQueueSize">> & { fetch: typeof globalThis.fetch; receiptAwareFlush: boolean; maxQueueBytes?: number; maxEventAgeMs?: number };
+  private readonly opts: Required<Pick<NodeClientOptions, "endpoint" | "apiKey" | "tenantId" | "queueFile" | "maxQueueSize">> & { fetch: typeof globalThis.fetch; receiptAwareFlush: boolean; collectDeviceInfo: boolean; maxQueueBytes?: number; maxEventAgeMs?: number };
   private state: QueueState = emptyState();
   private loaded = false;
   private lock: Promise<void> = Promise.resolve();
@@ -56,7 +58,7 @@ export class EyeNodeClient {
     if (!Number.isSafeInteger(options.maxQueueSize ?? 10000) || (options.maxQueueSize ?? 10000) < 1) throw new Error("maxQueueSize must be a positive integer");
     if (options.maxQueueBytes !== undefined && (!Number.isSafeInteger(options.maxQueueBytes) || options.maxQueueBytes < 2)) throw new Error("maxQueueBytes must be an integer of at least 2");
     if (options.maxEventAgeMs !== undefined && (!Number.isSafeInteger(options.maxEventAgeMs) || options.maxEventAgeMs < 1)) throw new Error("maxEventAgeMs must be a positive integer");
-    this.opts = { maxQueueBytes: options.maxQueueBytes, maxEventAgeMs: options.maxEventAgeMs, receiptAwareFlush: options.receiptAwareFlush ?? false, endpoint: options.endpoint.replace(/\/$/, ""), apiKey: options.apiKey, tenantId: options.tenantId, queueFile: options.queueFile ?? ".eye-queue.json", maxQueueSize: options.maxQueueSize ?? 10000, fetch: options.fetch ?? globalThis.fetch };
+    this.opts = { collectDeviceInfo: options.collectDeviceInfo ?? true, maxQueueBytes: options.maxQueueBytes, maxEventAgeMs: options.maxEventAgeMs, receiptAwareFlush: options.receiptAwareFlush ?? false, endpoint: options.endpoint.replace(/\/$/, ""), apiKey: options.apiKey, tenantId: options.tenantId, queueFile: options.queueFile ?? ".eye-queue.json", maxQueueSize: options.maxQueueSize ?? 10000, fetch: options.fetch ?? globalThis.fetch };
   }
 
   private async withLock<T>(work: () => Promise<T>): Promise<T> {
@@ -138,7 +140,7 @@ export class EyeNodeClient {
     return this.withLock(async () => {
       await this.load();
       if (this.state.sessionId) return this.state.sessionId;
-      const response = await this.opts.fetch(`${this.opts.endpoint}/sessions`, { method: "POST", redirect: "manual", headers: { "content-type": "application/json", "x-api-key": this.opts.apiKey }, body: JSON.stringify({ tenant_id: this.opts.tenantId, device: { runtime: "node" } }) });
+      const response = await this.opts.fetch(`${this.opts.endpoint}/sessions`, { method: "POST", redirect: "manual", headers: { "content-type": "application/json", "x-api-key": this.opts.apiKey }, body: JSON.stringify({ tenant_id: this.opts.tenantId, device: this.opts.collectDeviceInfo ? { runtime: "node" } : {} }) });
       if (!response.ok) throw new Error(`session creation failed: HTTP ${response.status}`);
       const body = await response.json() as { ID?: string; id?: string; session_id?: string };
       const id = body.session_id ?? body.ID ?? body.id;

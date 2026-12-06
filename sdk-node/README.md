@@ -62,3 +62,7 @@ Only one automatic replay loop may be active per client. Stop it before restarti
 Both legacy and receipt-aware modes freeze JSON payloads and dimensions before asynchronous queue work. Failed legacy admissions retain their original event identities and ordering under the existing queue lock and eviction limits.
 
 در هر دو حالت قدیمی و بررسی رسید، داده و ابعاد JSON پیش از کار ناهمگام صف ثابت می‌شوند. پذیرش ناموفق قدیمی شناسه و ترتیب اصلی را با رعایت قفل و محدودیت حذف صف حفظ می‌کند.
+
+Set `collectDeviceInfo: false` to omit client runtime metadata for newly created sessions in either delivery mode. The default remains `{"runtime":"node"}`. This does not modify cached sessions, manually supplied event content or server-side IP/User-Agent policies.
+
+برای نشست جدید، گزینهٔ `collectDeviceInfo: false` فرادادهٔ محیط اجرای کلاینت را در هر دو حالت حذف می‌کند. پیش‌فرض `{"runtime":"node"}` حفظ می‌شود. نشست ذخیره‌شده، رویداد دستی و سیاست IP و User-Agent سرور تغییر نمی‌کنند.
