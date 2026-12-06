@@ -98,6 +98,50 @@ Future<void> main() async {
     check(jsonEncode(names) == '["first","second"]', 'overlap reordered events');
     check((await concurrent.diagnostics()).queuedEvents == 0, 'pending data');
 
+    // Default count-only legacy delivery must snapshot before the first
+    // await, including when track is queued behind a blocked flush.
+    final legacyEntered = Completer<void>();
+    final legacyRelease = Completer<void>();
+    final legacySent = <List<dynamic>>[];
+    final legacy = EyeClient(
+      endpoint:'https://eye.test',apiKey:'key',tenantId:'t',
+      queuePath:'${directory.path}/legacy.json',
+      transport:FakeTransport((url,body) async {
+        if (url.endsWith('/sessions')) return jsonResponse({'ID':'legacy'});
+        legacySent.add(jsonDecode(jsonEncode(body['events'])) as List);
+        if (legacySent.length == 1) {
+          legacyEntered.complete();
+          await legacyRelease.future;
+          return jsonResponse({},503);
+        }
+        return jsonResponse({});
+      }));
+    await legacy.ensureSession();
+    await legacy.track('first');
+    final failed = rejects(legacy.flush());
+    try {
+      await legacyEntered.future.timeout(const Duration(seconds:5));
+      final p = <String,dynamic>{'nested':{'value':'original'}};
+      final d = <String,dynamic>{'nested':['original']};
+      final tracked = legacy.track('second',payload:p,dims:d);
+      (p['nested'] as Map)['value']='changed';
+      (d['nested'] as List)[0]='changed';
+      final retryFlush=legacy.flush();
+      legacyRelease.complete();
+      await failed;
+      await tracked;
+      check(await retryFlush==2,'legacy retry count');
+      check(legacySent.length==2,'legacy overlapping admission');
+      check(jsonEncode(legacySent[0][0])==jsonEncode(legacySent[1][0]),'legacy retry identity changed');
+      check(legacySent[1][1]['event_name']=='second','legacy retry order');
+      check(legacySent[1][1]['payload']['nested']['value']=='original','legacy payload mutated');
+      check(legacySent[1][1]['dims']['nested'][0]=='original','legacy dimensions mutated');
+      check((await legacy.diagnostics()).queuedEvents==0,'legacy queue not empty');
+    } finally {
+      if (!legacyRelease.isCompleted) legacyRelease.complete();
+      await failed;
+    }
+
     // Optional logical byte and age limits must apply after reopening too.
     var clock = 1000;
     var quotaCalls = 0;
