@@ -13,6 +13,7 @@ func TestInit(t *testing.T) {
 	prometheus.Unregister(IngestLastDrain)
 	prometheus.Unregister(IngestWorkerReady)
 	prometheus.Unregister(IngestQuarantinedRows)
+	prometheus.Unregister(IngestReceiptLookupIDs)
 	prometheus.Unregister(IngestReceiptCleanupDeleted)
 	prometheus.Unregister(IngestReceiptCleanupErrors)
 	prometheus.Unregister(IngestReceiptCleanupSaturated)
@@ -44,6 +45,7 @@ func TestInit(t *testing.T) {
 	prometheus.Unregister(IntelligenceHealth)
 
 	Init()
+	if IngestReceiptLookupIDs == nil { t.Fatal("receipt lookup counters not initialized") }
 
 	if StreamQueueDepth == nil {
 		t.Fatal("StreamQueueDepth not initialized")

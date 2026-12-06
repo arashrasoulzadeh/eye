@@ -32,6 +32,10 @@ var IngestLastDrain = prometheus.NewGauge(prometheus.GaugeOpts{Name: "eye_ingest
 var IngestWorkerReady = prometheus.NewGauge(prometheus.GaugeOpts{Name: "eye_ingest_worker_ready", Help: "One when the durable ingest worker is ready, otherwise zero."})
 var IngestQuarantinedRows = prometheus.NewGauge(prometheus.GaugeOpts{Name: "eye_ingest_quarantined_rows", Help: "Pending rows excluded from processing due to invalid payload or identity."})
 
+// IngestReceiptLookupIDs counts successful identity membership checks, not
+// unique events or persisted data. Labels are fixed; no tenant/session/ID values.
+var IngestReceiptLookupIDs = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "eye_ingest_receipt_lookup_ids_total", Help: "Event IDs evaluated by successful receipt lookups, by membership outcome."}, []string{"outcome"})
+
 var IngestReceiptCleanupDeleted = prometheus.NewCounter(prometheus.CounterOpts{Name: "eye_ingest_receipt_cleanup_deleted_total", Help: "Expired admission receipts deleted by this worker."})
 var IngestReceiptCleanupErrors = prometheus.NewCounter(prometheus.CounterOpts{Name: "eye_ingest_receipt_cleanup_errors_total", Help: "Receipt cleanup cycles ending in an error."})
 var IngestReceiptCleanupSaturated = prometheus.NewCounter(prometheus.CounterOpts{Name: "eye_ingest_receipt_cleanup_saturated_total", Help: "Receipt cleanup cycles reaching their configured row budget."})
@@ -157,5 +161,7 @@ func RefreshDatabaseStats(db *gorm.DB) {
 func HTTPRequestSnapshot() (total, errors int64) { return httpRequests.Load(), httpErrors.Load() }
 
 func Init() {
-	prometheus.MustRegister(IngestTotal, IngestLatency, IngestErrorsTotal, StreamQueueDepth, IngestOldestPending, IngestLastDrain, IngestWorkerReady, IngestQuarantinedRows, IngestReceiptCleanupDeleted, IngestReceiptCleanupErrors, IngestReceiptCleanupSaturated, IngestSampleRate, HTTPRequestDuration, HTTPRequestsTotal, HTTPErrorsTotal, StoredEvents, StoredSessions, StoredTenants, StoredBuckets, IntelligenceProfiles, IntelligenceModels, IntelligenceTrainingRuns, IntelligencePipelineActive, IntelligencePipelineFailed, DatabaseRows, HTTPRouteDuration, MLTrainingExamples, MLTrainingPositiveExamples, MLTrainingNegativeExamples, MLAnomalyScoreAverage, MLPredictionConfidenceAverage, IntelligenceDriftScore, IntelligenceCalibrationError, IntelligenceHealth)
+	IngestReceiptLookupIDs.WithLabelValues("confirmed")
+	IngestReceiptLookupIDs.WithLabelValues("missing")
+	prometheus.MustRegister(IngestReceiptLookupIDs, IngestTotal, IngestLatency, IngestErrorsTotal, StreamQueueDepth, IngestOldestPending, IngestLastDrain, IngestWorkerReady, IngestQuarantinedRows, IngestReceiptCleanupDeleted, IngestReceiptCleanupErrors, IngestReceiptCleanupSaturated, IngestSampleRate, HTTPRequestDuration, HTTPRequestsTotal, HTTPErrorsTotal, StoredEvents, StoredSessions, StoredTenants, StoredBuckets, IntelligenceProfiles, IntelligenceModels, IntelligenceTrainingRuns, IntelligencePipelineActive, IntelligencePipelineFailed, DatabaseRows, HTTPRouteDuration, MLTrainingExamples, MLTrainingPositiveExamples, MLTrainingNegativeExamples, MLAnomalyScoreAverage, MLPredictionConfidenceAverage, IntelligenceDriftScore, IntelligenceCalibrationError, IntelligenceHealth)
 }
