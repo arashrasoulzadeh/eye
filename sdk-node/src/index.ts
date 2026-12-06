@@ -151,10 +151,8 @@ export class EyeNodeClient {
   async track(eventName: string, payload: Record<string, unknown> = {}, dims: Record<string, unknown> = {}): Promise<void> {
     if (!eventName.trim()) throw new Error("event name is required");
     // Snapshot synchronously before waiting on a previous operation.
-    if (this.opts.receiptAwareFlush || this.opts.maxQueueBytes !== undefined) {
-      payload = JSON.parse(JSON.stringify(payload));
-      dims = JSON.parse(JSON.stringify(dims));
-    }
+    payload = JSON.parse(JSON.stringify(payload));
+    dims = JSON.parse(JSON.stringify(dims));
     await this.withLock(async () => {
       await this.load();
       if (!this.state.sessionId) throw new Error("call ensureSession first");
