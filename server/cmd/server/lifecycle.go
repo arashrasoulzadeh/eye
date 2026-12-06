@@ -39,7 +39,11 @@ func (l *serverLifecycle) httpHandler(next http.Handler) http.Handler {
 			defer cancel()
 			stop := context.AfterFunc(l.ctx, cancel)
 			defer stop()
+			original := r
 			r = r.WithContext(ctx)
+			// ServeMux sets Pattern on the cloned request; propagate only its
+			// route metadata to the enclosing observability middleware.
+			defer func() { original.Pattern = r.Pattern }()
 		}
 		next.ServeHTTP(w, r)
 	})
