@@ -190,8 +190,8 @@ class EyeClient {
   Future<void> track(String eventName, {Map<String,dynamic> payload = const {}, Map<String,dynamic> dims = const {}}) async {
     if (eventName.trim().isEmpty) throw ArgumentError('event name is required');
     // Capture JSON before the first await so caller mutations cannot change a retry.
-    final p = receiptAwareFlush || maxQueueBytes != null ? jsonDecode(jsonEncode(payload)) : payload;
-    final d = receiptAwareFlush || maxQueueBytes != null ? jsonDecode(jsonEncode(dims)) : dims;
+    final p = jsonDecode(jsonEncode(payload));
+    final d = jsonDecode(jsonEncode(dims));
     await _withLock(() async {
       await _load();
       final session = _state['sessionId'];

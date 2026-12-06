@@ -47,3 +47,7 @@ The built-in HTTP transport rejects redirects for credentialed session, admissio
 ### Automatic replay
 
 Call `final stop = client.startAutoReplay(interval: const Duration(seconds: 5));` to attempt delivery immediately and retry periodically. Set `receiptAwareFlush: true` for selective receipt reconciliation. Call `stop()` when disposing the owning widget or leaving the foreground. An active flush may finish after teardown. Manual and automatic delivery share the existing queue lock. The app owns lifecycle integration; timers do not guarantee delivery while suspended. Use one client per queue path.
+
+Both legacy and receipt-aware delivery snapshot JSON payloads and dimensions before the first asynchronous queue operation. Invalid JSON fails Track before queue mutation. Manual and automatic flushes share one queue lock, so failed legacy batches retain their original identities and order, subject to existing eviction limits.
+
+در هر دو حالت قدیمی و بررسی رسید، داده و ابعاد JSON پیش از نخستین عملیات ناهمگام صف ثابت می‌شوند. JSON نامعتبر پیش از تغییر صف خطا می‌دهد. تخلیهٔ دستی و خودکار قفل مشترک دارند و دستهٔ ناموفق قدیمی شناسه و ترتیب اولیه را با رعایت محدودیت حذف حفظ می‌کند.
