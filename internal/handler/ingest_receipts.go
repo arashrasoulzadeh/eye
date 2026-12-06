@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/arashrasoulzadeh/eye/internal/model"
+	"github.com/arashrasoulzadeh/eye/internal/metrics"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -105,6 +106,10 @@ func (h *IngestReceiptLookupHandler) ServeHTTP(w http.ResponseWriter, r *http.Re
 	for _, id := range ids {
 		if confirmed[id] { admitted = append(admitted, id) }
 	}
+	// Record only completed database membership checks; an unavailable or
+	// rate-limited lookup must never be counted as a missing receipt.
+	metrics.IngestReceiptLookupIDs.WithLabelValues("confirmed").Add(float64(len(admitted)))
+	metrics.IngestReceiptLookupIDs.WithLabelValues("missing").Add(float64(len(ids)-len(admitted)))
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(struct {
 		AdmittedEventIDs []string `json:"admitted_event_ids"`

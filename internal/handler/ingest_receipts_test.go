@@ -11,9 +11,19 @@ import (
 	"testing"
 
 	"github.com/arashrasoulzadeh/eye/internal/model"
+	"github.com/arashrasoulzadeh/eye/internal/metrics"
+	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
+
+func receiptLookupMetricValue(t *testing.T, c prometheus.Counter) float64 {
+	t.Helper()
+	var metric dto.Metric
+	if err := c.Write(&metric); err != nil { t.Fatal(err) }
+	return metric.GetCounter().GetValue()
+}
 
 func TestReceiptLookupScopeAndOrder(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
@@ -51,11 +61,22 @@ func TestReceiptLookupScopeAndOrder(t *testing.T) {
 		{"empty ID", "valid", `{"events":[{"session_id":"s1","event_id":""}]}`,400,nil},
 	} {
 		t.Run(tc.name,func(t *testing.T){
+			beforeConfirmed:=receiptLookupMetricValue(t,metrics.IngestReceiptLookupIDs.WithLabelValues("confirmed"))
+			beforeMissing:=receiptLookupMetricValue(t,metrics.IngestReceiptLookupIDs.WithLabelValues("missing"))
 			req:=httptest.NewRequest(http.MethodPost,"/ingest/receipts",strings.NewReader(tc.body))
 			req.Header.Set("x-api-key",tc.key)
 			w:=httptest.NewRecorder()
 			auth.ServeHTTP(w,req)
 			if w.Code!=tc.code {t.Fatalf("status %d want %d: %s",w.Code,tc.code,w.Body)}
+			var wantConfirmed,wantMissing float64
+			if tc.code==200 {
+				wantConfirmed=float64(len(tc.want))
+				var request struct{Events []struct{SessionID,EventID string}}
+				if err:=json.Unmarshal([]byte(tc.body),&request);err!=nil{t.Fatal(err)}
+				wantMissing=float64(len(request.Events))-wantConfirmed
+			}
+			if delta:=receiptLookupMetricValue(t,metrics.IngestReceiptLookupIDs.WithLabelValues("confirmed"))-beforeConfirmed;delta!=wantConfirmed{t.Fatalf("confirmed metric delta %g want %g",delta,wantConfirmed)}
+			if delta:=receiptLookupMetricValue(t,metrics.IngestReceiptLookupIDs.WithLabelValues("missing"))-beforeMissing;delta!=wantMissing{t.Fatalf("missing metric delta %g want %g",delta,wantMissing)}
 			if tc.code==200 {
 				var got struct { AdmittedEventIDs []string `json:"admitted_event_ids"` }
 				if err:=json.Unmarshal(w.Body.Bytes(),&got);err!=nil {t.Fatal(err)}
@@ -72,8 +93,10 @@ func TestReceiptLookupScopeAndOrder(t *testing.T) {
 	h.SetTenantContext=func(*gorm.DB,string)error{return errors.New("scope failed")}
 	req:=httptest.NewRequest(http.MethodPost,"/ingest/receipts",strings.NewReader(`{"events":[{"session_id":"s1","event_id":"a"}]}`))
 	req=req.WithContext(context.WithValue(req.Context(),authenticatedIngestTenantKey{},"t1"))
+	before:=receiptLookupMetricValue(t,metrics.IngestReceiptLookupIDs.WithLabelValues("missing"))
 	w=httptest.NewRecorder()
 	h.ServeHTTP(w,req)
+	if got:=receiptLookupMetricValue(t,metrics.IngestReceiptLookupIDs.WithLabelValues("missing"));got!=before{t.Fatal("failed database lookup counted as missing")}
 	if w.Code!=503 {t.Fatalf("scope error status %d: %s",w.Code,w.Body)}
 }
 
