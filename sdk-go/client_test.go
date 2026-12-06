@@ -3,8 +3,11 @@ package eyesdk
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -181,5 +184,42 @@ func TestFlushIntegrationAgainstHTTPTestServer(t *testing.T) {
 	}
 	if c.BufferLen() != 0 {
 		t.Fatalf("buffer should be empty after successful flush, got %d", c.BufferLen())
+	}
+}
+
+func TestSessionDevicePrivacyAcrossGoClients(t *testing.T) {
+	for _, durable := range []bool{false,true} {
+		for _, tc := range []struct{name string; disabled,host bool}{
+			{"default",false,false},{"hostname opt-in",false,true},{"all disabled",true,true},
+		}{
+			t.Run(fmt.Sprintf("%s/durable=%v",tc.name,durable),func(t *testing.T){
+				var device map[string]any
+				server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+					var request struct{Device map[string]any `json:"device"`}
+					if err:=json.NewDecoder(r.Body).Decode(&request);err!=nil{t.Error(err);w.WriteHeader(400);return}
+					device=request.Device
+					_,_=w.Write([]byte(`{"ID":"s"}`))
+				}))
+				defer server.Close()
+				if durable{
+					c,err:=NewDurableClient(DurableOptions{Endpoint:server.URL,APIKey:"key",TenantID:"t",QueuePath:filepath.Join(t.TempDir(),"q.json"),DisableDeviceInfo:tc.disabled,IncludeHostname:tc.host})
+					if err!=nil{t.Fatal(err)}
+					defer c.Close()
+					if _,err=c.EnsureSession(context.Background());err!=nil{t.Fatal(err)}
+				}else{
+					c:=NewClient(Options{Endpoint:server.URL,APIKey:"key",TenantID:"t",FlushInterval:-1,DisableDeviceInfo:tc.disabled,IncludeHostname:tc.host})
+					defer c.Close()
+					if _,err:=c.EnsureSession(context.Background());err!=nil{t.Fatal(err)}
+				}
+				if tc.disabled{
+					if device==nil||len(device)!=0{t.Fatalf("disabled metadata=%v",device)}
+					return
+				}
+				if device["os"]==nil||device["arch"]==nil{t.Fatalf("missing platform metadata: %v",device)}
+				if host,err:=os.Hostname();tc.host&&err==nil{
+					if device["hostname"]!=host{t.Fatal("opt-in hostname missing")}
+				}else if _,exists:=device["hostname"];exists{t.Fatal("unexpected hostname")}
+			})
+		}
 	}
 }
