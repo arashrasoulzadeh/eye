@@ -1,0 +1,330 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/arashrasoulzadeh/eye/internal/model"
+	"github.com/google/uuid"
+)
+
+type openLoopBatch struct { tenant, round int; due time.Time }
+type openLoopPacing struct { offered,dropped int; maxLag time.Duration }
+
+// Each producer owns an absolute schedule. Neither admission nor queue
+// capacity can delay it: an overloaded client records dropped work.
+func paceOpenLoop(ctx context.Context,start time.Time,producers,rounds int,interval time.Duration,jobs chan<- openLoopBatch)(openLoopPacing,error) {
+	results:=make(chan openLoopPacing,producers)
+	for tenant:=0;tenant<producers;tenant++ {
+		go func(){
+			var stats openLoopPacing
+			defer func(){results<-stats}()
+			for round:=0;round<rounds;round++ {
+				due:=start.Add(time.Duration(round)*interval+time.Duration(tenant)*interval/time.Duration(producers))
+				if ctx.Err()!=nil{return}
+				timer:=time.NewTimer(time.Until(due))
+				select {case <-ctx.Done():timer.Stop();return;case <-timer.C:}
+				if ctx.Err()!=nil{return}
+				stats.offered++
+				if lag:=time.Since(due);lag>stats.maxLag{stats.maxLag=lag}
+				select {case jobs<-openLoopBatch{tenant,round,due}:default:stats.dropped++}
+			}
+		}()
+	}
+	var total openLoopPacing
+	for i:=0;i<producers;i++ {
+		s:=<-results
+		total.offered+=s.offered;total.dropped+=s.dropped
+		if s.maxLag>total.maxLag{total.maxLag=s.maxLag}
+	}
+	return total,ctx.Err()
+}
+
+type openLoopEvent struct {
+	EventID string `json:"event_id"`
+	SessionID string `json:"session_id"`
+	EventName string `json:"event_name"`
+	ClientTS int64 `json:"client_ts"`
+	Payload map[string]any `json:"payload"`
+	Dims map[string]any `json:"dims"`
+}
+type openLoopAttempt struct {
+	batch openLoopBatch
+	events []openLoopEvent
+	status int
+	accepted,rejected,sampled int
+	latency,scheduledLatency time.Duration
+	retryAfter time.Time
+	err error
+}
+
+func openLoopRetryAfter(value string,now time.Time)time.Time{
+	if seconds,err:=strconv.ParseUint(strings.TrimSpace(value),10,64);err==nil {
+		return now.Add(time.Duration(min(seconds,86400))*time.Second)
+	}
+	if stamp,err:=http.ParseTime(value);err==nil{return stamp}
+	return time.Time{}
+}
+
+func openLoopWait(ctx context.Context, delay time.Duration) error {
+	timer:=time.NewTimer(delay)
+	defer timer.Stop()
+	select {case <-ctx.Done():return ctx.Err();case <-timer.C:return ctx.Err()}
+}
+
+func openLoopLookupWithBackoff(ctx context.Context, post func()(int,http.Header,error), wait func(context.Context,time.Duration)error) error {
+	// Bound reconciliation requests independently of the offered load.
+	if err:=wait(ctx,25*time.Millisecond);err!=nil{return err}
+	for attempt:=0;attempt<3;attempt++{
+		if err:=ctx.Err();err!=nil{return err}
+		status,headers,err:=post()
+		if err!=nil{return err}
+		if status>=200&&status<300{return nil}
+		if status!=http.StatusTooManyRequests||attempt==2{return fmt.Errorf("receipt reconciliation status=%d",status)}
+		delay:=max(time.Second,time.Until(openLoopRetryAfter(headers.Get("Retry-After"),time.Now())))
+		if err:=wait(ctx,delay);err!=nil{return err}
+	}
+	return fmt.Errorf("receipt reconciliation exhausted")
+}
+
+func TestPostgresOpenLoopAPI(t *testing.T) {
+	if os.Getenv("GITHUB_ACTIONS")!="true"||os.Getenv("EYE_TEST_OPEN_LOOP")!="1"||os.Getenv("EYE_TEST_MATERIALIZED_QUOTA")!="1"{t.Skip("isolated Actions open-loop fixture only")}
+	for env,user:=range map[string]string{"RUNTIME_DATABASE_URL":"eye_runtime","INGEST_DATABASE_URL":"eye_ingest"} {
+		u,err:=url.Parse(os.Getenv(env))
+		if err!=nil||u.Host!="127.0.0.1:5432"||u.Path!="/eye_open_loop"||u.User==nil||u.User.Username()!=user {t.Fatal("unexpected disposable database configuration")}
+	}
+	const endpoint="http://127.0.0.1:18082"
+	admin:=os.Getenv("ADMIN_KEY")
+	if !strings.HasPrefix(admin,"ci-open-loop-"){t.Fatal("disposable administrator credential required")}
+	const producers,rounds,batchSize,workerCount,queueSize=4,100,30,8,16
+	const interval=100*time.Millisecond
+	ctx,cancel:=context.WithTimeout(context.Background(),150*time.Second)
+	defer cancel()
+	runtime,_:=restartTestWorker(t,ctx)
+	db:=runtime.WithContext(ctx)
+	for _,table:=range []any{&model.Tenant{},&model.Event{},&model.PendingStreamEvent{},&model.IngestReceipt{}} {
+		var n int64
+		if err:=db.Model(table).Count(&n).Error;err!=nil||n!=0{t.Fatalf("fixture must start empty: %T %d %v",table,n,err)}
+	}
+	client:=&http.Client{Timeout:12*time.Second,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
+	defer client.CloseIdleConnections()
+	post:=func(method,path,header,key string,body any,dst any)(int,http.Header,error){
+		raw,err:=json.Marshal(body);if err!=nil{return 0,nil,err}
+		req,err:=http.NewRequestWithContext(ctx,method,endpoint+path,bytes.NewReader(raw));if err!=nil{return 0,nil,err}
+		req.Header.Set(header,key);req.Header.Set("Content-Type","application/json")
+		res,err:=client.Do(req);if err!=nil{return 0,nil,err}
+		defer res.Body.Close()
+		data,err:=io.ReadAll(io.LimitReader(res.Body,65537));if err!=nil||len(data)>65536{return res.StatusCode,res.Header,fmt.Errorf("response unreadable or oversized")}
+		if res.StatusCode>=200&&res.StatusCode<300&&dst!=nil{err=json.Unmarshal(data,dst)}
+		return res.StatusCode,res.Header,err
+	}
+	must:=func(method,path,header,key string,body,dst any){
+		t.Helper()
+		status,_,err:=post(method,path,header,key,body,dst)
+		if err!=nil||status<200||status>=300{t.Fatalf("fixture %s %s status=%d err=%v",method,path,status,err)}
+	}
+	type scope struct{id,session,key string}
+	scopes:=make([]scope,producers)
+	prefix:=uuid.NewString()
+	for i:=range scopes{
+		key:="ci-open-loop-tenant-"+uuid.NewString()
+		var tenant,session struct{ID string}
+		must("POST","/tenants","x-admin-key",admin,map[string]string{"Name":fmt.Sprintf("open-loop-%d",i),"APIKey":key},&tenant)
+		if tenant.ID==""{t.Fatal("missing tenant")}
+		must("PUT","/tenants/"+tenant.ID+"/tier","x-admin-key",admin,map[string]string{"tier":"enterprise"},nil)
+		must("PUT","/tenants/"+tenant.ID+"/quota","x-admin-key",admin,map[string]int{"event_limit":rounds*batchSize,"storage_limit":rounds*batchSize*2048},nil)
+		must("POST","/sessions","x-api-key",key,map[string]string{"tenant_id":tenant.ID},&session)
+		if session.ID==""{t.Fatal("missing session")}
+		scopes[i]=scope{tenant.ID,session.ID,key}
+	}
+	// Use the stream route for all offered events and retries: unlike /ingest,
+	// it maintains AggregateCount as well as the shared minute buckets.
+	// IDs and content are generated once; selective retries reuse them.
+	makeEvents:=func(b openLoopBatch)[]openLoopEvent{
+		events:=make([]openLoopEvent,batchSize)
+		for j:=range events{
+			events[j]=openLoopEvent{EventID:fmt.Sprintf("%s-%d-%d-%d",prefix,b.tenant,b.round,j),SessionID:scopes[b.tenant].session,
+				EventName:[]string{"pageview","click","search"}[j%3],ClientTS:b.due.UnixMilli()+int64(j),
+				Payload:map[string]any{"synthetic":true,"text":strings.Repeat("x界",48),"step":j},
+				Dims:map[string]any{"platform":[]string{"web","mobile"}[j%2],"region":fmt.Sprintf("r%d",b.tenant)}}
+		}
+		return events
+	}
+	admit:=func(b openLoopBatch,events []openLoopEvent)openLoopAttempt{
+		a:=openLoopAttempt{batch:b,events:events}
+		var counts struct{Accepted,Rejected,Sampled *int}
+		start:=time.Now()
+		status,headers,err:=post("POST","/ingest/stream?sampling_details=1","x-api-key",scopes[b.tenant].key,map[string]any{"events":events},&counts)
+		a.latency=time.Since(start);a.scheduledLatency=time.Since(b.due);a.status=status;a.err=err
+		if status==200&&err==nil{
+			if counts.Accepted==nil||counts.Rejected==nil||counts.Sampled==nil||*counts.Accepted<0||*counts.Rejected<0||*counts.Sampled<0||*counts.Sampled>*counts.Rejected||*counts.Accepted+*counts.Rejected!=len(events){
+				a.err=fmt.Errorf("invalid admission response")
+			}else{a.accepted=*counts.Accepted;a.rejected=*counts.Rejected;a.sampled=*counts.Sampled}
+		}
+		a.retryAfter=openLoopRetryAfter(headers.Get("Retry-After"),time.Now())
+		return a
+	}
+	lookup:=func(a openLoopAttempt)map[string]bool{
+		t.Helper()
+		items:=make([]map[string]string,len(a.events));requested:=map[string]bool{}
+		for i,e:=range a.events{items[i]=map[string]string{"session_id":e.SessionID,"event_id":e.EventID};requested[e.EventID]=true}
+		var body struct{IDs []string `json:"admitted_event_ids"`}
+		// Reconciliation is outside the offered-load phase. Pace it below
+		// the server's default 50-request/s receipt bucket; honor 429
+		// explicitly rather than mistaking throttling for missing receipts.
+		lookupErr:=openLoopLookupWithBackoff(ctx,func()(int,http.Header,error){
+			return post("POST","/ingest/receipts","x-api-key",scopes[a.batch.tenant].key,map[string]any{"events":items},&body)
+		},openLoopWait)
+		if lookupErr!=nil{t.Fatal(lookupErr)}
+		if body.IDs==nil{t.Fatal("missing receipt array")}
+		confirmed:=map[string]bool{}
+		for _,id:=range body.IDs{if !requested[id]||confirmed[id]{t.Fatal("foreign or duplicate receipt")};confirmed[id]=true}
+		return confirmed
+	}
+	type dbStats struct{Commits,Rollbacks,BlocksRead,BlocksHit,Deadlocks,TempBytes int64}
+	databaseStats:=func()dbStats{
+		var s dbStats
+		if err:=db.Raw("SELECT xact_commit AS commits,xact_rollback AS rollbacks,blks_read AS blocks_read,blks_hit AS blocks_hit,deadlocks,temp_bytes FROM pg_stat_database WHERE datname=current_database()").Scan(&s).Error;err!=nil{t.Fatal(err)}
+		return s
+	}
+	before:=databaseStats()
+	// Observe queue pressure independently of producers and HTTP workers.
+	type queueSample struct{Depth,OldestMS int64}
+	sampleCtx,stopSample:=context.WithCancel(ctx)
+	samples:=make(chan queueSample,1)
+	sampleDone:=make(chan struct{})
+	go func(){
+		defer close(sampleDone)
+		var peak queueSample
+		defer func(){samples<-peak}()
+		ticker:=time.NewTicker(250*time.Millisecond);defer ticker.Stop()
+		for {
+			select{case <-sampleCtx.Done():return;case <-ticker.C:}
+			var row queueSample
+			err:=runtime.WithContext(sampleCtx).Raw("SELECT count(*) AS depth,COALESCE(EXTRACT(EPOCH FROM (now()-min(created_at)))*1000,0)::bigint AS oldest_ms FROM public.pending_stream_events").Scan(&row).Error
+			if err!=nil{if sampleCtx.Err()!=nil{return};t.Error("queue sample failed");return}
+			peak.Depth=max(peak.Depth,row.Depth);peak.OldestMS=max(peak.OldestMS,row.OldestMS)
+		}
+	}()
+	defer func(){stopSample();<-sampleDone}()
+	jobs:=make(chan openLoopBatch,queueSize)
+	results:=make(chan openLoopAttempt,producers*rounds)
+	var wg sync.WaitGroup
+	for i:=0;i<workerCount;i++{wg.Add(1);go func(){defer wg.Done();for b:=range jobs{results<-admit(b,makeEvents(b))}}()}
+	start:=time.Now()
+	pacing,err:=paceOpenLoop(ctx,start,producers,rounds,interval,jobs)
+	offerElapsed:=time.Since(start)
+	close(jobs);wg.Wait();close(results)
+	if err!=nil{t.Fatal(err)}
+	firstDone:=time.Now()
+	attempts:=make([]openLoopAttempt,0,pacing.offered)
+	var initialSampled,initialRejected,initialReportedAccepted,transient,transportErrors int
+	var latencies,scheduledLatencies []time.Duration
+	for a:=range results{
+		attempts=append(attempts,a)
+		latencies=append(latencies,a.latency);scheduledLatencies=append(scheduledLatencies,a.scheduledLatency)
+		initialSampled+=a.sampled;initialRejected+=a.rejected;initialReportedAccepted+=a.accepted
+		if a.err!=nil{transportErrors++}
+		switch a.status{case 0,200:case 408,429,500,502,503,504:transient++;default:t.Fatalf("unexpected admission status %d",a.status)}
+	}
+	if pacing.offered!=producers*rounds||len(attempts)+pacing.dropped!=pacing.offered{t.Fatalf("offered accounting %+v attempted=%d",pacing,len(attempts))}
+	if len(attempts)==0{t.Fatal("no workload reached HTTP workers")}
+	// Drain before reconciliation so the recovery pass does not compete
+	// with the offered-load phase. The fixture never assumes all events fit.
+	waitEmpty:=func(){
+		t.Helper()
+		deadline:=time.Now().Add(45*time.Second)
+		for{
+			var n int64
+			if err:=db.Model(&model.PendingStreamEvent{}).Count(&n).Error;err!=nil{t.Fatal(err)}
+			if n==0{return}
+			if time.Now().After(deadline)||ctx.Err()!=nil{t.Fatalf("queue did not drain: %d",n)}
+			time.Sleep(250*time.Millisecond)
+		}
+	}
+	waitEmpty()
+	firstDrained:=time.Now()
+	initial:=map[string]bool{}
+	type retryWork struct{batch openLoopBatch;events []openLoopEvent}
+	retries:=make([]retryWork,0)
+	var retryEvents,retryDeferred int
+	for _,a:=range attempts{
+		confirmed:=lookup(a)
+		if a.status==200&&a.err==nil&&len(confirmed)<a.accepted{t.Fatal("reported admission missing receipt")}
+		for id:=range confirmed{initial[id]=true}
+		var pending []openLoopEvent
+		for _,e:=range a.events{if !confirmed[e.EventID]{pending=append(pending,e)}}
+		if len(pending)==0{continue}
+		if time.Now().Before(a.retryAfter){retryDeferred+=len(pending);continue}
+		retries=append(retries,retryWork{a.batch,pending});retryEvents+=len(pending)
+	}
+	// One bounded selective retry pass; never send confirmed events again.
+	recovery:=make(chan retryWork,len(retries))
+	recoveryResults:=make(chan openLoopAttempt,len(retries))
+	for _,r:=range retries{recovery<-r};close(recovery)
+	for i:=0;i<workerCount;i++{wg.Add(1);go func(){defer wg.Done();for r:=range recovery{recoveryResults<-admit(r.batch,r.events)}}()}
+	wg.Wait();close(recoveryResults)
+	var retryErrors int
+	for r:=range recoveryResults{if r.err!=nil||r.status!=200{retryErrors++}}
+	waitEmpty()
+	stopSample()
+	peak:=<-samples
+	final:=map[string]bool{}
+	perTenant:=make([]int64,producers)
+	for _,a:=range attempts{for id:=range lookup(a){final[id]=true;perTenant[a.batch.tenant]++}}
+	for id:=range initial{if !final[id]{t.Fatal("confirmed receipt disappeared")}}
+	if len(final)==0{t.Fatal("no events confirmed")}
+	// Independent database oracle: exact event and receipt sets, session
+	// counters, bucket and aggregate totals and the materialized quota ledger.
+	var rows []struct{EventID,TenantID,SessionID string}
+	if err:=db.Model(&model.Event{}).Select("event_id,tenant_id,session_id").Find(&rows).Error;err!=nil{t.Fatal(err)}
+	expectedScope:=map[string]scope{}
+	for _,a:=range attempts{for _,e:=range a.events{expectedScope[e.EventID]=scopes[a.batch.tenant]}}
+	seen:=map[string]bool{}
+	for _,r:=range rows{
+		s,ok:=expectedScope[r.EventID]
+		if !ok||!final[r.EventID]||seen[r.EventID]||r.TenantID!=s.id||r.SessionID!=s.session{t.Fatal("unexpected, duplicate or wrong-scope materialized event")}
+		seen[r.EventID]=true
+	}
+	if len(seen)!=len(final){t.Fatal("receipt-confirmed events missing")}
+	var receipts []struct{EventID,TenantID,SessionID string}
+	if err:=db.Model(&model.IngestReceipt{}).Select("event_id,tenant_id,session_id").Find(&receipts).Error;err!=nil{t.Fatal(err)}
+	if len(receipts)!=len(final){t.Fatal("receipt total mismatch")}
+	for _,r:=range receipts{s:=expectedScope[r.EventID];if !final[r.EventID]||r.TenantID!=s.id||r.SessionID!=s.session{t.Fatal("receipt identity mismatch")}}
+	for i,s:=range scopes{
+		n:=perTenant[i]
+		var session model.Session
+		if err:=db.First(&session,"id = ?",s.session).Error;err!=nil||session.EventCount!=n{t.Fatalf("session count mismatch tenant=%d",i)}
+		for _,table:=range []any{&model.AggregateCount{},&model.EventBucket{}}{
+			q:=db.Model(table).Where("tenant_id = ?",s.id)
+			if _,ok:=table.(*model.EventBucket);ok{q=q.Where("bucket = ?","minute")}
+			var total int64
+			if err:=q.Select("COALESCE(SUM(count),0)").Scan(&total).Error;err!=nil||total!=n{t.Fatalf("derived count mismatch tenant=%d table=%T got=%d want=%d err=%v",i,table,total,n,err)}
+		}
+		var usage struct{EventCount,StorageBytes int64}
+		if err:=db.Raw("SELECT COALESCE(SUM(event_count),0) AS event_count,COALESCE(SUM(storage_bytes),0) AS storage_bytes FROM public.eye_monthly_event_usage WHERE tenant_id = ?",s.id).Scan(&usage).Error;err!=nil{t.Fatal(err)}
+		var rawBytes int64
+		if err:=db.Model(&model.Event{}).Where("tenant_id = ?",s.id).Select("COALESCE(SUM(octet_length(payload)::bigint+octet_length(dims)::bigint),0)").Scan(&rawBytes).Error;err!=nil||usage.EventCount!=n||usage.StorageBytes!=rawBytes{t.Fatalf("quota mismatch tenant=%d",i)}
+	}
+	after:=databaseStats()
+	pct:=func(values []time.Duration,p int)float64{
+		sort.Slice(values,func(i,j int)bool{return values[i]<values[j]})
+		return float64(values[(p*len(values)+99)/100-1])/float64(time.Millisecond)
+	}
+	offered:=pacing.offered*batchSize
+	attempted:=len(attempts)*batchSize
+	t.Logf("OPEN_LOOP_LOAD nominal_offered_eps=%d route=/ingest/stream offered=%d attempted=%d client_dropped=%d offer_seconds=%.3f producer_max_lag_ms=%.3f initial_request_seconds=%.3f initial_drain_seconds=%.3f initial_reported_accepted=%d initial_confirmed=%d initial_sampled=%d initial_reported_rejected=%d transient_http=%d transport_or_response_errors=%d retry_requests=%d retry_events=%d retry_deferred=%d retry_errors=%d final_confirmed=%d unconfirmed_attempted=%d total_not_confirmed=%d initial_confirmed_eps=%.2f total_seconds=%.3f completed_eps=%.2f http_p50_ms=%.3f http_p95_ms=%.3f http_p99_ms=%.3f scheduled_p95_ms=%.3f sampled_peak_pending=%d sampled_oldest_pending_ms=%d db_commits_delta=%d db_rollbacks_delta=%d db_blocks_read_delta=%d db_blocks_hit_delta=%d db_temp_bytes_delta=%d db_deadlocks_delta=%d per_tenant=%v",
+		producers*batchSize*int(time.Second/interval),offered,attempted,pacing.dropped*batchSize,offerElapsed.Seconds(),float64(pacing.maxLag)/float64(time.Millisecond),firstDone.Sub(start).Seconds(),firstDrained.Sub(firstDone).Seconds(),initialReportedAccepted,len(initial),initialSampled,initialRejected,transient,transportErrors,len(retries),retryEvents,retryDeferred,retryErrors,len(final),attempted-len(final),offered-len(final),float64(len(initial))/firstDone.Sub(start).Seconds(),time.Since(start).Seconds(),float64(len(final))/time.Since(start).Seconds(),pct(latencies,50),pct(latencies,95),pct(latencies,99),pct(scheduledLatencies,95),peak.Depth,peak.OldestMS,after.Commits-before.Commits,after.Rollbacks-before.Rollbacks,after.BlocksRead-before.BlocksRead,after.BlocksHit-before.BlocksHit,after.TempBytes-before.TempBytes,after.Deadlocks-before.Deadlocks,perTenant)
+}
