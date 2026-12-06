@@ -51,3 +51,7 @@ Call `final stop = client.startAutoReplay(interval: const Duration(seconds: 5));
 Both legacy and receipt-aware delivery snapshot JSON payloads and dimensions before the first asynchronous queue operation. Invalid JSON fails Track before queue mutation. Manual and automatic flushes share one queue lock, so failed legacy batches retain their original identities and order, subject to existing eviction limits.
 
 در هر دو حالت قدیمی و بررسی رسید، داده و ابعاد JSON پیش از نخستین عملیات ناهمگام صف ثابت می‌شوند. JSON نامعتبر پیش از تغییر صف خطا می‌دهد. تخلیهٔ دستی و خودکار قفل مشترک دارند و دستهٔ ناموفق قدیمی شناسه و ترتیب اولیه را با رعایت محدودیت حذف حفظ می‌کند.
+
+Set `collectDeviceInfo: false` to omit client runtime metadata for newly created sessions in either delivery mode. The default remains `{"runtime":"flutter"}`. Existing sessions, manual event content, and server-side IP/User-Agent policies are unaffected.
+
+برای نشست جدید، گزینهٔ `collectDeviceInfo: false` فرادادهٔ محیط اجرای کلاینت را در هر دو حالت حذف می‌کند. پیش‌فرض `{"runtime":"flutter"}` حفظ می‌شود. نشست قبلی، رویداد دستی و سیاست IP و User-Agent سرور تغییر نمی‌کنند.

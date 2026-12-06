@@ -67,11 +67,12 @@ class EyeClient {
   final int Function() _nowMs;
   final EyeTransport transport;
   final bool receiptAwareFlush;
+  final bool collectDeviceInfo;
   Map<String, dynamic> _state = _empty();
   bool _loaded = false;
   Future<void> _lock = Future.value();
 
-  EyeClient({required String endpoint, required this.apiKey, required this.tenantId, required this.queuePath, this.maxQueueSize = 10000, this.maxQueueBytes, this.maxEventAgeMs, this.receiptAwareFlush = false, EyeTransport? transport, int Function()? nowMs})
+  EyeClient({required String endpoint, required this.apiKey, required this.tenantId, required this.queuePath, this.maxQueueSize = 10000, this.maxQueueBytes, this.maxEventAgeMs, this.receiptAwareFlush = false, this.collectDeviceInfo = true, EyeTransport? transport, int Function()? nowMs})
       : _nowMs = nowMs ?? (() => DateTime.now().millisecondsSinceEpoch), endpoint = endpoint.replaceFirst(RegExp(r'/+$'), ''), transport = transport ?? HttpEyeTransport(null, receiptAwareFlush) {
     if (maxQueueSize < 1) throw ArgumentError('maxQueueSize must be positive');
     if (maxQueueBytes != null && maxQueueBytes! < 2) throw ArgumentError('maxQueueBytes must be at least 2');
@@ -178,7 +179,7 @@ class EyeClient {
     await _load();
     final cached = _state['sessionId'] as String?;
     if (cached != null && cached.isNotEmpty) return cached;
-    final response = await transport.post('$endpoint/sessions', {'tenant_id':tenantId,'device':{'runtime':'flutter'}}, {'x-api-key':apiKey});
+    final response = await transport.post('$endpoint/sessions', {'tenant_id':tenantId,'device':collectDeviceInfo?{'runtime':'flutter'}:<String,dynamic>{}}, {'x-api-key':apiKey});
     if (response.statusCode >= 300) throw StateError('session creation failed: HTTP ${response.statusCode}');
     final data = jsonDecode(response.body) as Map<String,dynamic>;
     final id = data['session_id'] ?? data['ID'] ?? data['id'];
