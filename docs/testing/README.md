@@ -173,6 +173,12 @@ The `Open-loop PostgreSQL Ingestion` workflow starts an actual server with separ
 
 The artifact `postgres-open-loop` reports offered, attempted, client-dropped, confirmed and unconfirmed counts, request p50/p95/p99, scheduled-to-response p95 (including client queue delay), retries, sample/rejection counts, sampled pending depth/age, database transaction and I/O counter deltas, per-tenant totals and elapsed times. Receipt confirmation is reconciled against the exact raw event/receipt identities, session counters, aggregate and minute bucket totals and materialized quota usage. The test allows measured load shedding; it must never mistake an offered event for a durable event or accept a receipt/materialization mismatch. This ten-second synthetic offer window is not a staging endurance result, production capacity measurement, CPU/RSS profile or SLA. Use the actual observed numbers from the workflow before making configuration decisions.
 
+### Verified #176 run
+
+The [successful CI run](https://github.com/arashrasoulzadeh/eye/actions/runs/47585353231) on December 6, 2026 offered and attempted 12,000 events in 9.976 seconds, with zero client drops. The initial phase confirmed 3,226 receipts (322.57 events/s) and sampled/rejected 8,774 events. One selective recovery pass attempted 8,774 events in 362 requests; 184 retry requests had a non-200 status or error. Final confirmation was 5,567 events and receipts, with 6,433 unconfirmed offers (not loss of accepted events). Per-tenant confirmed totals were 1,401, 1,384, 1,387 and 1,395. Exact event, receipt, counter and quota reconciliation passed.
+
+Initial request p50/p95/p99 were 10.659/66.948/119.966 ms and scheduled-to-response p95 was 67.382 ms. Sampled peak queue depth was 2,071; sampled oldest age was 3,806 ms and initial drain took 1.005 s. Total elapsed time was 38.274 s (145.45 confirmed events/s including reconciliation and recovery). Database counter deltas were 6,553 commits, zero rollbacks and deadlocks, 122 blocks read, 719,310 cache hits and zero temporary bytes. This is one short CI run with drain floor 500, not sustained production capacity or CPU/RSS profiling. Production defaults and staging backlog remain unchanged.
+
 ## Production performance verification
 
 Run authenticated ingestion and representative analytics queries against an isolated staging deployment with the same PostgreSQL/TimescaleDB version, indexes and configuration as production. Use synthetic or approved sanitized events; never load-test the production database without an approved plan.
