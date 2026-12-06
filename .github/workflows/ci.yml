@@ -28,6 +28,7 @@ jobs:
         run: |
           set -euo pipefail
           jq empty deploy/grafana/eye-dashboard.json
+          python -m unittest discover -s tests/deploy -p test_ingest_dashboard.py -v
           grep -q 'EyeIntelligencePipelineFailed' deploy/prometheus/eye-intelligence-alerts.yml
           grep -q 'EyeIntelligencePipelineStuck' deploy/prometheus/eye-intelligence-alerts.yml
           grep -q 'EyeIntelligencePipelineFailed' deploy/k8s/prometheus-rules.yaml
