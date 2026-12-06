@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -162,5 +163,20 @@ func TestServerShutdownForcesStalledRequestAtDeadline(t *testing.T) {
 	select {
 	case err := <-done: if !errors.Is(err, context.DeadlineExceeded) { t.Fatalf("expected shutdown deadline, got %v", err) }
 	case <-time.After(3*time.Second): t.Fatal("forced shutdown did not finish")
+	}
+}
+
+func TestLifecyclePreservesLiveRoutePattern(t *testing.T) {
+	lifecycle:=newServerLifecycle()
+	defer lifecycle.stop()
+	mux:=http.NewServeMux()
+	mux.HandleFunc("/live-events",func(w http.ResponseWriter,r *http.Request){
+		w.WriteHeader(http.StatusAccepted)
+	})
+	r:=httptest.NewRequest(http.MethodGet,"/live-events?tenant_id=private",nil)
+	w:=httptest.NewRecorder()
+	lifecycle.httpHandler(mux).ServeHTTP(w,r)
+	if w.Code!=http.StatusAccepted||r.Pattern!="/live-events"{
+		t.Fatalf("status=%d pattern=%q",w.Code,r.Pattern)
 	}
 }
