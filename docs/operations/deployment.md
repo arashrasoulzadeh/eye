@@ -165,3 +165,5 @@ Compose passes `PII_FIELDS` (comma-separated names) and `PII_DETECTION` to the s
 ### Administrative audit attribution
 
 Authenticated named session mutations record `actor_key=user:<immutable account ID>`; email changes do not change attribution. Shared-key and anonymous sessions remain `admin`, and caller-supplied identity headers cannot assign an audit actor. Earlier records are not backfilled. Audit insertion remains best effort after the response, not a tamper-proof or transactionally coupled compliance log.
+
+Scheduled and manual restore-drill jobs publish verified snapshot age and restore/verification elapsed seconds in the Actions job summary only after successful cleanup. Raw restore stdout is kept in the temporary backup directory and removed by the existing cleanup step; database counts and connection details are not copied into the summary. The elapsed time excludes download, preflight and cleanup and is not an end-to-end recovery guarantee. Review workflow failure status separately; this does not establish a production RPO/RTO or alert delivery.
