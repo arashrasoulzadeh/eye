@@ -12,7 +12,7 @@ internal fun snapshotEvent(event: JSONObject): JSONObject =
 
 internal object ReceiptReconciler {
     const val MAX_BYTES = 64 * 1024
-    private val transient = setOf(408, 429, 500, 502, 503, 504)
+    internal val transient = setOf(408, 429, 500, 502, 503, 504)
 
     fun body(events: List<JSONObject>): JSONObject {
         val array = JSONArray()

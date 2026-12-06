@@ -10,10 +10,6 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.net.URI
 import java.security.MessageDigest
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
 import java.util.UUID
 
 data class DurableEyeOptions(
@@ -184,7 +180,7 @@ class DurableEyeClient internal constructor(
             val confirmed = try {
                 ReceiptReconciler.confirmed(chunk) { route, body ->
                     post(route,body).also { response ->
-                        if (response.status in TRANSIENT) {
+                        if (response.status in ReceiptReconciler.transient) {
                             notBefore = maxOf(notBefore, retryAfterDeadline(response.retryAfter,now()))
                         }
                     }
@@ -254,25 +250,9 @@ class DurableEyeClient internal constructor(
     companion object {
         private const val MAX_BYTES = 16 * 1024 * 1024
         private val paths = mutableSetOf<String>()
-        private val TRANSIENT = setOf(408,429,500,502,503,504)
 
         private fun keyHash(key: String) = MessageDigest.getInstance("SHA-256")
             .digest(key.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
-        private fun retryAfterDeadline(header: String?, now: Long): Long {
-            val value = header?.trim().orEmpty()
-            if (value.isEmpty()) return 0
-            if (value.all { it in '0'..'9' }) {
-                val seconds = minOf(value.toLongOrNull() ?: 86400L,86400L)
-                return now + seconds * 1000
-            }
-            val parser = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US).apply {
-                timeZone = TimeZone.getTimeZone("GMT")
-                isLenient = false
-            }
-            val pos = java.text.ParsePosition(0)
-            val date: Date = parser.parse(value,pos) ?: return 0
-            return if (pos.index == value.length && date.time > now) date.time else 0
-        }
     }
 }

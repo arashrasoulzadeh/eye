@@ -30,6 +30,7 @@ class EyeClient(context: Context, private val options: EyeOptions) {
         else "${options.tenantId}:session"
     private var sessionId: String? = prefs.getString(sessionKey, null)
     private var flushActive = false
+    private val receiptCooldown = ReceiptCooldown()
     private var closed = false
     private var timer: Runnable? = null
 
@@ -78,7 +79,8 @@ class EyeClient(context: Context, private val options: EyeOptions) {
             val snapshot = snapshotEvent(event)
             if (buffer.size >= options.maxBufferSize) buffer.removeFirst()
             buffer.addLast(snapshot)
-            options.batchSize > 0 && buffer.size >= options.batchSize && !flushActive
+            options.batchSize > 0 && buffer.size >= options.batchSize && !flushActive &&
+                (!options.receiptAwareFlush || !receiptCooldown.deferred())
         }
         if (shouldFlush) flush()
         Unit
@@ -110,6 +112,11 @@ class EyeClient(context: Context, private val options: EyeOptions) {
                 main.post { onResult(Result.success(0)) }
                 return
             }
+            if (options.receiptAwareFlush && receiptCooldown.deferred()) {
+                val error = ReceiptRetryDeferredException(receiptCooldown.notBeforeMs)
+                main.post { onResult(Result.failure(error)) }
+                return
+            }
             flushActive = true
             buffer.toList().also { buffer.clear() }
         }
@@ -128,8 +135,9 @@ class EyeClient(context: Context, private val options: EyeOptions) {
                 val result = runCatching {
                     if (options.receiptAwareFlush) {
                         for (chunk in ReceiptReconciler.chunks(events)) {
+                            receiptCooldown.checkAdmission()
                             val confirmed = ReceiptReconciler.confirmed(chunk) { route, body ->
-                                post(route, body, "POST", receipt = true)
+                                post(route, body, "POST", receipt = true).also(receiptCooldown::observe)
                             }
                             val unresolved = chunk.filterNot { it.getString("event_id") in confirmed }
                             pending = unresolved + pending.drop(chunk.size)
