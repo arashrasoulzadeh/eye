@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"strings"
 	"time"
 
 	"gorm.io/driver/sqlite"
@@ -134,4 +135,34 @@ func TestAuditUsesAuthenticatedImmutableAccountIdentity(t *testing.T) {
 	if w.Code!=201 {t.Fatal("renamed identity authentication failed")}
 	var count int64
 	if err:=writer.Model(&model.AuditLog{}).Where("actor_key = ?","user:actor-id").Count(&count).Error;err!=nil||count!=1 {t.Fatalf("stable actor attribution count %d %v",count,err)}
+}
+
+func TestSessionAuditRecordsOnlyVerifiedActors(t *testing.T) {
+	db:=newAuditTestDB(t)
+	h:=handler.TenantOrAdminAuth("admin-secret",func(tenant,key string)bool{
+		return tenant=="t1"&&key=="client-secret"
+	},handler.Audit(db,http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		w.WriteHeader(http.StatusCreated)
+	})))
+	for _,tc:=range []struct{tenantKey,adminKey,actor string;status int}{
+		{"wrong","","",401},
+		{"client-secret","","tenant:t1",201},
+		{"","admin-secret","admin",201},
+	}{
+		if err:=db.Where("1 = 1").Delete(&model.AuditLog{}).Error;err!=nil{t.Fatal(err)}
+		r:=httptest.NewRequest("POST","/sessions",strings.NewReader(`{"tenant_id":"t1"}`))
+		r.Header.Set("x-api-key",tc.tenantKey)
+		r.Header.Set("x-admin-key",tc.adminKey)
+		r.Header.Set("x-admin-user-id","forged")
+		w:=httptest.NewRecorder()
+		h.ServeHTTP(w,r)
+		if w.Code!=tc.status{t.Fatalf("status=%d want=%d",w.Code,tc.status)}
+		var entries []model.AuditLog
+		if err:=db.Find(&entries).Error;err!=nil{t.Fatal(err)}
+		if tc.actor=="" {
+			if len(entries)!=0{t.Fatal("failed authentication recorded an action")}
+		}else if len(entries)!=1||entries[0].ActorKey!=tc.actor||entries[0].StatusCode!=201{
+			t.Fatalf("unexpected audit attribution: %+v",entries)
+		}
+	}
 }
