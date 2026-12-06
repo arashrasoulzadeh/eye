@@ -43,3 +43,9 @@ The durable client also rejects HTTP redirects; configure the final API URL dire
 ### Automatic replay
 
 Call `done, err := client.StartAutoReplay(ctx, 5*time.Second, onError)` to attempt delivery immediately and retry periodically. Cancel the supplied context and wait for `done` before shutting down the client. Only one replay loop per client is allowed. Callbacks run on the replay goroutine and must return promptly. The existing queue lock serializes manual and automatic flushes. Close cancels replay after obtaining the queue lock; cancel the context first to interrupt active HTTP requests. Separate processes still require separate queue paths.
+
+### In-memory delivery coordination
+
+Both in-memory delivery modes snapshot JSON payloads and dimensions at Track time. Invalid JSON returns an error before buffering; PeekBuffer returns independent copies with JSON numbers represented as json.Number. Manual, timer and size-triggered flushes share one admission reservation. Overlapping manual legacy flushes return ErrFlushInProgress; receipt-aware callers retain ErrReceiptFlushInProgress. Failed legacy batches return ahead of new arrivals, subject to the existing ring-buffer eviction policy. Legacy whole-batch acknowledgement remains unchanged.
+
+در هر دو حالت حافظه‌ای، داده و ابعاد JSON هنگام Track ثابت می‌شوند. JSON نامعتبر پیش از ورود به بافر خطا می‌دهد و PeekBuffer نسخهٔ مستقل با اعداد json.Number بازمی‌گرداند. تخلیهٔ دستی، زمان‌بندی‌شده و مبتنی بر اندازه یک رزرو مشترک دارند. تخلیهٔ هم‌زمان قدیمی با ErrFlushInProgress و حالت رسید با ErrReceiptFlushInProgress رد می‌شود. دستهٔ ناموفق قدیمی پیش از رویدادهای جدید بازمی‌گردد، با رعایت سیاست حذف بافر حلقوی. تأیید کل دسته در حالت قدیمی تغییر نکرده است.

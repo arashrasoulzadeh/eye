@@ -46,10 +46,10 @@ func TestRingBufferEvictsOldestAtCapacity(t *testing.T) {
 	c.mu.Unlock()
 
 	// Oldest two (i=0,1) should have been evicted; remaining should be 2,3,4 in order.
-	if fv, ok := first.(int); !ok || fv != 2 {
+	if fv, ok := first.(json.Number); !ok || fv != "2" {
 		t.Fatalf("oldest remaining payload.i = %v, want 2", first)
 	}
-	if lv, ok := last.(int); !ok || lv != 4 {
+	if lv, ok := last.(json.Number); !ok || lv != "4" {
 		t.Fatalf("newest payload.i = %v, want 4", last)
 	}
 }
