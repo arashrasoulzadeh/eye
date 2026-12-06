@@ -71,3 +71,7 @@ The built-in HTTP transport rejects redirects for credentialed session, admissio
 ### Durable automatic replay
 
 Call `val replay = client.startAutoReplay(5000)` to deliver persisted events immediately and retry on a private worker. Close `replay` to stop future attempts, or close the client to stop replay and release the queue. Close can wait for an active blocking request; perform shutdown off the UI thread. The app manages foreground lifecycle; this is not WorkManager or a guarantee of execution while suspended. One process owns each queue.
+
+Both in-memory delivery modes snapshot nested JSON payloads and dimensions at Track time before modifying the buffer. Subsequent caller mutations cannot change the queued event. The existing flush lock and legacy whole-batch acknowledgement behavior remain unchanged.
+
+در هر دو حالت حافظه‌ای، داده و ابعاد تودرتوی JSON هنگام Track و پیش از تغییر بافر ثابت می‌شوند. تغییر بعدی ورودی فراخواننده محتوای صف را تغییر نمی‌دهد. قفل تخلیه و تأیید کل دسته در حالت قدیمی تغییر نکرده‌اند.

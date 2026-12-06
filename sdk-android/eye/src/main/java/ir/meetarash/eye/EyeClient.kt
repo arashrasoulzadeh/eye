@@ -75,7 +75,7 @@ class EyeClient(context: Context, private val options: EyeOptions) {
                 .put("session_id", sid).put("event_name", name)
                 .put("client_ts", System.currentTimeMillis())
                 .put("payload", payload ?: JSONObject()).put("dims", eventDims)
-            val snapshot = if (options.receiptAwareFlush) JSONObject(event.toString()) else event
+            val snapshot = snapshotEvent(event)
             if (buffer.size >= options.maxBufferSize) buffer.removeFirst()
             buffer.addLast(snapshot)
             options.batchSize > 0 && buffer.size >= options.batchSize && !flushActive
