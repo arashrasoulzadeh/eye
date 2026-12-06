@@ -247,19 +247,9 @@ public final class DurableEyeClient {
     }
 
     private func observe(_ response: Response) throws {
-        guard Self.transient.contains(response.status), let raw = response.retryAfter?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return }
+        guard Self.transient.contains(response.status) else { return }
         let now = nowMs()
-        var deadline: Int64 = 0
-        if raw.utf8.allSatisfy({ (48...57).contains($0) }) {
-            deadline = now + min(Int64(raw) ?? 86400, 86400) * 1000
-        } else {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = TimeZone(secondsFromGMT: 0)
-            formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
-            formatter.isLenient = false
-            if let date = formatter.date(from: raw) { deadline = Int64(date.timeIntervalSince1970 * 1000) }
-        }
+        let deadline = receiptRetryAfterDeadline(response.retryAfter, now: now)
         if deadline > now && deadline > state.notBeforeMs {
             var next = state
             next.notBeforeMs = deadline
