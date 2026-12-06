@@ -14,6 +14,9 @@ import (
 const receiptChunkSize = 100
 const receiptBodyLimit = 64 << 10
 
+// ErrFlushInProgress indicates another legacy flush owns admission.
+var ErrFlushInProgress = errors.New("eyesdk: flush already in progress")
+
 // ErrReceiptFlushInProgress indicates another receipt-aware flush owns admission.
 var ErrReceiptFlushInProgress = errors.New("eyesdk: receipt-aware flush already in progress")
 

@@ -68,7 +68,7 @@ type Client struct {
 	http *http.Client
 
 	mu        sync.Mutex
-	// Receipt-aware flushes must not overlap. The advisory deadline is protected by mu.
+	// In-memory flushes must not overlap. The advisory deadline is protected by mu.
 	receiptFlushMu sync.Mutex
 	receiptNotBefore time.Time
 	buffer    []Event
@@ -275,17 +275,15 @@ func (c *Client) Track(name string, payload, dims map[string]any) error {
 		Payload:   payload,
 		Dims:      c.withIdentity(dims),
 	}
-	if c.opts.ReceiptAwareFlush {
-		// JSON marshaling may invoke user code. Avoid holding the client lock
-		// during normalization; the event's identity is already captured.
-		c.mu.Unlock()
-		var err error
-		ev.Payload, err = snapshotReceiptMap(ev.Payload)
-		if err != nil { return fmt.Errorf("eyesdk: invalid receipt event payload: %w", err) }
-		ev.Dims, err = snapshotReceiptMap(ev.Dims)
-		if err != nil { return fmt.Errorf("eyesdk: invalid receipt event dimensions: %w", err) }
-		c.mu.Lock()
-	}
+	// JSON marshaling may invoke user code. Normalize outside the client lock
+	// in both delivery modes; the event identity is already captured.
+	c.mu.Unlock()
+	var err error
+	ev.Payload, err = snapshotReceiptMap(ev.Payload)
+	if err != nil { return fmt.Errorf("eyesdk: invalid event payload: %w", err) }
+	ev.Dims, err = snapshotReceiptMap(ev.Dims)
+	if err != nil { return fmt.Errorf("eyesdk: invalid event dimensions: %w", err) }
+	c.mu.Lock()
 	if len(c.buffer) >= c.opts.MaxBufferSize {
 		c.buffer = c.buffer[1:]
 	}
@@ -296,19 +294,13 @@ func (c *Client) Track(name string, payload, dims map[string]any) error {
 	}
 	c.mu.Unlock()
 
-	if shouldFlush {
-		if c.opts.ReceiptAwareFlush {
-			// Reserve before launching: high-rate Track calls cannot accumulate
-			// goroutines waiting to flush while a request is in flight.
-			if c.receiptFlushMu.TryLock() {
-				go func() {
-					defer c.receiptFlushMu.Unlock()
-					_ = c.flush(context.Background())
-				}()
-			}
-		} else {
-			go func() { _ = c.Flush(context.Background()) }()
-		}
+	if shouldFlush && c.receiptFlushMu.TryLock() {
+		// Reserve before launching so high-rate Track calls cannot accumulate
+		// goroutines or detach newer events during an active admission.
+		go func() {
+			defer c.receiptFlushMu.Unlock()
+			_ = c.flush(context.Background())
+		}()
 	}
 	return nil
 }
@@ -316,11 +308,12 @@ func (c *Client) Track(name string, payload, dims map[string]any) error {
 // Flush POSTs all currently-buffered events to /ingest and clears the
 // buffer on success. A no-op when the buffer is empty.
 func (c *Client) Flush(ctx context.Context) error {
-	if c.opts.ReceiptAwareFlush {
-		if err := ctx.Err(); err != nil { return err }
-		if !c.receiptFlushMu.TryLock() { return ErrReceiptFlushInProgress }
-		defer c.receiptFlushMu.Unlock()
+	if err := ctx.Err(); err != nil { return err }
+	if !c.receiptFlushMu.TryLock() {
+		if c.opts.ReceiptAwareFlush { return ErrReceiptFlushInProgress }
+		return ErrFlushInProgress
 	}
+	defer c.receiptFlushMu.Unlock()
 	return c.flush(ctx)
 }
 
@@ -402,11 +395,9 @@ func (c *Client) PeekBuffer() []Event {
 	defer c.mu.Unlock()
 	out := make([]Event, len(c.buffer))
 	copy(out, c.buffer)
-	if c.opts.ReceiptAwareFlush {
-		for i := range out {
-			out[i].Payload = cloneReceiptMap(out[i].Payload)
-			out[i].Dims = cloneReceiptMap(out[i].Dims)
-		}
+	for i := range out {
+		out[i].Payload = cloneReceiptMap(out[i].Payload)
+		out[i].Dims = cloneReceiptMap(out[i].Dims)
 	}
 	return out
 }
