@@ -84,6 +84,7 @@ public final class EyeClient {
         public var endpoint: String
         public var apiKey: String
         public var tenantId: String
+        /// Namespace for endpoint- and tenant-scoped session caching.
         public var storageKey: String = "eye_session_id"
         public var maxBufferSize: Int = 1000
         public var batchSize: Int = 20
@@ -99,6 +100,7 @@ public final class EyeClient {
 
     private let opts: Options
     private let store: KeyValueStore
+    private let sessionStorageKey: String
     private let transportSession: EyeNoRedirectSession
     private var session: URLSession { transportSession.session }
     private let queue = DispatchQueue(label: "eyesdk.client")
@@ -113,7 +115,12 @@ public final class EyeClient {
         self.opts = options
         self.store = store
         self.transportSession = EyeNoRedirectSession(urlSession)
-        self.sessionId = store.string(forKey: options.storageKey)
+        // Length-independent encoding prevents collisions between namespaces,
+        // endpoints and tenants. API key rotation does not change ownership.
+        let scope = [options.storageKey, options.endpoint, options.tenantId]
+            .map { Data($0.utf8).base64EncodedString() }.joined(separator: ":")
+        self.sessionStorageKey = "eye:session:v2:" + scope
+        self.sessionId = store.string(forKey: self.sessionStorageKey)
 
         if options.flushIntervalSeconds > 0 {
             let t = Timer(timeInterval: options.flushIntervalSeconds, repeats: true) { [weak self] _ in
@@ -179,7 +186,7 @@ public final class EyeClient {
                 return
             }
             self.queue.sync { self.sessionId = decoded.ID }
-            self.store.set(decoded.ID, forKey: self.opts.storageKey)
+            self.store.set(decoded.ID, forKey: self.sessionStorageKey)
             completion(.success(decoded.ID))
         }.resume()
     }
@@ -187,7 +194,7 @@ public final class EyeClient {
     /// Lets a caller seed/restore a session id directly.
     public func setSessionId(_ id: String) {
         queue.sync { sessionId = id }
-        store.set(id, forKey: opts.storageKey)
+        store.set(id, forKey: sessionStorageKey)
     }
 
     /// Buffers an event; evicts the oldest event once `maxBufferSize` is
