@@ -2,6 +2,8 @@ package metrics
 
 import (
 	"testing"
+	"sync"
+	dto "github.com/prometheus/client_model/go"
 
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -64,4 +66,40 @@ func TestInit(t *testing.T) {
 	IngestReceiptCleanupErrors.Inc()
 	IngestReceiptCleanupSaturated.Inc()
 	IngestSampleRate.Set(0.5)
+}
+
+func TestHTTPRequestCountersExposeLiveValues(t *testing.T) {
+	beforeTotal,beforeErrors:=HTTPRequestSnapshot()
+	RecordHTTPRequest(200)
+	RecordHTTPRequest(503)
+	total,errors:=HTTPRequestSnapshot()
+	if total-beforeTotal!=2||errors-beforeErrors!=1{t.Fatalf("unexpected snapshot: %d %d",total,errors)}
+	for _,tc:=range []struct{ metric prometheus.Metric; want int64 }{
+		{HTTPRequestsTotal,total},{HTTPErrorsTotal,errors},
+	}{
+		var result dto.Metric
+		if err:=tc.metric.Write(&result);err!=nil{t.Fatal(err)}
+		if result.Counter==nil||result.GetCounter().GetValue()!=float64(tc.want){
+			t.Fatalf("live counter=%v want %d",result.Counter,tc.want)
+		}
+	}
+}
+
+func TestHTTPRequestSnapshotConcurrent(t *testing.T){
+	beforeTotal,beforeErrors:=HTTPRequestSnapshot()
+	var wg sync.WaitGroup
+	for i:=0;i<8;i++{
+		wg.Add(1)
+		go func(){
+			defer wg.Done()
+			for j:=0;j<1000;j++{RecordHTTPRequest(503);RecordHTTPRequest(200)}
+		}()
+	}
+	for i:=0;i<10000;i++{
+		total,errors:=HTTPRequestSnapshot()
+		if errors>total||errors<0||total<beforeTotal||errors<beforeErrors{t.Errorf("incoherent snapshot: %d %d",total,errors);break}
+	}
+	wg.Wait()
+	total,errors:=HTTPRequestSnapshot()
+	if total-beforeTotal!=16000||errors-beforeErrors!=8000{t.Fatalf("lost counts: %d %d",total-beforeTotal,errors-beforeErrors)}
 }
