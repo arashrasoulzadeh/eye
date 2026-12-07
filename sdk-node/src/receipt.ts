@@ -63,28 +63,42 @@ export async function confirmedReceiptIDs(endpoint: string, apiKey: string, fetc
 
   try {
     let response: Response | undefined;
+    const checkActive = () => {
+      if (controller.signal.aborted) throw new Error("receipt chunk deadline exceeded");
+    };
     try {
       response = await post("/ingest", admission);
+    } catch {
+      // Admission transport errors are ambiguous.
+    }
+    if (response) {
+      // Remember observed backpressure even when a custom transport returns late.
       observeHint(response, onHint);
+      if (controller.signal.aborted) cancelBody(response);
+      checkActive();
       if (response.status === 200) {
-        const counts = await readJSON(response) as { accepted?: unknown; rejected?: unknown } | null;
+        let counts: { accepted?: unknown; rejected?: unknown } | null | undefined;
+        try { counts = await readJSON(response) as typeof counts; }
+        catch { /* malformed success requires receipt reconciliation */ }
+        checkActive();
         if (counts?.accepted === events.length && counts?.rejected === 0) return ids;
       }
-    } catch {
-      // Admission transport errors or malformed success responses are ambiguous.
     }
     if (response && response.status !== 200) {
       cancelBody(response);
       if (!transient.has(response.status)) throw new Error("ingest failed: HTTP " + response.status);
     }
-    if (controller.signal.aborted) throw new Error("receipt chunk deadline exceeded");
+    checkActive();
     const result = await post("/ingest/receipts", lookup);
     observeHint(result, onHint);
+    if (controller.signal.aborted) cancelBody(result);
+    checkActive();
     if (result.status !== 200) {
       cancelBody(result);
       throw new Error("receipt lookup failed: HTTP " + result.status);
     }
     const body = await readJSON(result) as { admitted_event_ids?: unknown } | null;
+    checkActive();
     if (!Array.isArray(body?.admitted_event_ids)) throw new Error("invalid receipt lookup response");
     const confirmed = new Set<string>();
     for (const id of body.admitted_event_ids) {
