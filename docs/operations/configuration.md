@@ -37,6 +37,8 @@ ADMIN_KEY, API_KEY_SALT and DATABASE_URL support the _FILE suffix.
 An explicitly configured secret-file path that is unreadable or empty causes configuration loading to fail, rather than silently using an environment fallback or development default. Verify tenant isolation and the database role before enabling RLS.
 
 
+Raw-event retention (`RETENTION_HOURS` and `PUT /settings`) is bounded to 2,562,047 whole hours to prevent duration overflow. A zero environment value retains the default 720 hours; a zero value in a settings update leaves the current value unchanged. Negative or oversized values are rejected. An invalid stored retention interval or a failed settings read pauses raw-event deletion until valid settings are available; it does not fall back to a potentially shorter window. Check retention-job warnings and correct the setting before relying on cleanup. Receipt retention remains independent.
+
 ### Optional session metadata suppression
 
 | Environment variable | Helm `server` value | Default |
