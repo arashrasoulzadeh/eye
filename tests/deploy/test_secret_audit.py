@@ -3,6 +3,7 @@ import io
 import json
 from pathlib import Path
 import tempfile
+import subprocess
 import unittest
 from contextlib import redirect_stdout
 
@@ -57,6 +58,36 @@ class SecretAuditTest(unittest.TestCase):
                 report.write_text(value)
                 with self.assertRaises((ValueError, KeyError)):
                     MODULE.summarize(report, "history")
+
+    def test_tracked_tree_uses_exact_blob_bytes_not_archive_attributes(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work) / "repo"
+            root.mkdir()
+            output = Path(work) / "tree"
+            output.mkdir()
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(root), *args], stderr=subprocess.DEVNULL)
+            git("init", "-q")
+            git("config", "user.name", "Fixture")
+            git("config", "user.email", "fixture@example.invalid")
+            (root / ".gitattributes").write_text("hidden.txt export-ignore\nversion.txt export-subst\n")
+            (root / "hidden.txt").write_bytes(b"committed fixture")
+            (root / "version.txt").write_bytes(b"$Format:%H$\n")
+            (root / "nested").mkdir()
+            (root / "nested" / "data file").write_bytes(b"binary\x00fixture")
+            (root / "link").symlink_to("hidden.txt")
+            git("add", ".")
+            git("commit", "-qm", "fixture")
+            (root / "hidden.txt").write_bytes(b"uncommitted change")
+            (root / "local-only").write_bytes(b"untracked fixture")
+            MODULE.materialize_tracked_tree(root, output)
+            self.assertEqual((output / "hidden.txt").read_bytes(), b"committed fixture")
+            self.assertEqual((output / "version.txt").read_bytes(), b"$Format:%H$\n")
+            self.assertEqual((output / "nested" / "data file").read_bytes(), b"binary\x00fixture")
+            self.assertEqual((output / "link").read_bytes(), b"hidden.txt")
+            self.assertFalse((output / "link").is_symlink())
+            self.assertFalse((output / "local-only").exists())
+            self.assertFalse((output / ".git").exists())
 
     def test_empty_report_returns_zero(self):
         with tempfile.TemporaryDirectory() as work:

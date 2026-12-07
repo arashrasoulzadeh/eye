@@ -240,3 +240,7 @@ This completes the cross-SDK receipt behavior review and alignment checklist, no
 ### Encrypted TimescaleDB restore fixture
 
 PostgreSQL Restore Drill exercises both legacy restore and the combined exported-snapshot/age-encrypted reconciliation path with a real TimescaleDB hypertable and matching extension version. Synthetic pending events, receipts, quota ownership and materialized monthly usage are included in totals and representative fingerprints. Source changes after backup must not change restored values. The test verifies disposable database cleanup and allowlisted timing summary. This is a local CI fixture, not evidence of independent storage or production RTO/RPO.
+
+### Exact tracked-tree secret audit
+
+The repository audit reads committed HEAD blob bytes directly, rather than a Git archive that may omit or substitute files through attributes. It excludes untracked local files, does not follow symlinks, and fails closed on unsupported nested repositories. Weekly scheduled runs additionally scan all fetched refs; PR and push checks retain reachable HEAD history coverage. A successful scan covers detectable patterns in the inspected scope, not every possible credential or deployed secret. Verify actual scheduled-run evidence separately.

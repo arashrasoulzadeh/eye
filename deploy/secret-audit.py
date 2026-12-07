@@ -2,6 +2,7 @@
 """Scan the checked-out Git tree and reachable history without publishing secrets."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -72,6 +73,36 @@ def scan(scanner, scope, path, work, extra=()):
     return count
 
 
+def materialize_tracked_tree(root, tree):
+    """Scan exact committed bytes; do not honor archive export attributes."""
+    git = ["git", "--no-replace-objects", "-C", str(root)]
+    listing = subprocess.check_output(
+        [*git, "ls-tree", "-rz", "--full-tree", "HEAD"],
+        stderr=subprocess.DEVNULL, timeout=30,
+    )
+    for record in listing.split(b"\0"):
+        if not record:
+            continue
+        metadata, raw_path = record.split(b"\t", 1)
+        mode, kind, oid = metadata.split()
+        if kind != b"blob" or mode not in (b"100644", b"100755", b"120000"):
+            raise RuntimeError("unsupported tracked tree entry; audit nested repositories separately")
+        if not re.fullmatch(rb"[0-9a-f]{40,64}", oid):
+            raise RuntimeError("invalid Git object identity")
+        parts = os.fsdecode(raw_path).split("/")
+        if any(part in ("", ".", "..", ".git") for part in parts):
+            raise RuntimeError("unsafe tracked path")
+        target = tree.joinpath(*parts)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # Symlink blobs are scanned as ordinary files containing their target;
+        # never follow links into the working tree or outside this directory.
+        with target.open("xb") as stream:
+            subprocess.run(
+                [*git, "cat-file", "blob", oid.decode("ascii")],
+                stdout=stream, stderr=subprocess.DEVNULL, check=True, timeout=30,
+            )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--scanner", default="gitleaks")
@@ -94,14 +125,7 @@ def main():
         (work / "empty.ignore").touch()
         tree = work / "tree"
         tree.mkdir()
-        # Git archive excludes untracked working-directory credentials.
-        with subprocess.Popen(["git", "-C", str(root), "archive", "HEAD"],
-                              stdout=subprocess.PIPE) as archive:
-            subprocess.run(["tar", "-xf", "-", "-C", str(tree)],
-                           stdin=archive.stdout, check=True)
-            archive.stdout.close()
-            if archive.wait():
-                raise RuntimeError("could not archive tracked tree")
+        materialize_tracked_tree(root, tree)
         count = scan(args.scanner, "tree", tree, work)
         count += scan(args.scanner, "history", root, work,
                       ("--log-opts=" + ("--all" if args.all_refs else "HEAD"),))
