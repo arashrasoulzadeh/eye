@@ -20,7 +20,7 @@ class RestoreDrillSafety(unittest.TestCase):
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
         stub = """#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
 from urllib.parse import urlsplit
 name = Path(sys.argv[0]).name
@@ -28,6 +28,8 @@ with open(os.environ["DRILL_TEST_LOG"],"a") as out:
     out.write(json.dumps([name,*sys.argv[1:]])+"\\n")
 if name=="createdb" and os.getenv("FAIL_CREATE"):
     sys.exit(1)
+if name=="pg_restore" and os.getenv("SLOW_RESTORE"):
+    time.sleep(2.2)
 if name=="pg_restore" and os.getenv("FAIL_RESTORE"):
     sys.exit(1)
 if name=="psql":
@@ -46,7 +48,8 @@ if name=="psql":
         self.env = dict(os.environ, PATH=str(bin_dir)+os.pathsep+os.environ["PATH"],
                         DRILL_DATABASE_URL="postgresql://drill:example@isolated.test/postgres?sslmode=require",
                         BACKUP_FILE=str(self.dump), DRILL_TEST_LOG=str(self.log),
-                        DRILL_REQUIRE_ENCRYPTION="false", DRILL_REQUIRE_RECONCILIATION="false", DRILL_AGE_IDENTITY_FILE="")
+                        DRILL_REQUIRE_ENCRYPTION="false", DRILL_REQUIRE_RECONCILIATION="false", DRILL_AGE_IDENTITY_FILE="",
+                        DRILL_MAX_RESTORE_SECONDS="")
     def checksum(self, digest=None):
         value = digest or hashlib.sha256(self.dump.read_bytes()).hexdigest()
         Path(str(self.dump)+".sha256").write_text(value+"  /old/backup/location/eye.dump\n")
@@ -105,6 +108,29 @@ if name=="psql":
         self.assertNotIn("--clean",commands[2])
         self.assertIn("restore_elapsed_seconds=",result.stdout)
         self.assertNotIn("example@",result.stdout)
+    def test_invalid_restore_budget_fails_before_database_access(self):
+        self.checksum()
+        for value in ("0", "-1", "01", "3601", "999999999999999999999", "abc", "1+1"):
+            with self.subTest(value=value):
+                self.assertNotEqual(self.run_drill(DRILL_MAX_RESTORE_SECONDS=value).returncode, 0)
+        self.assertEqual(self.commands(), [])
+
+    def test_restore_budget_exceeded_fails_and_cleans_up(self):
+        self.checksum()
+        result = self.run_drill(DRILL_MAX_RESTORE_SECONDS="1", SLOW_RESTORE="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("restore_elapsed_seconds=", result.stdout)
+        self.assertNotIn("restore drill passed", result.stdout)
+        commands = self.commands()
+        self.assertEqual(commands[-1][0], "dropdb")
+        self.assertEqual(commands[0][-1], commands[-1][-1])
+
+    def test_valid_restore_budget_allows_success(self):
+        self.checksum()
+        result = self.run_drill(DRILL_MAX_RESTORE_SECONDS="3600")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("restore drill passed", result.stdout)
+
     def test_no_drop_if_creation_failed(self):
         self.checksum()
         self.assertNotEqual(self.run_drill(FAIL_CREATE="1").returncode,0)

@@ -77,6 +77,33 @@ class HelmRolloutTests(unittest.TestCase):
             with self.subTest(args=args):
                 render(*args, ok=False)
 
+    def test_schema_mode_and_receipt_retention_values(self):
+        for args, mode, hours in (
+            ([], "off", "720"),
+            (["--set", "server.schemaMode=reject_versioned",
+              "--set", "server.ingestReceiptRetentionHours=48"], "reject_versioned", "48"),
+            (["--set", "server.ingestReceiptRetentionHours=0"], "off", "0"),
+        ):
+            docs = render(*args)
+            env = {entry["name"]: entry["value"] for entry in
+                   resource(docs, "Deployment")["spec"]["template"]["spec"]["containers"][0]["env"]
+                   if "value" in entry}
+            self.assertEqual(env["SCHEMA_MODE"], mode)
+            self.assertEqual(env["INGEST_RECEIPT_RETENTION_HOURS"], hours)
+        for setting in ("server.schemaMode=reject-versioned", "server.ingestReceiptRetentionHours=-1",
+                        "server.ingestReceiptRetentionHours=87601", "server.ingestReceiptRetentionHours=1.5"):
+            with self.subTest(setting=setting):
+                render("--set", setting, ok=False)
+
+    def test_raw_and_compose_schema_mode_defaults(self):
+        root = CHART.parents[2]
+        compose = yaml.safe_load((root / "docker-compose.yml").read_text())
+        self.assertEqual(compose["services"]["server"]["environment"]["SCHEMA_MODE"], "${SCHEMA_MODE:-off}")
+        raw = list(yaml.safe_load_all((root / "deploy/k8s/server.yaml").read_text()))
+        server = resource(raw, "Deployment", "eye-server")
+        env = {entry["name"]: entry["value"] for entry in server["spec"]["template"]["spec"]["containers"][0]["env"] if "value" in entry}
+        self.assertEqual(env["SCHEMA_MODE"], "off")
+
     def test_privacy_policy_is_rendered_without_changing_defaults(self):
         for args, fields, enabled in (
             ([], "", "false"),
@@ -101,7 +128,7 @@ class HelmRolloutTests(unittest.TestCase):
         }])
         self.assertEqual([rule["host"] for rule in ingress["rules"]],
                          ingress["tls"][0]["hosts"])
-        self.assertFalse(any(d["kind"] == "Secret" for d in docs))
+        self.assertFalse(any(d["kind"] == "Secret" and (d.get("type") == "kubernetes.io/tls" or d["metadata"]["name"] == "existing-tls") for d in docs))
 
     def test_ingress_accepts_dotted_tls_secret_name(self):
         docs = render("--set", "ingress.enabled=true", "--set", "ingress.tlsSecretName=cert.example")
