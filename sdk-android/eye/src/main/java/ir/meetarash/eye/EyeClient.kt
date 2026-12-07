@@ -26,9 +26,7 @@ class EyeClient(context: Context, private val options: EyeOptions) {
     private val lock = Any()
     private val buffer = ArrayDeque<JSONObject>()
     private var identity = JSONObject()
-    private val sessionKey = if (options.receiptAwareFlush)
-        "receipt:" + JSONObject().put("endpoint", options.endpoint.trimEnd('/')).put("tenant", options.tenantId).toString()
-        else "${options.tenantId}:session"
+    private val sessionKey = memorySessionKey(options)
     private var sessionId: String? = prefs.getString(sessionKey, null)
     private var flushActive = false
     private val receiptCooldown = ReceiptCooldown()
