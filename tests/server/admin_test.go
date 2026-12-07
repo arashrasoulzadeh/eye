@@ -2,6 +2,7 @@ package test
 
 import (
 	"testing"
+	"github.com/arashrasoulzadeh/eye/internal/model"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -79,4 +80,35 @@ func TestAdminRegisterSchema(t *testing.T) {
 
 	list, err := as.ListSchemas(tn.ID)
 	if err != nil || len(list) != 2 { t.Fatalf("expected 2 registered schema versions, got %d (%v)", len(list), err) }
+}
+
+func TestSchemaRegistrationValidatesDefinitionAndAllocatesAboveHistoricalVersions(t *testing.T) {
+	db,err:=gorm.Open(sqlite.Open(":memory:"),&gorm.Config{})
+	if err!=nil{t.Fatal(err)}
+	pool,err:=db.DB()
+	if err!=nil{t.Fatal(err)}
+	defer pool.Close()
+	r:=repository.New(db)
+	if err:=r.Migrate();err!=nil{t.Fatal(err)}
+	as:=&service.AdminService{Repo:r,Salt:"test-salt"}
+	tenant,err:=as.CreateTenant("schema-tenant","synthetic-key")
+	if err!=nil{t.Fatal(err)}
+	for _,tc:=range []struct{tenant,name,definition string}{
+		{"missing","click",`{"type":"object"}`},
+		{tenant.ID,"  ",`{"type":"object"}`},
+		{tenant.ID,"click","invalid"},
+		{tenant.ID,"click","null"},
+		{tenant.ID,"click",`{"required":"wrong"}`},
+	}{
+		if _,err:=as.RegisterSchema(tc.tenant,tc.name,tc.definition);err==nil{t.Fatal("invalid registration accepted")}
+	}
+	var count int64
+	if err:=db.Model(&model.Schema{}).Count(&count).Error;err!=nil||count!=0{t.Fatalf("invalid rows=%d err=%v",count,err)}
+	if err:=db.Create(&model.Schema{ID:"historical",TenantID:tenant.ID,Name:"click",Version:4,Definition:`{"type":"object"}`}).Error;err!=nil{t.Fatal(err)}
+	next,err:=as.RegisterSchema(tenant.ID,"click",`{"type":"object","future_keyword":true}`)
+	if err!=nil||next.Version!=5{t.Fatalf("next version=%v error=%v",next,err)}
+	other,err:=as.CreateTenant("other-schema-tenant","other-synthetic-key")
+	if err!=nil{t.Fatal(err)}
+	independent,err:=as.RegisterSchema(other.ID,"click",`{"type":"object"}`)
+	if err!=nil||independent.Version!=1{t.Fatalf("foreign registration=%v error=%v",independent,err)}
 }
