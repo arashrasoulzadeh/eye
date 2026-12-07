@@ -136,6 +136,13 @@ func Load() (*Config, error) {
 	if err := viper.Unmarshal(c); err != nil {
 		return nil, err
 	}
+	c.SchemaMode = strings.ToLower(strings.TrimSpace(c.SchemaMode))
+	if c.SchemaMode == "" { c.SchemaMode = "off" }
+	switch c.SchemaMode {
+	case "off", "warn", "reject", "reject_versioned":
+	default:
+		return nil, fmt.Errorf("schema_mode must be off, warn, reject or reject_versioned")
+	}
 	c.DBMigrationMode = strings.ToLower(strings.TrimSpace(c.DBMigrationMode))
 	switch c.DBMigrationMode {
 	case "startup", "only", "external":
