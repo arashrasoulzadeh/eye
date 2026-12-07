@@ -60,5 +60,24 @@ class ClientTests(unittest.TestCase):
     client.close()
 
 
+  def test_session_metadata_opt_out_in_both_modes(self):
+    from unittest.mock import patch
+    for receipt in (False, True):
+      for enabled in (False, True):
+        with self.subTest(receipt=receipt, enabled=enabled), tempfile.TemporaryDirectory() as root:
+          client = EyeClient("https://eye.test", "key", "tenant", str(Path(root) / "queue.db"),
+                             receipt_aware_flush=receipt, collect_device_info=enabled)
+          try:
+            def send(req):
+              self.assertEqual(json.loads(req.data), {"tenant_id": "tenant", "device": {"runtime": "python"} if enabled else {}})
+              return Response(b'{"ID":"s1"}')
+            with patch("eye.client._open_request", side_effect=send) as request:
+              self.assertEqual(client.ensure_session(), "s1")
+              self.assertEqual(client.ensure_session(), "s1")
+              self.assertEqual(request.call_count, 1)
+          finally:
+            client.close()
+
+
 if __name__ == "__main__":
     unittest.main()
