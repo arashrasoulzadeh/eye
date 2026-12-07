@@ -325,3 +325,11 @@ func TestQueryStreamRejectsMalformedResumeMetadata(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryStreamRejectsOversizedPageBeforeRead(t *testing.T) {
+	server:=&service.QueryStreamServer{}
+	for _,size:=range []int32{1001,2147483647,-1}{
+		stream:=&queryMutationStream{ctx:context.Background(),onSend:func(*eyev1.QueryStreamResponse)error{t.Fatal("unexpected response");return nil}}
+		if err:=server.QueryStream(&eyev1.QueryStreamRequest{PageSize:size},stream);status.Code(err)!=codes.InvalidArgument{t.Fatalf("page size=%d error=%v",size,err)}
+	}
+}

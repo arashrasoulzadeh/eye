@@ -151,3 +151,23 @@ func TestFreshSessionQueryBypassesCachedHistoryAfterErasure(t *testing.T) {
 	if w := read("?tenant_id=t1&fresh=true"); w.Code != http.StatusBadRequest { t.Fatalf("unscoped fresh read status: %d",w.Code) }
 	if w := read(scope+"&fresh=true&limit=501"); w.Code != http.StatusBadRequest { t.Fatalf("unbounded fresh read status: %d",w.Code) }
 }
+
+func TestQueryHandlerRejectsInvalidOrUnboundedParametersBeforeRead(t *testing.T) {
+	h:=&handler.QueryHandler{} // invalid input must never reach the database
+	for _,query:=range []string{"limit=1001","limit=-1","limit=0","limit=invalid","limit=999999999999999999999999","offset=-1","offset=invalid","from_ts=bad","to_ts=bad","from_ts=2&to_ts=1","limit=1&limit=2"}{
+		t.Run(query,func(t *testing.T){
+			w:=httptest.NewRecorder()
+			h.ServeHTTP(w,httptest.NewRequest(http.MethodGet,"/query?"+query,nil))
+			if w.Code!=http.StatusBadRequest{t.Fatalf("status=%d",w.Code)}
+		})
+	}
+}
+
+func TestQueryHandlerAcceptsMaximumPage(t *testing.T) {
+	db:=newQueryTestDB(t)
+	h:=&handler.QueryHandler{Svc:&service.QueryService{DB:db}}
+	w:=httptest.NewRecorder()
+	h.ServeHTTP(w,httptest.NewRequest(http.MethodGet,"/query?limit=1000&offset=0&page=true",nil))
+	var page struct{Limit int}
+	if w.Code!=200||json.Unmarshal(w.Body.Bytes(),&page)!=nil||page.Limit!=1000{t.Fatalf("status=%d body=%s",w.Code,w.Body.String())}
+}
