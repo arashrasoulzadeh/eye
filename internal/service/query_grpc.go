@@ -37,6 +37,8 @@ func (s *QueryStreamServer) LiveCounters(req *eyev1.LiveCountersRequest, stream 
 // Query resume metadata uses an exclusive (client_ts, event_id) checkpoint.
 // The binary metadata key preserves arbitrary event IDs on the wire. The
 // acknowledgement lets clients reject an old replica that ignores metadata.
+const MaxQueryPageSize = 1000
+
 const (
 	QueryResumeTimestampKey = "eye-query-after-client-ts"
 	QueryResumeEventIDKey = "eye-query-after-event-id-bin"
@@ -46,11 +48,18 @@ const (
 
 func (s *QueryStreamServer) QueryStream(req *eyev1.QueryStreamRequest, stream eyev1.Collector_QueryStreamServer) error {
 	pageSize := int(req.GetPageSize())
+	if pageSize < 0 || pageSize > MaxQueryPageSize {
+		return status.Error(codes.InvalidArgument, "page size must be between 0 and 1000")
+	}
 	if pageSize <= 0 {
 		pageSize = s.PageSize
 	}
 	if pageSize <= 0 {
 		pageSize = 100
+	}
+
+	if pageSize > MaxQueryPageSize {
+		pageSize = MaxQueryPageSize
 	}
 
 	filter := EventFilter{
