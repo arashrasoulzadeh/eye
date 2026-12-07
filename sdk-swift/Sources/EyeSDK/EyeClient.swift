@@ -109,6 +109,7 @@ public final class EyeClient {
     private var flushActive = false
     private var receiptNotBefore: Int64 = 0
     private var sessionId: String?
+    private var sessionWaiters: [(Result<String, Error>) -> Void] = []
     private var timer: Timer?
 
     public init(options: Options, store: KeyValueStore = UserDefaultsStore(), urlSession: URLSession = .shared) {
@@ -159,12 +160,19 @@ public final class EyeClient {
     /// the id in the configured store (UserDefaults by default), matching
     /// web-sdk's localStorage persistence.
     public func ensureSession(completion: @escaping (Result<String, Error>) -> Void) {
-        if let sid = queue.sync(execute: { sessionId }) {
+        let state: (cached: String?, start: Bool) = queue.sync {
+            if let sid = sessionId { return (sid, false) }
+            let start = sessionWaiters.isEmpty
+            sessionWaiters.append(completion)
+            return (nil, start)
+        }
+        if let sid = state.cached {
             completion(.success(sid))
             return
         }
+        guard state.start else { return }
         guard let url = URL(string: opts.endpoint + "/sessions") else {
-            completion(.failure(EyeError.invalidResponse))
+            finishSessionCreation(.failure(EyeError.invalidResponse))
             return
         }
         var req = URLRequest(url: url)
@@ -173,28 +181,43 @@ public final class EyeClient {
         req.setValue(opts.apiKey, forHTTPHeaderField: "x-api-key")
         req.httpBody = try? JSONEncoder().encode(["tenant_id": opts.tenantId])
 
-        session.dataTask(with: req) { [weak self] data, resp, err in
-            guard let self = self else { return }
-            if let err = err { completion(.failure(err)); return }
+        session.dataTask(with: req) { [self] data, resp, err in
+            if let err = err { finishSessionCreation(.failure(err)); return }
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode), let data = data else {
-                completion(.failure(EyeError.invalidResponse))
+                finishSessionCreation(.failure(EyeError.invalidResponse))
                 return
             }
             struct SessionResp: Decodable { let ID: String }
-            guard let decoded = try? JSONDecoder().decode(SessionResp.self, from: data) else {
-                completion(.failure(EyeError.invalidResponse))
+            guard let decoded = try? JSONDecoder().decode(SessionResp.self, from: data), !decoded.ID.isEmpty else {
+                finishSessionCreation(.failure(EyeError.invalidResponse))
                 return
             }
-            self.queue.sync { self.sessionId = decoded.ID }
-            self.store.set(decoded.ID, forKey: self.sessionStorageKey)
-            completion(.success(decoded.ID))
+            finishSessionCreation(.success(decoded.ID))
         }.resume()
+    }
+
+    private func finishSessionCreation(_ result: Result<String, Error>) {
+        let completed: ([(Result<String, Error>) -> Void], Result<String, Error>) = queue.sync {
+            let waiters = sessionWaiters
+            sessionWaiters = []
+            // A caller-restored session takes precedence over an in-flight
+            // network response, including a failed response.
+            if let sid = sessionId { return (waiters, .success(sid)) }
+            if case .success(let sid) = result {
+                sessionId = sid
+                store.set(sid, forKey: sessionStorageKey)
+            }
+            return (waiters, result)
+        }
+        for waiter in completed.0 { waiter(completed.1) }
     }
 
     /// Lets a caller seed/restore a session id directly.
     public func setSessionId(_ id: String) {
-        queue.sync { sessionId = id }
-        store.set(id, forKey: sessionStorageKey)
+        queue.sync {
+            sessionId = id
+            store.set(id, forKey: sessionStorageKey)
+        }
     }
 
     /// Buffers an event; evicts the oldest event once `maxBufferSize` is
