@@ -43,7 +43,7 @@ describe("EyeClient", () => {
   });
 
   it("reuses the persisted session id from storage instead of creating a new one", async () => {
-    (globalThis as any).localStorage.setItem("eye_session_id", "existing-session");
+    (globalThis as any).localStorage.setItem('eye_session_id:v2:["t1","http://api"]', "existing-session");
     const fetchMock = vi.fn();
     (globalThis as any).fetch = fetchMock;
 
@@ -68,7 +68,7 @@ describe("EyeClient", () => {
       "http://api/sessions",
       expect.objectContaining({ method: "POST" })
     );
-    expect((globalThis as any).localStorage.getItem("eye_session_id")).toBe("new-session");
+    expect((globalThis as any).localStorage.getItem('eye_session_id:v2:["t1","http://api"]')).toBe("new-session");
   });
 
   it.each([{}, null, { ID: 123 }, { session_id: "" }, { id: "   " }])("rejects malformed session response %j without caching it", async (body) => {
@@ -78,7 +78,7 @@ describe("EyeClient", () => {
       const c = new EyeClient({ tenantId: "t1", flushIntervalMs: 0 });
       await expect(c.ensureSession("http://api", "key")).rejects.toThrow(/session creation returned no id/);
       expect(c.getSessionId()).toBeNull();
-      expect(localStorage.getItem("eye_session_id")).toBeNull();
+      expect(localStorage.getItem('eye_session_id:v2:["t1","http://api"]')).toBeNull();
       expect(await c.ensureSession("http://api", "key")).toBe("valid-session");
       expect(fetchMock).toHaveBeenCalledTimes(2);
     } finally {
@@ -100,7 +100,7 @@ describe("EyeClient", () => {
   });
 
   it("forceNew discards a cached/persisted session and creates a fresh one", async () => {
-    (globalThis as any).localStorage.setItem("eye_session_id", "stale-session");
+    (globalThis as any).localStorage.setItem('eye_session_id:v2:["t1","http://api"]', "stale-session");
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ session_id: "brand-new-session" }) });
     (globalThis as any).fetch = fetchMock;
 
@@ -109,7 +109,7 @@ describe("EyeClient", () => {
 
     expect(id).toBe("brand-new-session");
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect((globalThis as any).localStorage.getItem("eye_session_id")).toBe("brand-new-session");
+    expect((globalThis as any).localStorage.getItem('eye_session_id:v2:["t1","http://api"]')).toBe("brand-new-session");
   });
 
   it("accepts the real backend's response shape ({ ID }, not { session_id })", async () => {
@@ -126,7 +126,7 @@ describe("EyeClient", () => {
     const id = await c.ensureSession("http://api", "key");
 
     expect(id).toBe("real-backend-session");
-    expect((globalThis as any).localStorage.getItem("eye_session_id")).toBe("real-backend-session");
+    expect((globalThis as any).localStorage.getItem('eye_session_id:v2:["t1","http://api"]')).toBe("real-backend-session");
   });
 
   it("flush sends buffered events and empties the buffer", async () => {
