@@ -7,6 +7,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/arashrasoulzadeh/eye/internal/model"
+	"github.com/arashrasoulzadeh/eye/internal/retentionpolicy"
 )
 
 // SettingsRepo is the persistence contract SettingsService depends on —
@@ -60,7 +61,7 @@ func (s *SettingsService) defaultRateLimit() int {
 	return 50
 }
 
-// Update validates and persists new settings. Zero/negative fields in
+// Update validates and persists new settings. Zero fields in
 // `partial` are left unchanged (not reset to zero) so a caller can update
 // just one field.
 func (s *SettingsService) Update(partial model.RuntimeSettings) (*model.RuntimeSettings, error) {
@@ -70,8 +71,8 @@ func (s *SettingsService) Update(partial model.RuntimeSettings) (*model.RuntimeS
 	}
 	next := *current
 	if partial.RetentionHours != 0 {
-		if partial.RetentionHours < 0 {
-			return nil, fmt.Errorf("retention_hours must be positive, got %d", partial.RetentionHours)
+		if _, ok := retentionpolicy.Duration(partial.RetentionHours); !ok {
+			return nil, fmt.Errorf("retention_hours must be between 1 and %d", retentionpolicy.MaxHours)
 		}
 		next.RetentionHours = partial.RetentionHours
 	}
@@ -91,14 +92,15 @@ func (s *SettingsService) Update(partial model.RuntimeSettings) (*model.RuntimeS
 
 // CurrentRetention returns the live retention window, for consumers (the
 // retention job) that need to re-check it on every tick rather than at
-// startup. Any error reading the store falls back to the default rather
-// than disabling retention entirely.
+// startup. Invalid persisted intervals and store failures pause deletion;
+// falling back to a potentially shorter default could delete retained data.
 func (s *SettingsService) CurrentRetention() time.Duration {
 	settings, err := s.Get()
-	if err != nil {
-		return time.Duration(s.defaultRetention()) * time.Hour
+	if err != nil || settings == nil {
+		return 0
 	}
-	return time.Duration(settings.RetentionHours) * time.Hour
+	duration, _ := retentionpolicy.Duration(settings.RetentionHours)
+	return duration
 }
 
 // CurrentRateLimit returns the live ingest rate limit (events/sec), for
