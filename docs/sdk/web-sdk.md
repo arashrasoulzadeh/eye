@@ -206,7 +206,7 @@ import { EyeClient, EyeClientOptions, Event } from 'eye-sdk';
 
 ## CDN automatic tracking
 
-All options below default to true. Set autoTrack to false to disable all tracking. Copied text and search queries can contain sensitive information; review privacy requirements before enabling them.
+All event categories below default to true except copyText and search. Set autoTrack to false to disable all tracking. Copied text and search queries can contain sensitive information; review privacy requirements before enabling them.
 
 | Option | Purpose |
 |---|---|
@@ -249,3 +249,5 @@ All credentialed browser session, ingestion and receipt requests request Fetch's
 Automatically collected page, referrer, link, error-source and video URLs now retain only their HTTP(S) origin and path. Credentials, query strings, fragments and non-HTTP(S) URLs are excluded. Manual event content is unaffected. Paths, page titles, click text and error messages can still contain sensitive information; disable the relevant autoTrack categories where necessary. Previously collected data is not erased by this change.
 
 Browser session caching is always scoped to the tenant and exact collector endpoint. When the endpoint is omitted from the constructor, the first `ensureSession` binds it (and supplies the default API key if none was configured). Custom `storageKey` values are now scoped namespaces; old unscoped entries are neither reused nor deleted. Existing scoped default entries remain readable. Create a new client to change collector endpoints.
+
+Automatic page views, clicks and JavaScript errors omit raw page titles, click text and error/rejection messages by default. To explicitly collect these dimensions, use `autoTrack: { pageTitle: true, clickText: true, errorMessage: true }` with the corresponding pageView, clicks and jsErrors categories enabled. Event names and counts are retained, but dashboards using title, text or message dimensions may change. URL paths, DOM IDs/classes and manually supplied identity traits can still contain sensitive information. Previously collected data is not erased.

@@ -8,10 +8,16 @@ import { EyeClient, type EyeClientOptions } from "./index";
  * (no bundler/import required) and call `Eye.init({ apiKey, tenant })`.
  */
 export type AutoTrackOptions = {
-  /** Fires one "page_view" event right after the session is established, with url/path/referrer/title. Default: true. */
+  /** Fires one "page_view" event right after the session is established, with url/path/referrer. Default: true. */
   pageView?: boolean;
-  /** Fires a "click" event for clicks on <a>/<button>/[data-eye-event] elements, with tag/id/class/text(/href). Default: true. */
+  /** Fires a "click" event for clicks on <a>/<button>/[data-eye-event] elements, with tag/id/class(/href). Default: true. */
   clicks?: boolean;
+  /** Include document title in automatic page views. Explicit opt-in; default: false. */
+  pageTitle?: boolean;
+  /** Include element text in automatic clicks. Explicit opt-in; default: false. */
+  clickText?: boolean;
+  /** Include raw exception messages and rejection reasons. Explicit opt-in; default: false. */
+  errorMessage?: boolean;
   /** Fires a "page_exit" event (once) with time-on-page in ms, on tab hide or unload. Default: true. */
   pageExit?: boolean;
   /** Fires a "form_submit" event when any <form> on the page is submitted, with the form's id/name. Default: true. */
@@ -51,6 +57,9 @@ export type AutoTrackOptions = {
 const AUTO_TRACK_DEFAULTS: Required<AutoTrackOptions> = {
   pageView: true,
   clicks: true,
+  pageTitle: false,
+  clickText: false,
+  errorMessage: false,
   pageExit: true,
   formSubmit: true,
   scrollDepth: true,
@@ -79,7 +88,7 @@ export type EyeInitOptions = Omit<EyeClientOptions, "tenantId"> & {
   apiKey: string;
   endpoint?: string;
   /**
-   * Automatic event tracking, on by default except raw clipboard and search text. Pass `false` to disable all of
+   * Automatic event tracking, on by default except raw clipboard/search text and optional page, click and error text. Pass `false` to disable all of
    * it, or an object to toggle individual events (see AutoTrackOptions).
    */
   autoTrack?: boolean | AutoTrackOptions;
@@ -213,7 +222,7 @@ class EyeGlobal {
         url: automaticURL(window.location.href),
         path: window.location.pathname,
         referrer: automaticURL(document.referrer),
-        title: document.title,
+        ...(auto.pageTitle ? { title: document.title } : {}),
       });
     }
 
@@ -254,7 +263,7 @@ class EyeGlobal {
             tag: el.tagName.toLowerCase(),
             id: el.id || undefined,
             class: el.className || undefined,
-            text: (el.textContent || "").trim().slice(0, 120) || undefined,
+            ...(auto.clickText ? { text: (el.textContent || "").trim().slice(0, 120) || undefined } : {}),
             href,
             event: el.getAttribute("data-eye-event") || undefined,
           });
@@ -306,10 +315,10 @@ class EyeGlobal {
 
     if (auto.jsErrors) {
       const onError = (e: ErrorEvent) => {
-        safeTrack("js_error", { message: e.message, source: automaticURL(e.filename, window.location.href), line: e.lineno, col: e.colno });
+        safeTrack("js_error", { ...(auto.errorMessage ? { message: e.message } : {}), source: automaticURL(e.filename, window.location.href), line: e.lineno, col: e.colno });
       };
       const onRejection = (e: PromiseRejectionEvent) => {
-        safeTrack("js_error", { message: String(e.reason), kind: "unhandled_rejection" });
+        safeTrack("js_error", { ...(auto.errorMessage ? { message: String(e.reason) } : {}), kind: "unhandled_rejection" });
       };
       window.addEventListener("error", onError);
       window.addEventListener("unhandledrejection", onRejection);
