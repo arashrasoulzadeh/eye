@@ -36,6 +36,7 @@ jobs:
       BACKUP_URI: ${{ inputs.backup_file || vars.EYE_LATEST_BACKUP_URI }}
       BACKUP_PREFIX_URI: ${{ vars.EYE_BACKUP_PREFIX_URI }}
       DRILL_MAX_SNAPSHOT_AGE_SECONDS: ${{ github.event_name == 'schedule' && (vars.EYE_DRILL_MAX_SNAPSHOT_AGE_SECONDS || '172800') || '' }}
+      DRILL_MAX_RESTORE_SECONDS: ${{ vars.EYE_DRILL_MAX_RESTORE_SECONDS }}
     steps:
       - uses: actions/checkout@v4
       - uses: aws-actions/configure-aws-credentials@v4
@@ -69,7 +70,7 @@ jobs:
           printf '%s\n' "$DRILL_AGE_IDENTITY" > "$identity"
           docker run --rm --user "$(id -u):$(id -g)" \
             -v "$RUNNER_TEMP/eye-backup:/backup:ro" \
-            -e DRILL_DATABASE_URL -e DRILL_TIMESCALE_VERSION -e DRILL_MAX_SNAPSHOT_AGE_SECONDS \
+            -e DRILL_DATABASE_URL -e DRILL_TIMESCALE_VERSION -e DRILL_MAX_SNAPSHOT_AGE_SECONDS -e DRILL_MAX_RESTORE_SECONDS \
             -e DRILL_REQUIRE_ENCRYPTION=true -e DRILL_REQUIRE_RECONCILIATION=true \
             -e DRILL_AGE_IDENTITY_FILE=/backup/identity \
             -e BACKUP_FILE=/backup/eye.dump \

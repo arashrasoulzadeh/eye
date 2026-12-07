@@ -4,6 +4,17 @@ set -euo pipefail
 : "${BACKUP_FILE:?BACKUP_FILE is required}"
 : "${DRILL_DATABASE_URL:?DRILL_DATABASE_URL is required (dedicated drill server maintenance database)}"
 
+# Optional measured restore objective, not a process timeout or full API RTO.
+# Reject malformed values before touching the database.
+max_restore_seconds="${DRILL_MAX_RESTORE_SECONDS:-}"
+if [[ -n "$max_restore_seconds" ]]; then
+  if [[ ! "$max_restore_seconds" =~ ^[1-9][0-9]{0,3}$ ]] || (( max_restore_seconds > 3600 )); then
+    echo 'DRILL_MAX_RESTORE_SECONDS must be an integer from 1 to 3600' >&2
+    exit 1
+  fi
+fi
+
+
 # Verify the downloaded bytes, not a possibly absolute or malicious path
 # stored in the original checksum sidecar. Never print connection secrets.
 backup_format="$(python3 - <<'PY'
@@ -122,5 +133,10 @@ SQL
 if [[ "$reconcile" == true ]]; then
   RECONCILE_TARGET_URL="$target" python3 "$(dirname -- "${BASH_SOURCE[0]}")/snapshot-reconcile.py" verify "$BACKUP_FILE"
 fi
-echo "restore_elapsed_seconds=$SECONDS"
+elapsed="$SECONDS"
+echo "restore_elapsed_seconds=$elapsed"
+if [[ -n "$max_restore_seconds" ]] && (( elapsed > max_restore_seconds )); then
+  echo "Restore duration exceeded configured objective" >&2
+  exit 1
+fi
 echo "restore drill passed"
