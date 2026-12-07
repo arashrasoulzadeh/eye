@@ -66,3 +66,7 @@ Both legacy and receipt-aware modes freeze JSON payloads and dimensions before a
 Set `collectDeviceInfo: false` to omit client runtime metadata for newly created sessions in either delivery mode. The default remains `{"runtime":"node"}`. This does not modify cached sessions, manually supplied event content or server-side IP/User-Agent policies.
 
 برای نشست جدید، گزینهٔ `collectDeviceInfo: false` فرادادهٔ محیط اجرای کلاینت را در هر دو حالت حذف می‌کند. پیش‌فرض `{"runtime":"node"}` حفظ می‌شود. نشست ذخیره‌شده، رویداد دستی و سیاست IP و User-Agent سرور تغییر نمی‌کنند.
+
+Receipt reconciliation never deletes events on the basis of a response returned after the chunk abort budget, even if a custom fetch ignores its abort signal. Such a transport must still settle its promises; the SDK cannot force it to release network resources. Observed Retry-After hints are retained.
+
+اگر fetch سفارشی سیگنال لغو را نادیده بگیرد، پاسخ پس از مهلت دسته باعث حذف رویدادها نمی‌شود. چنین انتقالی باید promise خود را پایان دهد؛ SDK نمی‌تواند آزادسازی منابع شبکه را اجبار کند. مهلت Retry-After مشاهده‌شده حفظ می‌شود.

@@ -279,3 +279,33 @@ it.each([false,true])("configures session metadata in receipt mode %s", async re
     expect(fetch).toHaveBeenCalledTimes(1);
   }
 });
+
+it.each(["/ingest","/ingest/receipts"])("retains events when a transport returns after the chunk deadline at %s", async lateRoute => {
+  let enter!: () => void, release!: (response:Response) => void;
+  const entered = new Promise<void>(resolve => {enter=resolve;});
+  const blocked = new Promise<Response>(resolve => {release=resolve;});
+  let identity = "";
+  const fetch = vi.fn(async (input:RequestInfo|URL,init?:RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/sessions")) return json({ID:"s"});
+    const route = url.endsWith("/ingest/receipts") ? "/ingest/receipts" : "/ingest";
+    if (route === "/ingest") identity = events(init)[0].event_id;
+    if (route === lateRoute) {enter(); return blocked;}
+    return json({accepted:0,rejected:1});
+  });
+  const {client} = await setup(fetch);
+  await client.ensureSession();
+  await client.track("a");
+  vi.useFakeTimers();
+  try {
+    const failed = expect(client.flush()).rejects.toThrow("receipt chunk deadline exceeded");
+    await entered;
+    await vi.advanceTimersByTimeAsync(10001);
+    release(lateRoute === "/ingest" ? json({accepted:1,rejected:0}) : json({admitted_event_ids:[identity]}));
+    await failed;
+    expect((await client.diagnostics()).queuedEvents).toBe(1);
+  } finally {
+    release(json({}));
+    vi.useRealTimers();
+  }
+});
