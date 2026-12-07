@@ -221,25 +221,27 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y postgresql-client-16
+          sudo apt-get install -y postgresql-client-16 age
           export PATH="/usr/lib/postgresql/16/bin:$PATH"
           createdb --maintenance-db="$DRILL_DATABASE_URL" eye_fixture
           export DATABASE_URL="postgresql://postgres:local-ci-only@127.0.0.1:5432/eye_fixture?sslmode=disable"
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
           CREATE EXTENSION IF NOT EXISTS timescaledb;
           CREATE TABLE tenants (id text PRIMARY KEY);
-          CREATE TABLE sessions (id text PRIMARY KEY);
-          CREATE TABLE events (event_id text, ingest_ts timestamptz NOT NULL);
+          CREATE TABLE sessions (id text PRIMARY KEY, event_count bigint NOT NULL DEFAULT 0);
+          CREATE TABLE events (event_id text, ingest_ts timestamptz NOT NULL, payload text NOT NULL DEFAULT '{}', dims text NOT NULL DEFAULT '{}', PRIMARY KEY(event_id,ingest_ts));
           SELECT create_hypertable('events','ingest_ts');
-          CREATE TABLE pending_stream_events (event_id text PRIMARY KEY, quota_bytes bigint);
-          CREATE TABLE ingest_receipts (event_id text PRIMARY KEY);
-          CREATE TABLE aggregate_counts (count bigint);
+          CREATE TABLE pending_stream_events (event_id text PRIMARY KEY, quota_bytes bigint, quota_tenant_id text, quota_month bigint, payload text);
+          CREATE TABLE ingest_receipts (event_id text PRIMARY KEY, tenant_id text, session_id text);
+          CREATE TABLE aggregate_counts (tenant_id text, event_name text, dims_key text, count bigint, PRIMARY KEY (tenant_id,event_name,dims_key));
+          CREATE TABLE eye_monthly_event_usage (tenant_id text, month_start bigint, event_count bigint, storage_bytes bigint, PRIMARY KEY (tenant_id,month_start));
           INSERT INTO tenants VALUES ('a'), ('b');
-          INSERT INTO sessions VALUES ('s1'), ('s2'), ('s3');
-          INSERT INTO events VALUES ('e1','2025-01-01'),('e2','2025-01-02'),('e3','2025-03-01'),('e4','2025-03-02');
-          INSERT INTO pending_stream_events VALUES ('e5',123);
-          INSERT INTO ingest_receipts VALUES ('e1'),('e2'),('e3'),('e4'),('e5');
-          INSERT INTO aggregate_counts VALUES (2),(3);
+          INSERT INTO sessions VALUES ('s1',2), ('s2',1), ('s3',1);
+          INSERT INTO events(event_id,ingest_ts,payload) VALUES ('e1','2025-01-01','{"marker":"before"}'),('e2','2025-01-02','{}'),('e3','2025-03-01','{}'),('e4','2025-03-02','{}');
+          INSERT INTO pending_stream_events VALUES ('e5',123,'a',1,'{"pending":true}');
+          INSERT INTO ingest_receipts VALUES ('e1','a','s1'),('e2','a','s1'),('e3','b','s2'),('e4','b','s3'),('e5','a','s1');
+          INSERT INTO aggregate_counts VALUES ('a','click','all',2),('b','click','all',3);
+          INSERT INTO eye_monthly_event_usage VALUES ('a',1,2,23),('b',1,2,8);
           SQL
           export DRILL_TIMESCALE_VERSION="$(psql "$DATABASE_URL" -At -c "SELECT extversion FROM pg_extension WHERE extname='timescaledb'")"
           export BACKUP_DIR="$RUNNER_TEMP/eye-timescale-fixture"
@@ -254,3 +256,27 @@ jobs:
           PY
           test "$(psql "$DRILL_DATABASE_URL" -At -c "SELECT count(*) FROM pg_database WHERE datname LIKE 'eye_drill_%'")" = 0
           test "$(psql "$DATABASE_URL" -At -c 'SELECT count(*) FROM events')" = 4
+
+          # Exercise the production combination: encrypted exported snapshot,
+          # Timescale hooks, hypertable, pending ownership and materialized quota.
+          umask 077
+          age-keygen -o "$RUNNER_TEMP/timescale-identity"
+          trap 'rm -f -- "$RUNNER_TEMP/timescale-identity"' EXIT
+          age-keygen -y "$RUNNER_TEMP/timescale-identity" > "$RUNNER_TEMP/timescale-recipients"
+          export BACKUP_REQUIRE_ENCRYPTION=true BACKUP_REQUIRE_RECONCILIATION=true
+          export BACKUP_AGE_RECIPIENT_FILE="$RUNNER_TEMP/timescale-recipients"
+          export BACKUP_FILE="$(bash deploy/backup/postgres-backup.sh)"
+          [[ "$BACKUP_FILE" == *.dump.age ]]
+          test -s "$BACKUP_FILE.manifest.age"
+          # Change the source after capture; the backup-consistent baseline
+          # must still match the old hypertable rows and quota state.
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "UPDATE events SET payload='{}' WHERE event_id='e1'; UPDATE eye_monthly_event_usage SET storage_bytes=999 WHERE tenant_id='a';"
+          export DRILL_REQUIRE_ENCRYPTION=true DRILL_REQUIRE_RECONCILIATION=true
+          export DRILL_AGE_IDENTITY_FILE="$RUNNER_TEMP/timescale-identity"
+          export DRILL_MAX_SNAPSHOT_AGE_SECONDS=300
+          bash deploy/backup/restore-drill.sh | tee "$RUNNER_TEMP/timescale-encrypted-result"
+          grep -qx 'timescale_hypertable_verified=true' "$RUNNER_TEMP/timescale-encrypted-result"
+          grep -qx 'reconciliation_verified=true' "$RUNNER_TEMP/timescale-encrypted-result"
+          grep -qx 'reconciliation_sampled_tables=7' "$RUNNER_TEMP/timescale-encrypted-result"
+          python3 deploy/backup/restore-summary.py "$RUNNER_TEMP/timescale-encrypted-result" >> "$GITHUB_STEP_SUMMARY"
+          test "$(psql "$DRILL_DATABASE_URL" -At -c "SELECT count(*) FROM pg_database WHERE datname LIKE 'eye_drill_%'")" = 0
