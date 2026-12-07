@@ -1,5 +1,12 @@
 {{- include "eye.validateDatabase" . }}
 {{- include "eye.validateAuth" . }}
+{{- if not (has .Values.server.schemaMode (list "off" "warn" "reject" "reject_versioned")) }}
+{{- fail "server.schemaMode must be off, warn, reject or reject_versioned" }}
+{{- end }}
+{{- $hours := toString .Values.server.ingestReceiptRetentionHours }}
+{{- if or (not (regexMatch "^(0|[1-9][0-9]{0,4})$" $hours)) (gt (int $hours) 87600) }}
+{{- fail "server.ingestReceiptRetentionHours must be an integer from 0 to 87600" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -58,6 +65,10 @@ spec:
               value: {{ .Values.server.materializedQuotaUsage | quote }}
             - name: ENABLE_POSTGRES_RLS
               value: {{ .Values.server.enablePostgresRLS | quote }}
+            - name: SCHEMA_MODE
+              value: {{ .Values.server.schemaMode | quote }}
+            - name: INGEST_RECEIPT_RETENTION_HOURS
+              value: {{ $hours | quote }}
             - name: PII_FIELDS
               value: {{ .Values.server.piiFields | quote }}
             - name: PII_DETECTION

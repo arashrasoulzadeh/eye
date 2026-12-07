@@ -49,6 +49,7 @@ spec:
             - { name: INGEST_DRAIN_MIN_EVENTS, value: "0" }
             - { name: INGEST_DRAIN_ADAPTIVE_MAX_EVENTS, value: "0" }
             - { name: INGEST_RECEIPT_RETENTION_HOURS, value: "720" }
+            - { name: SCHEMA_MODE, value: "off" }
             - { name: PII_FIELDS, value: "" }
             - { name: PII_DETECTION, value: "false" }
             - { name: SESSION_DISABLE_IP, value: "false" }
