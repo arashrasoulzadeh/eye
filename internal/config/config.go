@@ -7,6 +7,8 @@ import (
 
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
+
+	"github.com/arashrasoulzadeh/eye/internal/retentionpolicy"
 )
 
 type Config struct {
@@ -151,6 +153,9 @@ func Load() (*Config, error) {
 	}
 	if c.DBMigrationMode == "external" && !c.IsPostgres() {
 		return nil, fmt.Errorf("external migration mode requires PostgreSQL")
+	}
+	if c.RetentionHours < 0 || c.RetentionHours > retentionpolicy.MaxHours {
+		return nil, fmt.Errorf("retention_hours must be between 0 and %d", retentionpolicy.MaxHours)
 	}
 	if c.IngestReceiptRetentionHours < 0 || c.IngestReceiptRetentionHours > 87600 {
 		return nil, fmt.Errorf("ingest_receipt_retention_hours must be between 0 and 87600")
