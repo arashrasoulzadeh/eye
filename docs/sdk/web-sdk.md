@@ -72,7 +72,7 @@ new EyeClient(options: EyeClientOptions)
 | `tenantId` | string | required | Tenant identifier |
 | `endpoint` | string | undefined | API base URL (required for flush) |
 | `apiKey` | string | undefined | Tenant API key (required for flush) |
-| `storageKey` | string | 'eye_session_id' | localStorage key for session |
+| `storageKey` | string | 'eye_session_id' | Session cache namespace, scoped by tenant and endpoint |
 | `maxBufferSize` | number | 1000 | Ring buffer capacity |
 | `batchSize` | number | 20 | Auto-flush when buffer reaches this |
 | `flushIntervalMs` | number | 5000 | Auto-flush interval (0 = disabled) |
@@ -247,3 +247,5 @@ A valid Retry-After on a transient admission or receipt lookup response also def
 All credentialed browser session, ingestion and receipt requests request Fetch's `redirect: "manual"` policy. Configure the final HTTPS API URL directly; redirect and opaque redirect responses fail without confirming events. Legacy in-memory flushes now requeue detached events on HTTP, network and JSON serialization failures, subject to their existing oldest-first buffer eviction policy. Successful legacy 2xx responses still do not prove individual durable admission; enable receipt-aware or durable mode for that guarantee. Custom Fetch implementations must honor redirect handling.
 
 Automatically collected page, referrer, link, error-source and video URLs now retain only their HTTP(S) origin and path. Credentials, query strings, fragments and non-HTTP(S) URLs are excluded. Manual event content is unaffected. Paths, page titles, click text and error messages can still contain sensitive information; disable the relevant autoTrack categories where necessary. Previously collected data is not erased by this change.
+
+Browser session caching is always scoped to the tenant and exact collector endpoint. When the endpoint is omitted from the constructor, the first `ensureSession` binds it (and supplies the default API key if none was configured). Custom `storageKey` values are now scoped namespaces; old unscoped entries are neither reused nor deleted. Existing scoped default entries remain readable. Create a new client to change collector endpoints.

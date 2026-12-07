@@ -108,7 +108,7 @@ export class EyeClient {
   private readonly flushIntervalMs: number;
   private tenantId: string;
   private sessionId: string | null = null;
-  private storageKey: string;
+  private readonly storageNamespace: string;
   private endpoint?: string;
   private apiKey?: string;
   private timer?: ReturnType<typeof setInterval>;
@@ -122,7 +122,7 @@ export class EyeClient {
 
   constructor(opts: EyeClientOptions) {
     this.tenantId = opts.tenantId;
-    this.storageKey = opts.storageKey ?? (opts.endpoint ? DEFAULTS.storageKey + ":v2:" + JSON.stringify([opts.tenantId, opts.endpoint]) : DEFAULTS.storageKey);
+    this.storageNamespace = opts.storageKey ?? DEFAULTS.storageKey;
     this.maxBufferSize = opts.maxBufferSize ?? DEFAULTS.maxBufferSize;
     this.batchSize = opts.batchSize ?? DEFAULTS.batchSize;
     this.flushIntervalMs = opts.flushIntervalMs ?? DEFAULTS.flushIntervalMs;
@@ -133,7 +133,7 @@ export class EyeClient {
     this.receiptAwareFlush = opts.receiptAwareFlush ?? false;
     const attempts = opts.receiptMaxAttempts ?? 1;
     this.receiptMaxAttempts = Number.isFinite(attempts) ? Math.min(5, Math.max(1, Math.trunc(attempts))) : 1;
-    this.sessionId = readSession(this.storageKey);
+    this.sessionId = this.endpoint ? readSession(this.sessionStorageKey(this.endpoint)) : null;
     if (this.debug) console.info("[eye] client created", { tenantId: this.tenantId, sessionId: this.sessionId });
 
     if (this.flushIntervalMs > 0 && typeof setInterval !== "undefined") {
@@ -170,9 +170,14 @@ export class EyeClient {
     if (this.endpoint && endpoint !== this.endpoint) {
       throw new Error("[eye] session creation targets a different collector");
     }
+    if (!this.endpoint) {
+      this.endpoint = endpoint;
+      this.sessionId = readSession(this.sessionStorageKey(endpoint));
+    }
+    this.apiKey ??= apiKey;
     if (opts?.forceNew) {
       this.sessionId = null;
-      persistSession(this.storageKey, null);
+      persistSession(this.sessionStorageKey(endpoint), null);
     }
     if (this.sessionId) return this.sessionId;
     const promise = this.createSession(endpoint, apiKey);
@@ -182,6 +187,14 @@ export class EyeClient {
     } finally {
       this.activeSession = undefined;
     }
+  }
+
+  private sessionStorageKey(endpoint: string): string {
+    // Keep existing scoped defaults readable. Custom namespaces are scoped too,
+    // and cannot collide with the default namespace's two-field encoding.
+    return this.storageNamespace === DEFAULTS.storageKey
+      ? DEFAULTS.storageKey + ":v2:" + JSON.stringify([this.tenantId, endpoint])
+      : DEFAULTS.storageKey + ":v3:" + JSON.stringify([this.storageNamespace, this.tenantId, endpoint]);
   }
 
   private async createSession(endpoint: string, apiKey: string): Promise<string> {
@@ -202,7 +215,7 @@ export class EyeClient {
       throw new Error("[eye] session creation returned no id");
     }
     this.sessionId = sessionId;
-    persistSession(this.storageKey, sessionId);
+    persistSession(this.sessionStorageKey(endpoint), sessionId);
     if (this.debug) console.info("[eye] session established", this.sessionId);
     return this.sessionId!;
   }
