@@ -1,5 +1,5 @@
 import type { PinnedFunnel } from "@/lib/funnel";
-export type Tenant = { ID: string; Name: string; APIKey: string; CreatedAt: string; MonthlyEventLimit?: number; MonthlyStorageLimit?: number };
+export type Tenant = { ID: string; Name: string; APIKey?: string; CreatedAt: string; MonthlyEventLimit?: number; MonthlyStorageLimit?: number };
 export type TenantPage = { items: Tenant[]; total: number; limit: number; offset: number };
 export type Session = {
   intelligence_tags?: string[];
