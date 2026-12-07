@@ -296,3 +296,20 @@ func TestRequiredScopedIngestFailsClosed(t *testing.T) {
 	t.Setenv("INGEST_DATABASE_URL","")
 	if _,err:=Load();err!=nil { t.Fatalf("optional scoped credentials changed legacy contract: %v",err) }
 }
+
+func TestSchemaModeConfiguration(t *testing.T) {
+	for _,tc:=range []struct{raw,want string; invalid bool}{
+		{"","off",false},{"off","off",false},{"warn","warn",false},
+		{"reject","reject",false},{" REJECT ","reject",false},
+		{"reject_versioned","reject_versioned",false},{"reject-versioned","",true},
+		{"unexpected","",true},
+	}{
+		t.Run(tc.raw,func(t *testing.T){
+			t.Setenv("SCHEMA_MODE",tc.raw)
+			cfg,err:=Load()
+			if tc.invalid{if err==nil{t.Fatal("invalid schema mode accepted")};return}
+			if err!=nil{t.Fatal(err)}
+			if cfg.SchemaMode!=tc.want{t.Fatalf("mode=%q want %q",cfg.SchemaMode,tc.want)}
+		})
+	}
+}
