@@ -65,7 +65,7 @@ func (h *SessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s := &model.Session{
 			ID:         hex.EncodeToString(idBytes),
 			TenantID:   b.TenantID,
-			UserID:     strings.TrimSpace(b.UserID),
+			UserID:     service.UserIDWithPIIPolicy(b.UserID, h.PIIFields),
 			StartedAt:  now,
 			LastSeen:   now,
 			UserAgent:  r.Header.Get("User-Agent"),
@@ -172,6 +172,9 @@ func (h *SessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		updates := map[string]any{"LastSeen": time.Now()}
+		if service.UserIDWithPIIPolicy(s.UserID, h.PIIFields) == "" && s.UserID != "" {
+			updates["UserID"] = ""
+		}
 		if h.DisableDeviceInfo {
 			updates["DeviceInfo"] = "{}"
 		} else if b.Device != nil {
