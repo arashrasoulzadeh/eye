@@ -21,7 +21,14 @@ func RunRetentionJob(ctx context.Context, repo Repository, retentionFn func() ti
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			n, err := repo.DeleteExpiredEvents(retentionFn())
+			retention := retentionFn()
+			if retention <= 0 {
+				if logger != nil {
+					logger.Warn("retention job skipped: invalid or unavailable retention window")
+				}
+				continue
+			}
+			n, err := repo.DeleteExpiredEvents(retention)
 			if err != nil {
 				if logger != nil {
 					logger.Error("retention job failed", "err", err)

@@ -313,3 +313,16 @@ func TestSchemaModeConfiguration(t *testing.T) {
 		})
 	}
 }
+
+func TestRawEventRetentionConfigurationRejectsOverflow(t *testing.T) {
+	for _, raw := range []string{"-1", "2562048", "5124096"} {
+		t.Setenv("RETENTION_HOURS", raw)
+		if _, err := Load(); err == nil {
+			t.Fatalf("invalid retention_hours %s accepted", raw)
+		}
+	}
+	t.Setenv("RETENTION_HOURS", "2562047")
+	if _, err := Load(); err != nil {
+		t.Fatal(err)
+	}
+}
