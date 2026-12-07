@@ -111,3 +111,13 @@ func TestRunRetentionJobObservesLiveRetentionChange(t *testing.T) {
 	}
 	t.Fatal("expected the retention job to observe the shortened live retention window and delete the event")
 }
+
+func TestDeleteExpiredEventsRejectsNonpositiveWindows(t *testing.T) {
+	// No database is required: invalid windows must be rejected before any SQL.
+	repo := storage.NewTimescaleRepo(nil)
+	for _, window := range []time.Duration{0, -time.Hour, time.Duration(-1 << 63)} {
+		if n, err := repo.DeleteExpiredEvents(window); err == nil || n != 0 {
+			t.Fatalf("invalid retention %v: deleted=%d err=%v", window, n, err)
+		}
+	}
+}
