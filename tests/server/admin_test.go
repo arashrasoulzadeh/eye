@@ -2,6 +2,8 @@ package test
 
 import (
 	"testing"
+	"errors"
+	"time"
 	"github.com/arashrasoulzadeh/eye/internal/model"
 
 	"gorm.io/driver/sqlite"
@@ -111,4 +113,45 @@ func TestSchemaRegistrationValidatesDefinitionAndAllocatesAboveHistoricalVersion
 	if err!=nil{t.Fatal(err)}
 	independent,err:=as.RegisterSchema(other.ID,"click",`{"type":"object"}`)
 	if err!=nil||independent.Version!=1{t.Fatalf("foreign registration=%v error=%v",independent,err)}
+}
+
+
+func TestRotateKeyDoesNotOverwriteTenantStateOrRecreateDeletedTenant(t *testing.T) {
+	for _,deleted:=range []bool{false,true} {
+		t.Run(map[bool]string{false:"quota-change",true:"deleted"}[deleted],func(t *testing.T){
+			db,err:=gorm.Open(sqlite.Open(":memory:"),&gorm.Config{})
+			if err!=nil{t.Fatal(err)}
+			pool,err:=db.DB()
+			if err!=nil{t.Fatal(err)}
+			defer pool.Close()
+			pool.SetMaxOpenConns(1)
+			r:=repository.New(db)
+			if err:=r.Migrate();err!=nil{t.Fatal(err)}
+			as:=&service.AdminService{Repo:r,Salt:"test-salt",APIKeyTTL:time.Hour}
+			tenant,err:=as.CreateTenant("fixture","original-fixture")
+			if err!=nil{t.Fatal(err)}
+			if err:=as.RevokeKey(tenant.ID);err!=nil{t.Fatal(err)}
+			// Inject a deterministic change immediately before the rotation
+			// UPDATE, after any earlier read of the tenant.
+			if err:=db.Callback().Update().Before("gorm:update").Register("fixture:concurrent_change",func(tx *gorm.DB){
+				if tx.Statement.Table!="tenants"{return}
+				var err error
+				if deleted{err=tx.Exec("DELETE FROM tenants WHERE id = ?",tenant.ID).Error}else{
+					err=tx.Exec("UPDATE tenants SET tier = ?, monthly_event_limit = ?, monthly_storage_limit = ? WHERE id = ?","pro",123,456,tenant.ID).Error
+				}
+				if err!=nil{tx.AddError(err)}
+			});err!=nil{t.Fatal(err)}
+			key,err:=as.RotateKey(tenant.ID)
+			var stored model.Tenant
+			if deleted{
+				if !errors.Is(err,gorm.ErrRecordNotFound)||key!=""{t.Fatal("rotation unexpectedly succeeded after deletion")}
+				if err:=db.First(&stored,"id = ?",tenant.ID).Error;!errors.Is(err,gorm.ErrRecordNotFound){t.Fatal("rotation resurrected deleted tenant")}
+				return
+			}
+			if err!=nil||key==""{t.Fatalf("rotation failed: %v",err)}
+			if err:=db.First(&stored,"id = ?",tenant.ID).Error;err!=nil{t.Fatal(err)}
+			if stored.Tier!="pro"||stored.MonthlyEventLimit!=123||stored.MonthlyStorageLimit!=456{t.Fatal("rotation overwrote tenant policy")}
+			if stored.APIKeyRevokedAt!=nil||stored.APIKeyExpiresAt==nil||!stored.APIKeyExpiresAt.After(time.Now())||!as.VerifyAPIKey(tenant.ID,key)||as.VerifyAPIKey(tenant.ID,"original-fixture"){t.Fatal("credential state incorrect")}
+		})
+	}
 }

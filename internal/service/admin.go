@@ -101,16 +101,19 @@ func (a *AdminService) DeleteTenant(tenantID string) error {
 // its salted hash, and returns the plaintext key once (it cannot be
 // recovered afterward).
 func (a *AdminService) RotateKey(tenantID string) (string, error) {
-	var t model.Tenant
-	if err := a.Repo.DB.First(&t, "id = ?", tenantID).Error; err != nil {
-		return "", err
-	}
 	newKey := randomHex(24)
-	t.APIKey = a.hashKey(newKey)
-	t.APIKeyExpiresAt = a.keyExpiry()
-	t.APIKeyRevokedAt = nil
-	if err := a.Repo.DB.Save(&t).Error; err != nil {
-		return "", err
+	// Update only credential fields. A concurrent quota/tier update must
+	// survive rotation, and a deleted tenant must never be recreated.
+	res := a.Repo.DB.Model(&model.Tenant{}).Where("id = ?", tenantID).Updates(map[string]any{
+		"api_key": a.hashKey(newKey),
+		"api_key_expires_at": a.keyExpiry(),
+		"api_key_revoked_at": nil,
+	})
+	if res.Error != nil {
+		return "", res.Error
+	}
+	if res.RowsAffected == 0 {
+		return "", gorm.ErrRecordNotFound
 	}
 	return newKey, nil
 }
