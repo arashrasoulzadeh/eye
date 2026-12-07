@@ -4,6 +4,9 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"strings"
+	"gorm.io/gorm/clause"
 	"fmt"
 	"time"
 
@@ -147,23 +150,38 @@ func (a *AdminService) keyExpiry() *time.Time {
 // Versions increment per (tenant, name); prior versions are kept for
 // schema evolution/history.
 func (a *AdminService) RegisterSchema(tenantID, name, definition string) (*model.Schema, error) {
-	var count int64
-	if err := a.Repo.DB.Model(&model.Schema{}).
-		Where("tenant_id = ? AND name = ?", tenantID, name).
-		Count(&count).Error; err != nil {
-		return nil, err
+	if strings.TrimSpace(tenantID) == "" || strings.TrimSpace(name) == "" {
+		return nil, fmt.Errorf("tenant and schema name are required")
 	}
-	s := &model.Schema{
-		ID:         randomHex(16),
-		TenantID:   tenantID,
-		Name:       name,
-		Version:    int(count) + 1,
-		Definition: definition,
+	var object map[string]json.RawMessage
+	var parsed jsonSchema
+	if err := json.Unmarshal([]byte(definition), &object); err != nil || object == nil {
+		return nil, fmt.Errorf("schema definition must be a JSON object")
 	}
-	if err := a.Repo.DB.Create(s).Error; err != nil {
-		return nil, err
+	if err := json.Unmarshal([]byte(definition), &parsed); err != nil {
+		return nil, fmt.Errorf("invalid schema definition")
 	}
-	return s, nil
+	var result *model.Schema
+	err := a.Repo.DB.Transaction(func(tx *gorm.DB) error {
+		// Serialize upgraded PostgreSQL registrations per tenant, including
+		// the first version. SQLite's writer serialization rejects conflicts.
+		var tenant model.Tenant
+		if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Select("id").First(&tenant,"id = ?",tenantID).Error; err != nil {
+			return err
+		}
+		var maxVersion int64
+		if err := tx.Model(&model.Schema{}).Where("tenant_id = ? AND name = ?",tenantID,name).
+			Select("COALESCE(MAX(version), 0)").Scan(&maxVersion).Error; err != nil {
+			return err
+		}
+		if maxVersion < 0 || maxVersion >= 2147483647 {
+			return fmt.Errorf("schema version range exhausted")
+		}
+		result = &model.Schema{ID:randomHex(16),TenantID:tenantID,Name:name,Version:int(maxVersion)+1,Definition:definition}
+		return tx.Create(result).Error
+	})
+	if err != nil { return nil,err }
+	return result,nil
 }
 
 // SetTier updates a tenant's rate tier (see service.TierRates). An unknown
