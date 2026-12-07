@@ -75,3 +75,7 @@ Call `val replay = client.startAutoReplay(5000)` to deliver persisted events imm
 Both in-memory delivery modes snapshot nested JSON payloads and dimensions at Track time before modifying the buffer. Subsequent caller mutations cannot change the queued event. The existing flush lock and legacy whole-batch acknowledgement behavior remain unchanged.
 
 در هر دو حالت حافظه‌ای، داده و ابعاد تودرتوی JSON هنگام Track و پیش از تغییر بافر ثابت می‌شوند. تغییر بعدی ورودی فراخواننده محتوای صف را تغییر نمی‌دهد. قفل تخلیه و تأیید کل دسته در حالت قدیمی تغییر نکرده‌اند.
+
+Set `collectDeviceInfo = false` in either `EyeOptions` or `DurableEyeOptions` to omit client platform/runtime metadata for newly created sessions. Defaults are unchanged. Cached sessions, manual events and server-side IP/User-Agent policies are unaffected.
+
+برای نشست جدید، `collectDeviceInfo = false` در `EyeOptions` یا `DurableEyeOptions` فرادادهٔ محیط اجرای کلاینت را حذف می‌کند. پیش‌فرض تغییر نکرده است. نشست قبلی، رویداد دستی و سیاست IP و User-Agent سرور تغییر نمی‌کنند.
