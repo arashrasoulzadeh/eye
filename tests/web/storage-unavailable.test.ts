@@ -29,6 +29,6 @@ describe("legacy session storage resilience", () => {
     const c = new EyeClient({ tenantId: "t", flushIntervalMs: 0 });
     expect(c.getSessionId()).toBeNull();
     expect(await c.ensureSession("https://eye.test", "k")).toBe("valid");
-    expect(setItem).toHaveBeenCalledWith("eye_session_id", "valid");
+    expect(setItem).toHaveBeenCalledWith('eye_session_id:v2:["t","https://eye.test"]', "valid");
   });
 });
