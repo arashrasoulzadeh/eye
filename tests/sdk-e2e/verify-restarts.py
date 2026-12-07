@@ -103,3 +103,70 @@ if os.environ.get("EYE_TEST_SDK_RECEIPT_EXPIRY") == "1":
                 f"SELECT count(*) FROM pending_stream_events WHERE event_id IN ({placeholders})", expected
             ).fetchone()[0] == 0, "duplicate was queued after expiry"
         print(path.name + ": real receipt expiry, retained-event deduplication and empty lookup passed")
+
+
+    # All fixtures have passed actual receipt expiry. Add a fresh receipt to
+    # every SDK session so erasure must remove both raw history and live
+    # admission identities. Keep a foreign-tenant canary throughout.
+    def admin_call(route, method="GET", body=None, headers=None):
+        req = request.Request(base + route, method=method,
+                              data=None if body is None else json.dumps(body).encode(),
+                              headers={"content-type":"application/json", **(headers if headers is not None else {"x-admin-key":admin})})
+        try:
+            with request.urlopen(req,timeout=10) as response:
+                return response.status, json.loads(response.read())
+        except HTTPError as error:
+            with error:
+                return error.code, None
+
+    def wait_materialized(owner, sid, expected_ids):
+        query = urlencode({"tenant_id":owner,"session_id":sid,"limit":100,"fresh":"true"})
+        until = time.monotonic() + 30
+        while True:
+            status, rows = admin_call("/query?" + query)
+            assert status == 200
+            if set(expected_ids) == {row["EventID"] for row in rows or []}:
+                return
+            assert time.monotonic() < until, "erasure fixture never materialized"
+            time.sleep(0.1)
+
+    import uuid
+    status, created = post("/sessions",foreign_key,{"tenant_id":foreign_tenant})
+    assert status == 200
+    foreign_sid = created["ID"]
+    foreign_event = {"event_id":uuid.uuid4().hex,"session_id":foreign_sid,
+                     "event_name":"foreign-erasure-canary","client_ts":int(time.time()*1000),
+                     "payload":{"marker":"keep"},"dims":{}}
+    foreign_identity = {"event_id":foreign_event["event_id"],"session_id":foreign_sid}
+    assert post("/ingest",foreign_key,{"events":[foreign_event]}) == (200,{"accepted":1,"rejected":0})
+    wait_materialized(foreign_tenant,foreign_sid,[foreign_event["event_id"]])
+
+    for path, original, ids, expected, session in fixtures:
+        extra = {"event_id":uuid.uuid4().hex,"session_id":session,
+                 "event_name":"sdk-erasure-active-receipt","client_ts":int(time.time()*1000),
+                 "payload":{"marker":"erase"},"dims":{}}
+        extra_identity = {"event_id":extra["event_id"],"session_id":session}
+        assert post("/ingest",key,{"events":[extra]}) == (200,{"accepted":1,"rejected":0})
+        assert post("/ingest/receipts",key,{"events":[extra_identity]}) == (200,{"admitted_event_ids":[extra["event_id"]]})
+        all_ids = expected + [extra["event_id"]]
+        wait_materialized(tenant,session,all_ids)
+        # Tenant write keys must not grant administrative erasure authority.
+        status, _ = admin_call("/compliance/erase","DELETE",{"session_id":session},{"x-api-key":key})
+        assert status in (401,403), "tenant credential authorized erasure"
+        status, result = admin_call("/compliance/erase","DELETE",{"session_id":session})
+        assert status == 200 and result == {"session_id":session,"events_deleted":len(all_ids)}, (path,status,result)
+        status, rows = admin_call("/query?" + urlencode({"tenant_id":tenant,"session_id":session,"fresh":"true"}))
+        assert status == 200 and not rows, "erased history remains visible"
+        assert admin_call("/sessions?" + urlencode({"tenant_id":tenant,"session_id":session}))[0] == 404
+        # Both lookup and ingestion require an existing owned session.
+        assert post("/ingest/receipts",key,{"events":ids+[extra_identity]})[0] == 401
+        assert post("/ingest",key,{"events":original+[extra]})[0] == 401
+        with sqlite3.connect(db_path, timeout=10) as db:
+            assert db.execute("SELECT count(*) FROM sessions WHERE id = ?",(session,)).fetchone()[0] == 0
+            assert db.execute("SELECT count(*) FROM events WHERE session_id = ?",(session,)).fetchone()[0] == 0
+            assert db.execute("SELECT count(*) FROM ingest_receipts WHERE session_id = ?",(session,)).fetchone()[0] == 0
+            placeholders = ",".join("?" for _ in all_ids)
+            assert db.execute(f"SELECT count(*) FROM pending_stream_events WHERE event_id IN ({placeholders})",all_ids).fetchone()[0] == 0
+        assert post("/ingest/receipts",foreign_key,{"events":[foreign_identity]}) == (200,{"admitted_event_ids":[foreign_event["event_id"]]})
+        wait_materialized(foreign_tenant,foreign_sid,[foreign_event["event_id"]])
+        print(path.name + ": admin erasure, stale-session replay rejection and foreign canary passed")
