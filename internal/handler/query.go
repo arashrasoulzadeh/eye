@@ -21,17 +21,30 @@ type queryCursor struct {
 func (h *QueryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 
-	limit := 100
-	if v := q.Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			limit = n
+	// Reject ambiguous or malformed filters instead of widening the read.
+	for _, key := range []string{"limit", "offset", "from_ts", "to_ts", "cursor", "tenant_id", "session_id", "event_name", "dims_contains", "sort"} {
+		if len(q[key]) > 1 {
+			http.Error(w, "duplicate query parameter", http.StatusBadRequest)
+			return
 		}
 	}
-	offset := 0
-	if v := q.Get("offset"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
-			offset = n
+	limit := 100
+	if q.Has("limit") {
+		n, err := strconv.Atoi(q.Get("limit"))
+		if err != nil || n < 1 || n > service.MaxQueryPageSize {
+			http.Error(w, "limit must be between 1 and 1000", http.StatusBadRequest)
+			return
 		}
+		limit = n
+	}
+	offset := 0
+	if q.Has("offset") {
+		n, err := strconv.Atoi(q.Get("offset"))
+		if err != nil || n < 0 {
+			http.Error(w, "invalid offset", http.StatusBadRequest)
+			return
+		}
+		offset = n
 	}
 
 	f := service.EventFilter{
@@ -51,15 +64,21 @@ func (h *QueryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.AfterClientTS = &cursor.ClientTS
 		f.AfterEventID = cursor.EventID
 	}
-	if v := q.Get("from_ts"); v != "" {
-		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
-			f.FromTS = &n
+	for _, bound := range []struct{ key string; target **int64 }{
+		{"from_ts", &f.FromTS}, {"to_ts", &f.ToTS},
+	} {
+		if q.Has(bound.key) {
+			n, err := strconv.ParseInt(q.Get(bound.key), 10, 64)
+			if err != nil {
+				http.Error(w, "invalid time bound", http.StatusBadRequest)
+				return
+			}
+			*bound.target = &n
 		}
 	}
-	if v := q.Get("to_ts"); v != "" {
-		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
-			f.ToTS = &n
-		}
+	if f.FromTS != nil && f.ToTS != nil && *f.FromTS > *f.ToTS {
+		http.Error(w, "inverted time range", http.StatusBadRequest)
+		return
 	}
 
 	filter := h.Svc.FilterContext
