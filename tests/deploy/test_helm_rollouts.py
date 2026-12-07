@@ -103,6 +103,10 @@ class HelmRolloutTests(unittest.TestCase):
                          ingress["tls"][0]["hosts"])
         self.assertFalse(any(d["kind"] == "Secret" for d in docs))
 
+    def test_ingress_accepts_dotted_tls_secret_name(self):
+        docs = render("--set", "ingress.enabled=true", "--set", "ingress.tlsSecretName=cert.example")
+        self.assertEqual(resource(docs, "Ingress", "fixture-eye")["spec"]["tls"][0]["secretName"], "cert.example")
+
     def test_ingress_requires_tls_secret_when_requested(self):
         for args in (
             ["--set", "ingress.enabled=true", "--set", "ingress.requireTLS=true"],

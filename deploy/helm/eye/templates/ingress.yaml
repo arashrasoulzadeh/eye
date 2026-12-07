@@ -8,7 +8,7 @@
 {{- if and .Values.ingress.requireTLS (not $tls) }}
 {{- fail "ingress.requireTLS requires ingress.tlsSecretName" }}
 {{- end }}
-{{- if and $tls (or (gt (len $tls) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $tls))) }}
+{{- if and $tls (or (gt (len $tls) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $tls))) }}
 {{- fail "ingress.tlsSecretName must be a DNS subdomain Secret name" }}
 {{- end }}
 apiVersion: networking.k8s.io/v1
