@@ -83,3 +83,7 @@ Set `collectDeviceInfo = false` in either `EyeOptions` or `DurableEyeOptions` to
 Android memory-only legacy sessions now use endpoint- and tenant-scoped cache keys. Previously unscoped legacy entries are not automatically reused or deleted. Existing receipt-mode cache keys remain unchanged; changing the API key does not change either scoped key.
 
 نشست قدیمی حافظه‌ای Android اکنون کلید ذخیرهٔ وابسته به endpoint و تنانت دارد. نشست قبلی بدون دامنه خودکار استفاده یا حذف نمی‌شود. کلید ذخیرهٔ حالت رسید تغییر نمی‌کند و چرخش کلید API دامنهٔ نشست را عوض نمی‌کند.
+
+Overlapping in-memory session creation calls reuse the first successfully cached session on the serial executor. Failed creation can be retried; calls after close return an error through the completion callback. This is per client instance and does not cancel an already-started HTTP request.
+
+در کلاینت حافظه‌ای، درخواست‌های هم‌زمان ایجاد نشست در اجراگر ترتیبی نخستین نشست موفق ذخیره‌شده را استفاده می‌کنند. ایجاد ناموفق قابل تکرار است و فراخوانی پس از بسته‌شدن خطا را از مسیر callback گزارش می‌کند. این هماهنگی فقط در هر نمونهٔ کلاینت است و درخواست HTTP شروع‌شده را لغو نمی‌کند.

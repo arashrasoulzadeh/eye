@@ -44,17 +44,36 @@ class EyeClient(context: Context, private val options: EyeOptions) {
     }
 
     fun ensureSession(onResult: (Result<String>) -> Unit) {
-        synchronized(lock) { sessionId }?.let { onResult(Result.success(it)); return }
-        executor.execute {
-            runCatching {
-                val response = request("/sessions", sessionRequestBody(options.tenantId, "platform", "android", options.collectDeviceInfo), "POST")
-                val id = response.optString("ID", response.optString("id"))
-                require(id.isNotBlank()) { "session response did not contain ID" }
-                synchronized(lock) { sessionId = id }
-                prefs.edit().putString(sessionKey, id).apply()
-                id
-            }.onSuccess { main.post { onResult(Result.success(it)) } }
-                .onFailure { main.post { onResult(Result.failure(it)) } }
+        val cached = synchronized(lock) {
+            if (closed) {
+                main.post { onResult(Result.failure(IllegalStateException("client is closed"))) }
+                return
+            }
+            sessionId
+        }
+        if (cached != null) { onResult(Result.success(cached)); return }
+        try {
+            executor.execute {
+                val result = runCatching {
+                    resolveMemorySession(
+                        cached = { synchronized(lock) { check(!closed) { "client is closed" }; sessionId } },
+                        create = {
+                            val response = request("/sessions", sessionRequestBody(options.tenantId, "platform", "android", options.collectDeviceInfo), "POST")
+                            response.optString("ID", response.optString("id"))
+                        },
+                        persist = { id ->
+                            synchronized(lock) {
+                                check(!closed) { "client is closed" }
+                                prefs.edit().putString(sessionKey, id).apply()
+                                sessionId = id
+                            }
+                        }
+                    )
+                }
+                main.post { onResult(result) }
+            }
+        } catch (error: Exception) {
+            main.post { onResult(Result.failure(error)) }
         }
     }
 
