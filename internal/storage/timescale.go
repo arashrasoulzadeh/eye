@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"time"
 
 	"gorm.io/gorm"
@@ -57,6 +58,9 @@ func (r *TimescaleRepo) GetSession(id string) (*model.Session, error) {
 }
 
 func (r *TimescaleRepo) DeleteExpiredEvents(retention time.Duration) (int64, error) {
+	if retention <= 0 {
+		return 0, errors.New("retention window must be positive")
+	}
 	cutoff := time.Now().Add(-retention)
 	res := r.DB.Where("ingest_ts < ?", cutoff).Delete(&model.Event{})
 	return res.RowsAffected, res.Error
