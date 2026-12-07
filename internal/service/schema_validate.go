@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
+	"sort"
 	"gorm.io/gorm"
 
 	"github.com/arashrasoulzadeh/eye/internal/model"
@@ -136,6 +138,90 @@ func validateVersionedAdmission(db *gorm.DB, tenantID, name string, event map[st
 	payload, ok := event["payload"].(map[string]any)
 	if !ok || payload == nil { return false }
 	redacted, _ := ApplyPIIPolicy(payload, fields, detect).(map[string]any)
-	errs, err := ValidateEventAgainstSchema(redacted, &schemas[0])
+	errs, err := validateVersionedPayload(redacted, schemas[0].Definition)
 	return err == nil && len(errs) == 0
+}
+
+
+// Versioned admission fails closed for unsupported schema keywords rather than
+// implying full JSON Schema support. Legacy validation remains permissive.
+func validateVersionedPayload(payload map[string]any, definition string) ([]string, error) {
+	def, err := parseVersionedSchema(json.RawMessage(definition))
+	if err != nil { return nil, err }
+	return validateVersionedValue(payload, def, ""), nil
+}
+
+func parseVersionedSchema(raw json.RawMessage) (jsonSchema, error) {
+	var fields map[string]json.RawMessage
+	var def jsonSchema
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		return def, fmt.Errorf("schema must be an object")
+	}
+	for key, value := range fields {
+		switch key {
+		case "type":
+			if err := json.Unmarshal(value, &def.Type); err != nil { return def, err }
+			switch def.Type {
+			case "object","array","string","number","integer","boolean","null":
+			default: return def, fmt.Errorf("unsupported schema type")
+			}
+		case "properties":
+			var properties map[string]json.RawMessage
+			if err := json.Unmarshal(value, &properties); err != nil || properties == nil {
+				return def, fmt.Errorf("properties must be an object")
+			}
+			def.Properties = make(map[string]jsonSchema, len(properties))
+			for name, child := range properties {
+				parsed, err := parseVersionedSchema(child)
+				if err != nil { return def, err }
+				def.Properties[name] = parsed
+			}
+		case "required":
+			if err := json.Unmarshal(value, &def.Required); err != nil || def.Required == nil {
+				return def, fmt.Errorf("required must be an array of strings")
+			}
+		default:
+			return def, fmt.Errorf("unsupported schema keyword")
+		}
+	}
+	if def.Type != "" && def.Type != "object" && (def.Properties != nil || def.Required != nil) {
+		return def, fmt.Errorf("object keywords require an object schema")
+	}
+	return def, nil
+}
+
+func validateVersionedValue(value any, def jsonSchema, path string) []string {
+	if def.Type == "object" || def.Properties != nil || def.Required != nil {
+		obj, ok := value.(map[string]any)
+		if !ok || obj == nil { return []string{fieldPath(path)+"expected object"} }
+		var errs []string
+		for _, required := range def.Required {
+			if _, exists := obj[required]; !exists { errs = append(errs, fieldPath(joinPath(path,required))+"required field missing") }
+		}
+		keys := make([]string,0,len(def.Properties))
+		for key := range def.Properties { keys = append(keys,key) }
+		sort.Strings(keys)
+		for _, key := range keys {
+			if item, exists := obj[key]; exists { errs = append(errs,validateVersionedValue(item,def.Properties[key],joinPath(path,key))...) }
+		}
+		return errs
+	}
+	if def.Type == "" { return nil }
+	valid := matchesPrimitiveType(value, def.Type)
+	switch def.Type {
+	case "null":
+		valid = value == nil
+	case "integer":
+		switch n := value.(type) {
+		case float64:
+			valid = !math.IsNaN(n) && !math.IsInf(n,0) && math.Trunc(n)==n
+		case json.Number:
+			// HTTP normalization preserves json.Number only for integer
+			// literals; ordinary decimal/exponent numbers arrive as float64.
+			valid = json.Valid([]byte(n.String())) && !strings.ContainsAny(n.String(),".eE") && len(n.String())>0 && (n.String()[0]=='-' || (n.String()[0]>='0' && n.String()[0]<='9'))
+		default: valid = false
+		}
+	}
+	if !valid { return []string{fieldPath(path)+"expected "+def.Type} }
+	return nil
 }

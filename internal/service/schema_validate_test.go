@@ -99,3 +99,26 @@ func TestJoinPath(t *testing.T) {
 		}
 	}
 }
+
+func TestVersionedSchemaSubset(t *testing.T) {
+	for _,tc:=range []struct{name,definition string; payload map[string]any; valid bool}{
+		{"integer","{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"integer\"}}}",map[string]any{"n":float64(2)},true},
+		{"fraction","{\"properties\":{\"n\":{\"type\":\"integer\"}}}",map[string]any{"n":float64(2.5)},false},
+		{"large integer","{\"properties\":{\"n\":{\"type\":\"integer\"}}}",map[string]any{"n":json.Number("9007199254740993")},true},
+		{"fraction literal","{\"properties\":{\"n\":{\"type\":\"integer\"}}}",map[string]any{"n":json.Number("9007199254740993.5")},false},
+		{"required without type","{\"required\":[\"x\"]}",map[string]any{},false},
+		{"null type","{\"properties\":{\"x\":{\"type\":\"null\"}}}",map[string]any{"x":nil},true},
+		{"non-null","{\"properties\":{\"x\":{\"type\":\"null\"}}}",map[string]any{"x":"x"},false},
+		{"null definition","null",map[string]any{},false},
+		{"unknown type","{\"type\":\"unknown\"}",map[string]any{},false},
+		{"unsupported keyword","{\"type\":\"object\",\"additionalProperties\":false}",map[string]any{},false},
+		{"nested","{\"properties\":{\"x\":{\"required\":[\"y\"]}}}",map[string]any{"x":map[string]any{}},false},
+	}{
+		t.Run(tc.name,func(t *testing.T){
+			errs,err:=validateVersionedPayload(tc.payload,tc.definition)
+			if valid:=err==nil&&len(errs)==0;valid!=tc.valid{t.Fatalf("valid=%v errors=%v err=%v",valid,errs,err)}
+		})
+	}
+	// The legacy validator retains its documented permissive behavior.
+	if !matchesPrimitiveType(float64(2.5),"integer"){t.Fatal("legacy behavior changed")}
+}
