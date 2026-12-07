@@ -2,6 +2,8 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"sort"
 	"strings"
@@ -9,7 +11,11 @@ import (
 	"github.com/arashrasoulzadeh/eye/internal/service"
 )
 
-type SchemasHandler struct{ Svc *service.AdminService }
+type SchemasHandler struct {
+	Svc *service.AdminService
+	PIIFields []string
+	DetectPII bool
+}
 
 func (h *SchemasHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/schemas")
@@ -17,21 +23,52 @@ func (h *SchemasHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if r.Method == http.MethodPost && strings.HasSuffix(path, "/validate") {
 		schemaID := strings.TrimSuffix(path, "/validate")
+		mode := r.URL.Query().Get("mode")
+		if mode != "" && mode != "reject_versioned" {
+			http.Error(w, "unsupported preview mode", http.StatusBadRequest)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxIngestRequestBytes)
 		var b struct {
 			Payload map[string]any `json:"payload"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		decoder := json.NewDecoder(r.Body)
+		if mode == "reject_versioned" { decoder.UseNumber() }
+		err := decoder.Decode(&b)
+		if err == nil {
+			var trailing any
+			if nextErr := decoder.Decode(&trailing); nextErr != io.EOF {
+				err = nextErr
+				if err == nil { err = errors.New("multiple JSON values") }
+			}
+		}
+		if err != nil {
+			var oversized *http.MaxBytesError
+			if errors.As(err, &oversized) { http.Error(w, "preview body too large", http.StatusRequestEntityTooLarge) } else {
+				http.Error(w, "invalid preview JSON", http.StatusBadRequest)
+			}
 			return
 		}
+		if mode == "reject_versioned" {
+			if b.Payload == nil { http.Error(w, "payload object required", http.StatusBadRequest); return }
+			value, err := normalizeIngestJSON(b.Payload, true)
+			if err != nil { http.Error(w, "invalid preview number", http.StatusBadRequest); return }
+			b.Payload = value.(map[string]any)
+		}
+
 		schema, err := h.Svc.GetSchema(schemaID)
 		if err != nil {
 			http.Error(w, "schema not found", http.StatusNotFound)
 			return
 		}
-		errs, err := service.ValidateEventAgainstSchema(b.Payload, schema)
+		var errs []string
+		if mode == "reject_versioned" {
+			errs, err = service.ValidateVersionedEventAgainstSchema(b.Payload, schema, h.PIIFields, h.DetectPII)
+		} else {
+			errs, err = service.ValidateEventAgainstSchema(b.Payload, schema)
+		}
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			http.Error(w, "invalid or unsupported schema definition", http.StatusBadRequest)
 			return
 		}
 		json.NewEncoder(w).Encode(map[string]any{"valid": len(errs) == 0, "errors": errs})

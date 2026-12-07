@@ -183,8 +183,8 @@ func run(ctx context.Context) error {
 	mux.Handle("/tenants/", adminAuth(&handler.TenantsHandler{Svc: adminSvc}))
 	mux.Handle("/tenants/data/", adminAuth(&handler.TenantDataHandler{DB: db, Sessions: liveSessions}))
 	mux.Handle("/tenant-usage/", adminAuth(&handler.UsageHandler{DB: db, Svc: &service.UsageService{DB: db}}))
-	mux.Handle("/schemas", adminAuth(&handler.SchemasHandler{Svc: adminSvc}))
-	mux.Handle("/schemas/", adminAuth(&handler.SchemasHandler{Svc: adminSvc}))
+	mux.Handle("/schemas", adminAuth(&handler.SchemasHandler{Svc: adminSvc, PIIFields: piiFields, DetectPII: cfg.PIIDetection}))
+	mux.Handle("/schemas/", adminAuth(&handler.SchemasHandler{Svc: adminSvc, PIIFields: piiFields, DetectPII: cfg.PIIDetection}))
 	// /sessions accepts the admin key OR a tenant's own API key for POST
 	// (session creation) — a public CDN SDK running in the browser must be
 	// able to call this with only its tenant key, never the admin key.

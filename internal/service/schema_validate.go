@@ -137,8 +137,7 @@ func validateVersionedAdmission(db *gorm.DB, tenantID, name string, event map[st
 	if err := db.Where("tenant_id = ? AND name = ? AND version = ?", tenantID, name, version).Limit(2).Find(&schemas).Error; err != nil || len(schemas) != 1 { return false }
 	payload, ok := event["payload"].(map[string]any)
 	if !ok || payload == nil { return false }
-	redacted, _ := ApplyPIIPolicy(payload, fields, detect).(map[string]any)
-	errs, err := validateVersionedPayload(redacted, schemas[0].Definition)
+	errs, err := ValidateVersionedEventAgainstSchema(payload, &schemas[0], fields, detect)
 	return err == nil && len(errs) == 0
 }
 
@@ -224,4 +223,12 @@ func validateVersionedValue(value any, def jsonSchema, path string) []string {
 	}
 	if !valid { return []string{fieldPath(path)+"expected "+def.Type} }
 	return nil
+}
+
+// ValidateVersionedEventAgainstSchema previews the same redacted payload
+// constraints as versioned admission, without admission or persistence.
+func ValidateVersionedEventAgainstSchema(payload map[string]any, schema *model.Schema, fields []string, detect bool) ([]string, error) {
+	if payload == nil || schema == nil { return nil, fmt.Errorf("payload object and schema are required") }
+	redacted, _ := ApplyPIIPolicy(payload, fields, detect).(map[string]any)
+	return validateVersionedPayload(redacted, schema.Definition)
 }
