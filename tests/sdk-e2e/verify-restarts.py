@@ -52,6 +52,15 @@ for path in map(Path, sys.argv[1:]):
             break
         assert time.monotonic() < deadline, "confirmed events never materialized"
         time.sleep(0.1)
+    # Membership alone does not establish wire-content fidelity. Compare the
+    # actual materialized JSON with the original synthetic SDK event values.
+    by_id = {row["EventID"]: row for row in rows if row["EventID"] in expected}
+    for event in original:
+        row = by_id[event["event_id"]]
+        assert row["TenantID"] == tenant and row["SessionID"] == event["session_id"]
+        assert row["EventName"] == event["event_name"] and row["ClientTS"] == event["client_ts"]
+        assert json.loads(row["Payload"]) == event.get("payload"), (path, "payload changed")
+        assert json.loads(row["Dims"]) == event.get("dims"), (path, "dimensions changed")
     fixtures.append((path, original, ids, expected, session))
     print(path.name + ": real API restart, isolation and materialization passed")
 

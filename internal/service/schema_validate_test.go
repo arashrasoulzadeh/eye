@@ -2,6 +2,7 @@ package service
 
 import (
 	"testing"
+	"encoding/json"
 )
 
 func TestMatchesPrimitiveType(t *testing.T) {
@@ -14,6 +15,9 @@ func TestMatchesPrimitiveType(t *testing.T) {
 		{"hello", "number", false},
 		{float64(42), "number", true},
 		{float64(42), "integer", true},
+		{json.Number("9007199254740993"), "number", true},
+		{json.Number("9007199254740993"), "integer", true},
+		{json.Number("9007199254740993"), "string", false},
 		{float64(42), "string", false},
 		{true, "boolean", true},
 		{true, "string", false},
@@ -43,6 +47,7 @@ func TestGoType(t *testing.T) {
 	}{
 		{"hello", "string"},
 		{float64(42), "number"},
+		{json.Number("9007199254740993"), "number"},
 		{true, "boolean"},
 		{[]any{1, 2}, "array"},
 		{map[string]any{"a": 1}, "object"},

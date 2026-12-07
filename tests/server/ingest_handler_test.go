@@ -132,3 +132,38 @@ func TestIngestRequestSizeAndTrailingJSON(t *testing.T) {
 		if w.Code!=tc.want { t.Fatalf("status %d want %d",w.Code,tc.want) }
 	}
 }
+
+func TestIngestHTTPPreservesLargeIntegerJSON(t *testing.T) {
+	for _, stream := range []bool{false,true} {
+		t.Run(map[bool]string{false:"regular",true:"stream"}[stream],func(t *testing.T){
+			db:=newIngestHandlerTestDB(t)
+			pool,err:=db.DB()
+			if err!=nil{t.Fatal(err)}
+			defer pool.Close()
+			if err:=db.Create(&model.Session{ID:"precision-session",TenantID:"t"}).Error;err!=nil{t.Fatal(err)}
+			if err:=db.Create(&model.Schema{TenantID:"t",Name:"precision",Version:1,Definition:`{"type":"object","properties":{"large":{"type":"number"}},"required":["large"]}`}).Error;err!=nil{t.Fatal(err)}
+			q:=&service.IngestQueue{DB:db}
+			var svc handler.Ingester=&service.IngestService{Repo:repository.New(db),Queue:q,SchemaMode:"reject"}
+			if stream{svc=&service.StreamIngestPipeline{Repo:repository.New(db),Queue:q,SchemaMode:"reject"}}
+			h:=handler.TenantIngestAuth("admin",func(tenant,key string)bool{return tenant=="t"&&key=="client"},func(string)(string,bool){return "t",true},&handler.IngestHandler{Svc:svc})
+			body:=`{"events":[{"event_id":"precision","session_id":"precision-session","event_name":"precision","client_ts":123,"event_version":1,"payload":{"large":9007199254740993,"nested":[-9007199254740993,9223372036854775807,18446744073709551615],"safe":1.0,"decimal":1.25},"dims":{"large":9007199254740995}}]}`
+			req:=httptest.NewRequest(http.MethodPost,"/ingest",strings.NewReader(body))
+			req.Header.Set("x-api-key","client")
+			w:=httptest.NewRecorder()
+			h.ServeHTTP(w,req)
+			var counts map[string]int
+			if err:=json.Unmarshal(w.Body.Bytes(),&counts);err!=nil||w.Code!=200||counts["accepted"]!=1||counts["rejected"]!=0{t.Fatalf("admission: %d %s %v",w.Code,w.Body.String(),err)}
+			if err:=q.Drain(context.Background());err!=nil{t.Fatal(err)}
+			var row model.Event
+			if err:=db.First(&row,"event_id = ?","precision").Error;err!=nil{t.Fatal(err)}
+			if row.Payload!=`{"decimal":1.25,"large":9007199254740993,"nested":[-9007199254740993,9223372036854775807,18446744073709551615],"safe":1}`||row.Dims!=`{"large":9007199254740995}`||row.ClientTS!=123||row.EventVersion!=1{t.Fatalf("payload/dimensions changed: %s %s",row.Payload,row.Dims)}
+			// Equivalent safe-number spellings retain the existing content hash.
+			safe:=`{"events":[{"event_id":"safe-a","session_id":"precision-session","event_name":"safe","client_ts":124,"payload":{"n":1.0}},{"event_id":"safe-b","session_id":"precision-session","event_name":"safe","client_ts":124,"payload":{"n":1}}]}`
+			req=httptest.NewRequest(http.MethodPost,"/ingest",strings.NewReader(safe))
+			req.Header.Set("x-api-key","client")
+			w=httptest.NewRecorder()
+			h.ServeHTTP(w,req)
+			if err:=json.Unmarshal(w.Body.Bytes(),&counts);err!=nil||w.Code!=200||counts["accepted"]!=1||counts["rejected"]!=1{t.Fatalf("safe dedup: %d %s %v",w.Code,w.Body.String(),err)}
+		})
+	}
+}
