@@ -79,3 +79,7 @@ Both in-memory delivery modes snapshot nested JSON payloads and dimensions at Tr
 Set `collectDeviceInfo = false` in either `EyeOptions` or `DurableEyeOptions` to omit client platform/runtime metadata for newly created sessions. Defaults are unchanged. Cached sessions, manual events and server-side IP/User-Agent policies are unaffected.
 
 برای نشست جدید، `collectDeviceInfo = false` در `EyeOptions` یا `DurableEyeOptions` فرادادهٔ محیط اجرای کلاینت را حذف می‌کند. پیش‌فرض تغییر نکرده است. نشست قبلی، رویداد دستی و سیاست IP و User-Agent سرور تغییر نمی‌کنند.
+
+Android memory-only legacy sessions now use endpoint- and tenant-scoped cache keys. Previously unscoped legacy entries are not automatically reused or deleted. Existing receipt-mode cache keys remain unchanged; changing the API key does not change either scoped key.
+
+نشست قدیمی حافظه‌ای Android اکنون کلید ذخیرهٔ وابسته به endpoint و تنانت دارد. نشست قبلی بدون دامنه خودکار استفاده یا حذف نمی‌شود. کلید ذخیرهٔ حالت رسید تغییر نمی‌کند و چرخش کلید API دامنهٔ نشست را عوض نمی‌کند.
