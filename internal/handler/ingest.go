@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/arashrasoulzadeh/eye/internal/metrics"
@@ -64,12 +65,22 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxIngestRequestBytes)
 	decoder := json.NewDecoder(r.Body)
+	decoder.UseNumber()
 	err := decoder.Decode(&body)
 	if err == nil {
 		var extra any
 		if trailing := decoder.Decode(&extra); trailing != io.EOF {
 			err = trailing
 			if err == nil { err = errors.New("multiple JSON values") }
+		}
+	}
+	if err == nil {
+		for _, event := range body.Events {
+			for key, value := range event {
+				event[key], err = normalizeIngestJSON(value, key == "payload" || key == "dims")
+				if err != nil { break }
+			}
+			if err != nil { break }
 		}
 	}
 	if err != nil {
@@ -133,4 +144,33 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	json.NewEncoder(w).Encode(map[string]int{"accepted": a, "rejected": rej + sampled})
+}
+
+// Preserve large integer literals in event content rather than rounding them
+// through binary64. Ordinary numbers retain the previous float64 normalization
+// (including content hashes for equivalent spellings such as 1 and 1.0).
+// Envelope fields retain their existing numeric representation and validation.
+func normalizeIngestJSON(value any, preserveLargeInts bool) (any, error) {
+	switch v := value.(type) {
+	case json.Number:
+		f, err := v.Float64()
+		if err != nil { return nil, err }
+		if preserveLargeInts && (f >= 1<<53 || f <= -(1<<53)) && !strings.ContainsAny(v.String(), ".eE") {
+			return v, nil
+		}
+		return f, nil
+	case map[string]any:
+		for key, item := range v {
+			normalized, err := normalizeIngestJSON(item, preserveLargeInts)
+			if err != nil { return nil, err }
+			v[key] = normalized
+		}
+	case []any:
+		for i, item := range v {
+			normalized, err := normalizeIngestJSON(item, preserveLargeInts)
+			if err != nil { return nil, err }
+			v[i] = normalized
+		}
+	}
+	return value, nil
 }
