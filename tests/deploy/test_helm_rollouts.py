@@ -90,6 +90,31 @@ class HelmRolloutTests(unittest.TestCase):
             self.assertEqual(env["PII_DETECTION"], enabled)
             self.assertEqual(env["SESSION_DISABLE_IP"], enabled)
 
+    def test_ingress_tls_references_existing_secret_for_both_hosts(self):
+        docs = render("--set", "ingress.enabled=true",
+                      "--set", "ingress.requireTLS=true",
+                      "--set", "ingress.tlsSecretName=existing-tls")
+        ingress = resource(docs, "Ingress", "fixture-eye")["spec"]
+        self.assertEqual(ingress["tls"], [{
+            "hosts": ["eye.example.com", "eye-api.example.com"],
+            "secretName": "existing-tls",
+        }])
+        self.assertEqual([rule["host"] for rule in ingress["rules"]],
+                         ingress["tls"][0]["hosts"])
+        self.assertFalse(any(d["kind"] == "Secret" for d in docs))
+
+    def test_ingress_requires_tls_secret_when_requested(self):
+        for args in (
+            ["--set", "ingress.enabled=true", "--set", "ingress.requireTLS=true"],
+            ["--set", "ingress.enabled=true", "--set", "ingress.tlsSecretName=invalid/name"],
+            ["--set", "ingress.enabled=true", "--set", "ingress.apiHost=eye.example.com"],
+        ):
+            with self.subTest(args=args):
+                render(*args, ok=False)
+        docs = render("--set", "ingress.enabled=true")
+        self.assertNotIn("tls", resource(docs, "Ingress", "fixture-eye")["spec"])
+        self.assertFalse(any(d["kind"] == "Ingress" for d in render()))
+
     def test_single_replica_legacy_mode_remains_available(self):
         docs = render()
         spec = resource(docs, "Deployment")["spec"]
