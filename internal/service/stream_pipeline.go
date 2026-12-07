@@ -120,6 +120,10 @@ func (p *StreamIngestPipeline) prepareIngest(tenantID string, events []map[strin
 				continue
 			}
 		}
+		if p.SchemaMode == "reject_versioned" && !validateVersionedAdmission(p.Repo.DB, sess.TenantID, name, e, p.PIIFields, p.DetectPII) {
+			rejected++
+			continue
+		}
 		if p.SchemaMode == "reject" {
 			var schema model.Schema
 			if err := p.Repo.DB.Where("tenant_id = ? AND name = ?", sess.TenantID, name).Order("version desc").First(&schema).Error; err == nil {
