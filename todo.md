@@ -4,10 +4,6 @@ Canonical actionable backlog. Completed items are omitted; implementation histor
 
 Use TDD and the repository rules in [AGENTS.md](AGENTS.md) and [phases.md](phases.md). Before implementing, verify current behavior and avoid duplicating existing functionality. For each task, add appropriate tests, run required checks, commit and push, merge only when validated, then remove the completed checkbox. Keep confirmed gaps distinct from proposed enhancements and design decisions.
 
-## P0 — SDK delivery reliability
-
-- [ ] Verify and align receipt-aware behavior across existing Go, Web, Node, Python, Android, Swift, Flutter and React Native SDKs; implement only missing capabilities and use shared wire-contract tests.
-
 ## P0 — Deployment, security and recovery
 
 - [ ] Enable and verify existing scheduled PostgreSQL backup/restore drills with isolated targets and independent object storage; add representative data reconciliation and measured recovery time/point objectives, including pending events, receipts and quota state.
