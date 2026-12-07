@@ -1,12 +1,31 @@
 {{- if .Values.ingress.enabled }}
+{{- $adminHost := required "ingress.adminHost is required" .Values.ingress.adminHost }}
+{{- $apiHost := required "ingress.apiHost is required" .Values.ingress.apiHost }}
+{{- if eq $adminHost $apiHost }}
+{{- fail "ingress admin and API hosts must be distinct" }}
+{{- end }}
+{{- $tls := .Values.ingress.tlsSecretName }}
+{{- if and .Values.ingress.requireTLS (not $tls) }}
+{{- fail "ingress.requireTLS requires ingress.tlsSecretName" }}
+{{- end }}
+{{- if and $tls (or (gt (len $tls) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $tls))) }}
+{{- fail "ingress.tlsSecretName must be a DNS subdomain Secret name" }}
+{{- end }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata: { name: {{ include "eye.fullname" . }} }
 spec:
-  ingressClassName: {{ .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className | quote }}
+  {{- if $tls }}
+  tls:
+    - hosts:
+        - {{ $adminHost | quote }}
+        - {{ $apiHost | quote }}
+      secretName: {{ $tls | quote }}
+  {{- end }}
   rules:
-    - host: {{ .Values.ingress.adminHost }}
+    - host: {{ $adminHost | quote }}
       http: { paths: [{ path: /, pathType: Prefix, backend: { service: { name: {{ include "eye.fullname" . }}-admin, port: { number: 3000 } } } }] }
-    - host: {{ .Values.ingress.apiHost }}
+    - host: {{ $apiHost | quote }}
       http: { paths: [{ path: /, pathType: Prefix, backend: { service: { name: {{ include "eye.fullname" . }}-server, port: { number: 8080 } } } }] }
 {{- end }}
