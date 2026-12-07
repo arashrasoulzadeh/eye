@@ -209,7 +209,7 @@ func run(ctx context.Context) error {
 	eventsHandler := adminAuth(&handler.EventsHandler{DB: db, Intelligence: intelligenceSvc})
 	mux.Handle("/events", eventsHandler)
 	mux.Handle("/events/", eventsHandler)
-	qs := &service.QueryService{DB: db}
+	qs := &service.QueryService{DB: db, VerifyErasureRevision: true}
 	if cfg.DBDriver == "postgres" || cfg.DBDriver == "postgresql" || cfg.DBDriver == "timescale" {
 		qs.SetTenantContext = storage.SetTenantContext
 	}

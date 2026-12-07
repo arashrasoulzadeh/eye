@@ -21,6 +21,8 @@ type QueryService struct {
 	// every tenant-filtered read also carries transaction-local RLS context.
 	// It remains nil for SQLite/dev deployments.
 	SetTenantContext func(*gorm.DB, string) error
+	// VerifyErasureRevision enables durable invalidation on migrated servers.
+	VerifyErasureRevision bool
 	flights singleflight.Group
 	gateOnce sync.Once
 	queue chan struct{}
@@ -28,6 +30,8 @@ type QueryService struct {
 	tenants map[string]int
 	cacheMu sync.Mutex
 	cache map[string]queryCacheEntry
+	cacheRevision string
+	cacheRevisionKnown bool
 }
 
 type queryCacheEntry struct {
@@ -42,6 +46,28 @@ func cloneQueryRows(rows []model.Event) []model.Event {
 		out[i].IntelligenceTags = append([]string(nil), rows[i].IntelligenceTags...)
 	}
 	return out
+}
+
+// Check the primary database within the existing bounded read budget before
+// consulting cached rows. A failed check must never expose an old result.
+func (q *QueryService) verifiedCacheKey(ctx context.Context, key string) (string, error) {
+	var revision model.LiveCacheRevision
+	err := q.DB.WithContext(ctx).Where("id = ?", 1).Find(&revision).Error
+	q.cacheMu.Lock()
+	defer q.cacheMu.Unlock()
+	if err != nil {
+		q.cache = nil
+		q.cacheRevisionKnown = false
+		return "", err
+	}
+	if !q.cacheRevisionKnown || q.cacheRevision != revision.Revision {
+		q.cache = nil
+	}
+	q.cacheRevision = revision.Revision
+	q.cacheRevisionKnown = true
+	// Separate cache keys by revision even if a concurrent older read
+	// finishes after the newer revision has been observed.
+	return revision.Revision + ":" + key, nil
 }
 
 func (q *QueryService) cached(key string) ([]model.Event, bool) {
@@ -140,6 +166,11 @@ func (q *QueryService) filterContext(ctx context.Context, f EventFilter, limit, 
 		defer func(){ q.tenantMu.Lock(); q.tenants[f.TenantID]--; if q.tenants[f.TenantID] == 0 { delete(q.tenants, f.TenantID) }; q.tenantMu.Unlock() }()
 		select { case analyticsReadGate <- struct{}{}: defer func(){ <-analyticsReadGate }(); case <-work.Done(): return nil, work.Err() }
 		if useCache {
+			if q.VerifyErasureRevision {
+				var err error
+				key, err = q.verifiedCacheKey(work, key)
+				if err != nil { return nil, err }
+			}
 			if rows, ok := q.cached(key); ok { return rows, nil }
 		}
 		rows, err := q.filterDB(work, f, limit, offset)
@@ -152,6 +183,9 @@ func (q *QueryService) filterContext(ctx context.Context, f EventFilter, limit, 
 	keyBytes, err := json.Marshal(struct { Filter EventFilter; Limit, Offset int }{f, limit, offset})
 	if err != nil { return nil, err }
 	key := string(keyBytes)
+	// Do not join a query that may have started before a committed erasure.
+	// Keep the normal per-tenant, queue and shared read limits in run.
+	if q.VerifyErasureRevision { return run(ctx, key) }
 	ch := q.flights.DoChan(key, func() (any, error) {
 		return run(context.WithoutCancel(ctx), key)
 	})
