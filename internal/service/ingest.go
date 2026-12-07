@@ -167,6 +167,10 @@ func (s *IngestService) prepareIngest(tenantID string, events []map[string]any) 
 				ev.Variant = variant
 			}
 		}
+		if s.SchemaMode == "reject_versioned" && !validateVersionedAdmission(s.Repo.DB, ev.TenantID, eventName, e, s.PIIFields, s.DetectPII) {
+			rejected++
+			continue
+		}
 		if s.SchemaMode == "reject" {
 			var schema model.Schema
 			if err := s.Repo.DB.Where("tenant_id = ? AND name = ?", ev.TenantID, eventName).Order("version desc").First(&schema).Error; err == nil {

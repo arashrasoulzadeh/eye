@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"fmt"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -164,6 +165,57 @@ func TestIngestHTTPPreservesLargeIntegerJSON(t *testing.T) {
 			w=httptest.NewRecorder()
 			h.ServeHTTP(w,req)
 			if err:=json.Unmarshal(w.Body.Bytes(),&counts);err!=nil||w.Code!=200||counts["accepted"]!=1||counts["rejected"]!=1{t.Fatalf("safe dedup: %d %s %v",w.Code,w.Body.String(),err)}
+		})
+	}
+}
+
+func TestVersionedSchemaModeAcrossIngestRoutes(t *testing.T) {
+	for _, stream := range []bool{false,true} {
+		t.Run(map[bool]string{false:"regular",true:"stream"}[stream],func(t *testing.T){
+			db:=newIngestHandlerTestDB(t)
+			pool,err:=db.DB()
+			if err!=nil{t.Fatal(err)}
+			defer pool.Close()
+			if err:=db.Create(&model.Session{ID:"schema-session",TenantID:"t"}).Error;err!=nil{t.Fatal(err)}
+			schemas:=[]model.Schema{
+				{ID:"one",TenantID:"t",Name:"versioned",Version:1,Definition:`{"type":"object","required":["old"]}`},
+				{ID:"two",TenantID:"t",Name:"versioned",Version:2,Definition:`{"type":"object","required":["new"]}`},
+				{ID:"foreign",TenantID:"other",Name:"versioned",Version:3,Definition:`{"type":"object"}`},
+				{ID:"duplicate-a",TenantID:"t",Name:"ambiguous",Version:1,Definition:`{"type":"object"}`},
+				{ID:"duplicate-b",TenantID:"t",Name:"ambiguous",Version:1,Definition:`{"type":"object"}`},
+				{ID:"broken",TenantID:"t",Name:"broken",Version:1,Definition:"not json"},
+			}
+			if err:=db.Create(&schemas).Error;err!=nil{t.Fatal(err)}
+			q:=&service.IngestQueue{DB:db}
+			for i,tc:=range []struct{mode,name,version,payload string;want int}{
+				{"reject_versioned","versioned","",`{"old":true}`,1},
+				{"reject_versioned","versioned",`,"event_version":2`,`{"new":true}`,1},
+				{"reject_versioned","versioned",`,"event_version":1`,`{"new":true}`,0},
+				{"reject_versioned","versioned",`,"event_version":3`,`{}`,0},
+				{"reject_versioned","versioned",`,"event_version":1.5`,`{"old":true}`,0},
+				{"reject_versioned","versioned",`,"event_version":"1"`,`{"old":true}`,0},
+				{"reject_versioned","versioned",`,"event_version":null`,`{"old":true}`,0},
+				{"reject_versioned","unknown","",`{}`,0},
+				{"reject_versioned","ambiguous","",`{}`,0},
+				{"reject_versioned","broken","",`{}`,0},
+				{"reject","versioned","",`{"new":true}`,1},
+				{"reject","unknown","",`{}`,1},
+				{"off","versioned","",`{}`,1},
+			}{
+				var svc handler.Ingester=&service.IngestService{Repo:repository.New(db),Queue:q,SchemaMode:tc.mode}
+				if stream{svc=&service.StreamIngestPipeline{Repo:repository.New(db),Queue:q,SchemaMode:tc.mode}}
+				h:=handler.TenantIngestAuth("admin",func(tenant,key string)bool{return tenant=="t"&&key=="client"},func(string)(string,bool){return "t",true},&handler.IngestHandler{Svc:svc})
+				id:=fmt.Sprintf("schema-event-%d",i)
+				body:=fmt.Sprintf(`{"events":[{"event_id":%q,"session_id":"schema-session","event_name":%q,"client_ts":%d%s,"payload":%s}]}`,id,tc.name,i+1,tc.version,tc.payload)
+				req:=httptest.NewRequest(http.MethodPost,"/ingest",strings.NewReader(body))
+				req.Header.Set("x-api-key","client")
+				w:=httptest.NewRecorder()
+				h.ServeHTTP(w,req)
+				var counts map[string]int
+				if err:=json.Unmarshal(w.Body.Bytes(),&counts);err!=nil||w.Code!=200||counts["accepted"]!=tc.want||counts["rejected"]!=1-tc.want{t.Fatalf("case %d: %d %s %v",i,w.Code,w.Body.String(),err)}
+				var receipts int64
+				if err:=db.Model(&model.IngestReceipt{}).Where("event_id = ?",id).Count(&receipts).Error;err!=nil||receipts!=int64(tc.want){t.Fatalf("case %d: receipts=%d err=%v",i,receipts,err)}
+			}
 		})
 	}
 }

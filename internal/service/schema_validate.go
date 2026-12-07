@@ -3,6 +3,8 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"math"
+	"gorm.io/gorm"
 
 	"github.com/arashrasoulzadeh/eye/internal/model"
 )
@@ -117,4 +119,23 @@ func joinPath(path, key string) string {
 		return key
 	}
 	return path + "." + key
+}
+
+
+// validateVersionedAdmission is opt-in. Unlike legacy reject mode, missing,
+// duplicate or unreadable versions are never treated as unrestricted events.
+func validateVersionedAdmission(db *gorm.DB, tenantID, name string, event map[string]any, fields []string, detect bool) bool {
+	version := 1
+	if raw, exists := event["event_version"]; exists {
+		n, ok := raw.(float64)
+		if !ok || math.IsNaN(n) || n < 1 || n > math.MaxInt32 || math.Trunc(n) != n { return false }
+		version = int(n)
+	}
+	var schemas []model.Schema
+	if err := db.Where("tenant_id = ? AND name = ? AND version = ?", tenantID, name, version).Limit(2).Find(&schemas).Error; err != nil || len(schemas) != 1 { return false }
+	payload, ok := event["payload"].(map[string]any)
+	if !ok || payload == nil { return false }
+	redacted, _ := ApplyPIIPolicy(payload, fields, detect).(map[string]any)
+	errs, err := ValidateEventAgainstSchema(redacted, &schemas[0])
+	return err == nil && len(errs) == 0
 }
