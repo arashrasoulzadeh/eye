@@ -5,7 +5,7 @@ import "time"
 type Tenant struct {
 	ID              string `gorm:"primaryKey"`
 	Name            string
-	APIKey          string
+	APIKey          string `json:"-"`
 	APIKeyExpiresAt *time.Time
 	APIKeyRevokedAt *time.Time
 	// Tier picks the tenant's ingest rate limit (see service.TierRates /
