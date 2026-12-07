@@ -1,10 +1,13 @@
+import os
 import pathlib
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 
-SCRIPT = pathlib.Path(__file__).resolve().parents[2] / "deploy/backup/restore-summary.py"
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "deploy/backup/restore-summary.py"
 
 
 class RestoreSummaryTests(unittest.TestCase):
@@ -34,6 +37,39 @@ class RestoreSummaryTests(unittest.TestCase):
                 result = self.run_summary(text)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, "")
+
+    def test_workflow_does_not_publish_raw_restore_diagnostics(self):
+        workflow = (ROOT / ".github/workflows/restore-drill.yml").read_text()
+        step = workflow.split("      - name: Run isolated encrypted restore drill\n", 1)[1]
+        step = step.split("      - name:", 1)[0].split("        run: |\n", 1)[1]
+        command = textwrap.dedent(step)
+        for exit_code in (0, 1):
+            with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as directory:
+                root = pathlib.Path(directory)
+                (root / "eye-backup").mkdir()
+                docker = root / "docker"
+                docker.write_text("#!/bin/sh\n"
+                                  "printf '%s\\n' PRIVATE_ROW_FIXTURE reconciliation_verified=true "
+                                  "snapshot_age_seconds=500 restore_elapsed_seconds=12 'restore drill passed'\n"
+                                  "echo PRIVATE_DIAGNOSTIC_FIXTURE >&2\n"
+                                  "exit \"$DRILL_FIXTURE_EXIT\"\n")
+                docker.chmod(0o700)
+                summary = root / "summary"
+                env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
+                           RUNNER_TEMP=str(root), GITHUB_STEP_SUMMARY=str(summary),
+                           DRILL_AGE_IDENTITY="synthetic fixture", DRILL_FIXTURE_EXIT=str(exit_code))
+                result = subprocess.run(["bash", "-c", command], cwd=ROOT, env=env,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode == 0, exit_code == 0)
+                output = result.stdout + result.stderr + (summary.read_text() if summary.exists() else "")
+                self.assertNotIn("PRIVATE_ROW_FIXTURE", output)
+                self.assertNotIn("PRIVATE_DIAGNOSTIC_FIXTURE", output)
+                self.assertFalse((root / "eye-backup/identity").exists())
+                if exit_code == 0:
+                    self.assertIn("Reconciliation: verified", summary.read_text())
+                else:
+                    self.assertFalse(summary.exists())
+                    self.assertIn("Restore drill failed", result.stderr)
 
 
 if __name__ == "__main__":
