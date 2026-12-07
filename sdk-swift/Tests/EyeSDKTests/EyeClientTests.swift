@@ -117,7 +117,40 @@ final class EyeClientTests: XCTestCase {
             exp.fulfill()
         }
         wait(for: [exp], timeout: 2.0)
-        XCTAssertEqual(store.values["eye_session_id"], "sess-abc")
+        XCTAssertEqual(Array(store.values.values), ["sess-abc"])
+    }
+
+    func testSessionCacheIsScopedToTenantCollectorAndNamespace() {
+        let store = MockStore()
+        store.values["eye_session_id"] = "unverified-legacy"
+        var requests = 0
+        MockURLProtocol.handler = { _ in
+            requests += 1
+            return (200, Data("{\"ID\":\"new-\(requests)\"}".utf8))
+        }
+        defer { MockURLProtocol.handler = nil }
+        func session(_ tenant: String, _ endpoint: String, _ key: String, _ namespace: String = "eye_session_id") -> String? {
+            var opts = EyeClient.Options(endpoint: endpoint, apiKey: key, tenantId: tenant)
+            opts.storageKey = namespace
+            opts.flushIntervalSeconds = 0
+            let client = EyeClient(options: opts, store: store, urlSession: mockSession())
+            var result: String?
+            let done = expectation(description: "session")
+            client.ensureSession { response in
+                result = try? response.get()
+                done.fulfill()
+            }
+            wait(for: [done], timeout: 3)
+            return result
+        }
+        XCTAssertEqual(session("one", "https://a.test", "k"), "new-1")
+        XCTAssertEqual(session("two", "https://a.test", "k"), "new-2")
+        XCTAssertEqual(session("one", "https://b.test", "k"), "new-3")
+        XCTAssertEqual(session("one", "https://a.test", "rotated"), "new-1")
+        XCTAssertEqual(session("one", "https://a.test", "k", "custom"), "new-4")
+        XCTAssertEqual(session("two", "https://a.test", "k", "custom"), "new-5")
+        XCTAssertEqual(requests, 5)
+        XCTAssertEqual(store.values["eye_session_id"], "unverified-legacy")
     }
 
     func testFlushClearsBufferOnSuccess() {
