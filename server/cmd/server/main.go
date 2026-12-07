@@ -194,7 +194,7 @@ func run(ctx context.Context) error {
 	}
 	sessionsHandler := &handler.SessionsHandler{DB: db, SetTenantContext: setTenantContext, GeoIP: geoIP, Intelligence: intelligenceSvc, DisableIP: cfg.SessionDisableIP, DisableUserAgent: cfg.SessionDisableUserAgent, DisableDeviceInfo: cfg.SessionDisableDeviceInfo, PIIFields: piiFields, DetectPII: cfg.PIIDetection}
 	adminSessions := adminAuth(sessionsHandler)
-	createSession := handler.Audit(db, handler.TenantOrAdminAuth(cfg.AdminKey, verifyTenantKey, sessionsHandler))
+	createSession := handler.TenantOrAdminAuth(cfg.AdminKey, verifyTenantKey, handler.Audit(db, sessionsHandler))
 	mux.HandleFunc("/sessions", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.Header.Get("x-admin-session") == "" {
 			createSession.ServeHTTP(w, r)

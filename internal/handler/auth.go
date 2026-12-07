@@ -64,32 +64,43 @@ func AdminAuth(adminKey string, next http.Handler) http.Handler {
 // wrapped with this — only session creation needs it.
 func TenantOrAdminAuth(adminKey string, verify func(tenantID, apiKey string) bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if k := r.Header.Get("x-admin-key"); secureKeyEqual(adminKey, k) {
-			next.ServeHTTP(w, r)
+		admin := secureKeyEqual(adminKey, r.Header.Get("x-admin-key"))
+		apiKey := r.Header.Get("x-api-key")
+		if r.Method != http.MethodPost {
+			if admin { next.ServeHTTP(w,r); return }
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-
-		if r.Method == http.MethodPost {
-			apiKey := r.Header.Get("x-api-key")
-			body, err := io.ReadAll(r.Body)
-			if err == nil {
-				var b struct {
-					TenantID string `json:"tenant_id"`
-				}
-				if json.Unmarshal(body, &b) == nil && b.TenantID != "" && apiKey != "" && verify(b.TenantID, apiKey) {
-					r.Body = io.NopCloser(bytes.NewReader(body))
-					next.ServeHTTP(w, r)
-					return
-				}
-			}
-			// Restore the body even on the failure path, in case a future
-			// caller wants to log/inspect it before the 401 response.
-			r.Body = io.NopCloser(bytes.NewReader(body))
+		if !admin && apiKey == "" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
 		}
-
+		r.Body = http.MaxBytesReader(w, r.Body, maxSessionRequestBytes)
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				http.Error(w, "session body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
+			http.Error(w, "invalid session request", http.StatusBadRequest)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if admin { next.ServeHTTP(w,r); return }
+		var b struct { TenantID string `json:"tenant_id"` }
+		if json.Unmarshal(body, &b) == nil && b.TenantID != "" && verify(b.TenantID, apiKey) {
+			ctx := context.WithValue(r.Context(), authenticatedSessionTenantKey{}, b.TenantID)
+			next.ServeHTTP(w,r.WithContext(ctx))
+			return
+		}
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 	})
 }
+
+type authenticatedSessionTenantKey struct{}
+
+const maxSessionRequestBytes = 64 << 10
 
 type authenticatedIngestTenantKey struct{}
 
