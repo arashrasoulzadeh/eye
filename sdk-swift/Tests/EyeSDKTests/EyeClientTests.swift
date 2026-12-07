@@ -120,6 +120,55 @@ final class EyeClientTests: XCTestCase {
         XCTAssertEqual(Array(store.values.values), ["sess-abc"])
     }
 
+
+    func testConcurrentSessionCreationAndExplicitRestore() {
+        for restore in [false, true] {
+            let entered = DispatchSemaphore(value: 0)
+            let release = DispatchSemaphore(value: 0)
+            let lock = NSLock()
+            var requests = 0
+            MockURLProtocol.handler = { _ in
+                lock.lock()
+                requests += 1
+                lock.unlock()
+                entered.signal()
+                _ = release.wait(timeout: .now() + 3)
+                return (200, Data("{\"ID\":\"remote\"}".utf8))
+            }
+            defer { MockURLProtocol.handler = nil }
+            let store = MockStore()
+            var opts = EyeClient.Options(endpoint: "https://example.invalid", apiKey: "k", tenantId: "t")
+            opts.flushIntervalSeconds = 0
+            let client = EyeClient(options: opts, store: store, urlSession: mockSession())
+            let first = expectation(description: "first waiter")
+            let second = expectation(description: "second waiter")
+            let expected = restore ? "restored" : "remote"
+            client.ensureSession { result in
+                XCTAssertEqual(try? result.get(), expected)
+                first.fulfill()
+            }
+            XCTAssertEqual(entered.wait(timeout: .now() + 2), .success)
+            client.ensureSession { result in
+                XCTAssertEqual(try? result.get(), expected)
+                second.fulfill()
+            }
+            if restore { client.setSessionId("restored") }
+            release.signal()
+            release.signal()
+            wait(for: [first, second], timeout: 5)
+            let cached = expectation(description: "cached waiter")
+            client.ensureSession { result in
+                XCTAssertEqual(try? result.get(), expected)
+                cached.fulfill()
+            }
+            wait(for: [cached], timeout: 2)
+            lock.lock()
+            XCTAssertEqual(requests, 1)
+            lock.unlock()
+            XCTAssertEqual(Array(store.values.values), [expected])
+        }
+    }
+
     func testSessionCacheIsScopedToTenantCollectorAndNamespace() {
         let store = MockStore()
         store.values["eye_session_id"] = "unverified-legacy"
