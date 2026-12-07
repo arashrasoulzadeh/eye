@@ -68,13 +68,17 @@ jobs:
           identity="$RUNNER_TEMP/eye-backup/identity"
           trap 'rm -f -- "$identity"' EXIT
           printf '%s\n' "$DRILL_AGE_IDENTITY" > "$identity"
-          docker run --rm --user "$(id -u):$(id -g)" \
+          # PostgreSQL errors may contain restored row values; publish only the validated summary.
+          if ! docker run --rm --user "$(id -u):$(id -g)" \
             -v "$RUNNER_TEMP/eye-backup:/backup:ro" \
             -e DRILL_DATABASE_URL -e DRILL_TIMESCALE_VERSION -e DRILL_MAX_SNAPSHOT_AGE_SECONDS -e DRILL_MAX_RESTORE_SECONDS \
             -e DRILL_REQUIRE_ENCRYPTION=true -e DRILL_REQUIRE_RECONCILIATION=true \
             -e DRILL_AGE_IDENTITY_FILE=/backup/identity \
             -e BACKUP_FILE=/backup/eye.dump \
-            --entrypoint /usr/local/bin/eye-restore-drill eye-restore-drill:ci > "$RUNNER_TEMP/eye-backup/restore-result"
+            --entrypoint /usr/local/bin/eye-restore-drill eye-restore-drill:ci > "$RUNNER_TEMP/eye-backup/restore-result" 2>/dev/null; then
+            echo "::error::Restore drill failed; raw database diagnostics suppressed." >&2
+            exit 1
+          fi
           python3 deploy/backup/restore-summary.py "$RUNNER_TEMP/eye-backup/restore-result" >> "$GITHUB_STEP_SUMMARY"
       - name: Remove downloaded fixture and identity
         if: always()
