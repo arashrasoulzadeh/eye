@@ -7,11 +7,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"net/url"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -58,6 +58,30 @@ func newServer() *server {
 	}
 }
 
+const maxProxyResponseBytes = 1024 * 1024
+
+var proxyClient = &http.Client{
+	Timeout: 15 * time.Second,
+	// x-api-key is a custom header and must never be forwarded to a
+	// redirect destination, even when the host happens to match.
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+func proxyStatus(code int) error {
+	switch code {
+	case http.StatusBadRequest:
+		return status.Error(codes.InvalidArgument, "invalid upstream request")
+	case http.StatusUnauthorized:
+		return status.Error(codes.Unauthenticated, "upstream authentication failed")
+	case http.StatusForbidden:
+		return status.Error(codes.PermissionDenied, "upstream authorization failed")
+	case http.StatusRequestEntityTooLarge, http.StatusTooManyRequests:
+		return status.Error(codes.ResourceExhausted, "upstream request limit reached")
+	default:
+		return status.Error(codes.Unavailable, "upstream request failed")
+	}
+}
+
 func (s *server) proxy(ctx context.Context, path string, body any) ([]byte, int, error) {
 	payload, err := json.Marshal(body)
 	if err != nil {
@@ -73,13 +97,18 @@ func (s *server) proxy(ctx context.Context, path string, body any) ([]byte, int,
 		}
 	}
 	req.Header.Set("content-type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := proxyClient.Do(req)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(resp.Body)
-	return data, resp.StatusCode, err
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, resp.StatusCode, nil
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxProxyResponseBytes+1))
+	if err != nil { return nil, 0, err }
+	if len(data) > maxProxyResponseBytes { return nil, 0, errors.New("upstream response too large") }
+	return data, resp.StatusCode, nil
 }
 
 func (s *server) authenticate(ctx context.Context) (string, error) {
@@ -115,16 +144,16 @@ func (s *server) CreateSession(ctx context.Context, req *eyev1.CreateSessionRequ
 	if s.apiURL != "" {
 		data, code, err := s.proxy(ctx, "/sessions", map[string]string{"tenant_id": req.GetTenantId()})
 		if err != nil {
-			return nil, status.Error(codes.Unavailable, err.Error())
+			return nil, status.Error(codes.Unavailable, "upstream transport failed")
 		}
-		if code >= 300 {
-			return nil, status.Error(codes.Unauthenticated, string(data))
+		if code < 200 || code >= 300 {
+			return nil, proxyStatus(code)
 		}
 		var session struct {
 			ID string `json:"ID"`
 		}
-		if err := json.Unmarshal(data, &session); err != nil {
-			return nil, status.Error(codes.Internal, err.Error())
+		if err := json.Unmarshal(data, &session); err != nil || strings.TrimSpace(session.ID) == "" {
+			return nil, status.Error(codes.Internal, "invalid upstream session response")
 		}
 		return &eyev1.CreateSessionResponse{SessionId: session.ID, ExpiresAt: time.Now().Add(24 * time.Hour).Unix()}, nil
 	}
@@ -145,19 +174,21 @@ func (s *server) Ingest(ctx context.Context, req *eyev1.IngestRequest) (*eyev1.I
 		}
 		data, code, err := s.proxy(ctx, "/ingest", map[string]any{"events": events})
 		if err != nil {
-			return nil, status.Error(codes.Unavailable, err.Error())
+			return nil, status.Error(codes.Unavailable, "upstream transport failed")
 		}
-		if code >= 300 {
-			return nil, status.Error(codes.Unauthenticated, string(data))
+		if code < 200 || code >= 300 {
+			return nil, proxyStatus(code)
 		}
 		var result struct {
-			Accepted int32 `json:"accepted"`
-			Rejected int32 `json:"rejected"`
+			Accepted *int32 `json:"accepted"`
+			Rejected *int32 `json:"rejected"`
 		}
-		if err := json.Unmarshal(data, &result); err != nil {
-			return nil, status.Error(codes.Internal, err.Error())
+		if err := json.Unmarshal(data, &result); err != nil || result.Accepted == nil || result.Rejected == nil ||
+			*result.Accepted < 0 || *result.Rejected < 0 ||
+			int64(*result.Accepted)+int64(*result.Rejected) != int64(len(events)) {
+			return nil, status.Error(codes.Internal, "invalid upstream ingest acknowledgement")
 		}
-		return &eyev1.IngestResponse{Accepted: result.Accepted, Rejected: result.Rejected}, nil
+		return &eyev1.IngestResponse{Accepted: *result.Accepted, Rejected: *result.Rejected}, nil
 	}
 	tenant, err := s.authenticate(ctx)
 	if err != nil {
