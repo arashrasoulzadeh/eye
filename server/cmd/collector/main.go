@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"net/url"
 	"io"
 	"log/slog"
 	"net"
@@ -52,7 +54,7 @@ func newServer() *server {
 		seen:     map[string]struct{}{},
 		sessions: map[string]*Session{},
 		limiters: map[string]*service.Bucket{},
-		apiURL:   strings.TrimRight(os.Getenv("EYE_API_URL"), "/"),
+		apiURL:   "",
 	}
 }
 
@@ -216,14 +218,44 @@ func (s *server) IngestStream(stream grpc.ClientStreamingServer[eyev1.IngestRequ
 	return stream.SendAndClose(&eyev1.IngestResponse{Accepted: totalAccepted, Rejected: totalRejected})
 }
 
+// The in-memory implementation accepts synthetic keys and has no durable
+// storage. Only an explicitly selected loopback demo may use it.
+func collectorConfig(backend, demo string) (string, string, error) {
+	backend = strings.TrimSpace(backend)
+	if demo != "" && demo != "false" && demo != "true" {
+		return "", "", errors.New("EYE_COLLECTOR_DEMO must be true or false")
+	}
+	if demo == "true" {
+		if backend != "" {
+			return "", "", errors.New("demo mode cannot be combined with EYE_API_URL")
+		}
+		return "", "127.0.0.1:50051", nil
+	}
+	u, err := url.Parse(backend)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(backend, "#") {
+		return "", "", errors.New("EYE_API_URL must be an HTTP(S) backend URL without credentials, query or fragment")
+	}
+	return strings.TrimRight(backend, "/"), ":50051", nil
+}
+
 func main() {
-	lis, err := net.Listen("tcp", ":50051")
+	apiURL, addr, err := collectorConfig(os.Getenv("EYE_API_URL"), os.Getenv("EYE_COLLECTOR_DEMO"))
+	if err != nil {
+		logger.Error("invalid collector configuration", "err", err)
+		os.Exit(1)
+	}
+	if apiURL == "" {
+		logger.Warn("local demo collector: synthetic credentials and volatile data only")
+	}
+	lis, err := net.Listen("tcp", addr)
 	if err != nil {
 		logger.Error("listen failed", "err", err)
 		os.Exit(1)
 	}
 	gs := grpc.NewServer()
-	eyev1.RegisterCollectorServer(gs, newServer())
+	collector := newServer()
+	collector.apiURL = apiURL
+	eyev1.RegisterCollectorServer(gs, collector)
 
 	healthSrv := health.NewServer()
 	healthSrv.SetServingStatus("eye.v1.Collector", healthpb.HealthCheckResponse_SERVING)
@@ -231,7 +263,7 @@ func main() {
 
 	reflection.Register(gs)
 
-	logger.Info("collector listening", "addr", ":50051")
+	logger.Info("collector listening", "addr", addr)
 	if err := gs.Serve(lis); err != nil {
 		logger.Error("serve failed", "err", err)
 		os.Exit(1)

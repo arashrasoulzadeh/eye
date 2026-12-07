@@ -79,3 +79,31 @@ func TestIngestRateLimited(t *testing.T) {
 		t.Fatal("expected rate limit error once bucket capacity is exhausted")
 	}
 }
+
+
+func TestCollectorStartupConfiguration(t *testing.T) {
+	for _, tc := range []struct {
+		name, backend, demo, wantURL, wantAddr string
+		valid bool
+	}{
+		{"missing backend","","","","",false},
+		{"explicit local demo","","true","","127.0.0.1:50051",true},
+		{"disabled demo","","false","","",false},
+		{"invalid demo flag","","yes","","",false},
+		{"backend","http://eye-server:8080/","","http://eye-server:8080",":50051",true},
+		{"TLS backend","https://api.example.invalid","false","https://api.example.invalid",":50051",true},
+		{"ambiguous mode","http://eye-server:8080","true","","",false},
+		{"relative backend","/api","","","",false},
+		{"unsupported scheme","file:///tmp/api","","","",false},
+		{"credential URL","https://user:fixture@api.example.invalid","","","",false},
+		{"query URL","https://api.example.invalid?x=1","","","",false},
+		{"fragment URL","https://api.example.invalid#x","","","",false},
+		{"missing hostname","http://:8080","","","",false},
+	}{
+		t.Run(tc.name,func(t *testing.T){
+			apiURL,addr,err:=collectorConfig(tc.backend,tc.demo)
+			if (err==nil)!=tc.valid {t.Fatalf("unexpected validity: %v",err)}
+			if tc.valid && (apiURL!=tc.wantURL||addr!=tc.wantAddr){t.Fatalf("unexpected configuration: %q %q",apiURL,addr)}
+		})
+	}
+}
