@@ -174,4 +174,8 @@ For public ingress, provision an existing same-namespace `kubernetes.io/tls` Sec
 
 Tenant creation and listing JSON responses no longer include stored API-key hashes. Tenant-route responses carry `Cache-Control: no-store`; only successful rotation returns a fresh plaintext key. Creation rejects malformed JSON, trailing JSON values, bodies over 64 KiB, and blank names or keys. This does not erase previously returned hashes or backups and does not replace TLS or a key-strength policy.
 
+### gRPC collector execution mode
+
+Compose defaults to the authenticated server at `http://server:8080`; the Kubernetes collector also specifies a backend. Direct collector startup requires `EYE_API_URL` unless `EYE_COLLECTOR_DEMO=true` is explicitly set. Demo mode listens only on `127.0.0.1:50051`, uses volatile storage and synthetic credentials, and is not suitable for production. Backend mode delegates authentication to the server. Protect the gRPC listener and HTTP(S) backend link with appropriate network controls and TLS; gRPC health alone does not establish backend readiness.
+
 The gRPC collector's backend proxy refuses HTTP redirects to avoid forwarding tenant credentials to another destination. Backend requests have a 15-second deadline and successful response bodies are limited to one MiB. Raw upstream errors are not returned to callers. HTTP 429 and 413 map to RESOURCE_EXHAUSTED, with distinct authentication, authorization and validation statuses. Ingest acknowledgement counts must be present, nonnegative and sum to the request size. A transport failure may occur after admission; this is not receipt confirmation or exactly-once delivery.
