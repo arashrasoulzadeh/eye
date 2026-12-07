@@ -401,3 +401,17 @@ it("snapshots legacy payloads before waiting for failed admission", async () => 
     expect((await client.diagnostics()).queuedEvents).toBe(0);
   } finally { release(); await failed; }
 });
+
+it.each([false,true])("configures session metadata in receipt mode %s", async receiptAwareFlush => {
+  for (const collectDeviceInfo of [undefined,false,true]) {
+    const fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(JSON.parse(String(init?.body))).toEqual({tenant_id:"tenant",device:collectDeviceInfo===false?{}:{runtime:"react-native"}});
+      return json({ID:"s"});
+    });
+    const {options} = await setup(fetch);
+    const client = new EyeReactNativeClient({...options,receiptAwareFlush,collectDeviceInfo});
+    expect(await client.ensureSession()).toBe("s");
+    expect(await client.ensureSession()).toBe("s");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  }
+});
