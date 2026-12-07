@@ -43,3 +43,7 @@ ingress:
   className: nginx
   adminHost: eye.example.com
   apiHost: eye-api.example.com
+  # Reference an existing same-namespace TLS Secret covering both hosts.
+  tlsSecretName: ""
+  # Require that reference when rendering an enabled Ingress.
+  requireTLS: false
