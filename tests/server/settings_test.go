@@ -2,6 +2,7 @@ package test
 
 import (
 	"testing"
+	"time"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -115,5 +116,32 @@ func TestLiveRateLimiterObservesSettingsChange(t *testing.T) {
 	}
 	if allowedAfter < 40 {
 		t.Fatalf("expected the raised live rate limit to allow most of 50 calls, got %d", allowedAfter)
+	}
+}
+
+func TestSettingsRetentionOverflowDoesNotPersistOrDelete(t *testing.T) {
+	repo := newSettingsTestRepo(t)
+	svc := &service.SettingsService{Repo: repo, DefaultRetentionHours: 72}
+	for _, hours := range []int{2562048, 5124096} {
+		if _, err := svc.Update(model.RuntimeSettings{RetentionHours: hours}); err == nil {
+			t.Fatalf("overflowing retention %d accepted", hours)
+		}
+		if got := svc.CurrentRetention(); got != 72*time.Hour {
+			t.Fatalf("invalid update changed retention: %v", got)
+		}
+	}
+	for _, hours := range []int{-1, 0, 2562048, 5124096} {
+		if err := repo.UpsertSettings(&model.RuntimeSettings{ID: 1, RetentionHours: hours, RateLimitPerSecond: 50}); err != nil {
+			t.Fatal(err)
+		}
+		if got := svc.CurrentRetention(); got != 0 {
+			t.Fatalf("invalid stored retention %d produced %v", hours, got)
+		}
+	}
+	if _, err := svc.Update(model.RuntimeSettings{RetentionHours: 24}); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.CurrentRetention(); got != 24*time.Hour {
+		t.Fatalf("valid correction not applied: %v", got)
 	}
 }
