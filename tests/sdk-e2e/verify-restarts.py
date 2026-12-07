@@ -159,7 +159,8 @@ if os.environ.get("EYE_TEST_SDK_RECEIPT_EXPIRY") == "1":
         assert post("/ingest/receipts",key,{"events":[extra_identity]}) == (200,{"admitted_event_ids":[extra["event_id"]]})
         all_ids = expected + [extra["event_id"]]
         wait_materialized(tenant,session,all_ids)
-        cached_query = "/query?" + urlencode({"tenant_id":tenant,"session_id":session,"limit":100})
+        # Use a distinct cache key from the initial restart verification.
+        cached_query = "/query?" + urlencode({"tenant_id":tenant,"session_id":session,"limit":100,"sort":"desc"})
         status, rows = admin_call(cached_query)
         assert status == 200 and {row["EventID"] for row in rows or []} == set(all_ids)
         # Tenant write keys must not grant administrative erasure authority.
