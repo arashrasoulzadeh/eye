@@ -167,3 +167,42 @@ func TestSessionDevicePIIRedactedOnCreateAndUpdate(t *testing.T) {
 		if strings.Contains(stored.DeviceInfo,"custom-secret")||strings.Contains(stored.DeviceInfo,"private-email")||!strings.Contains(stored.DeviceInfo,"platform")||strings.Count(stored.DeviceInfo,"[REDACTED]")!=2 { t.Fatal("device redaction failed") }
 	}
 }
+
+func TestSessionCanonicalIdentityRespectsConfiguredPII(t *testing.T) {
+	db := newEventsTestDB(t)
+	for _, tc := range []struct {
+		name string
+		fields []string
+		input, want string
+	}{
+		{"allowed",nil," synthetic-id ","synthetic-id"},
+		{"snake case",[]string{" user_ID "},"synthetic-id",""},
+		{"camel case",[]string{"UserId"},"synthetic-id",""},
+		{"placeholder",nil,"[REDACTED]",""},
+	}{
+		t.Run(tc.name,func(t *testing.T){
+			h:=&handler.SessionsHandler{DB:db,PIIFields:tc.fields}
+			body,err:=json.Marshal(map[string]any{"tenant_id":"t1","user_id":tc.input})
+			if err!=nil{t.Fatal(err)}
+			w:=httptest.NewRecorder()
+			h.ServeHTTP(w,httptest.NewRequest(http.MethodPost,"/sessions",strings.NewReader(string(body))))
+			if w.Code!=200{t.Fatalf("create status=%d",w.Code)}
+			var created model.Session
+			if err:=json.NewDecoder(w.Body).Decode(&created);err!=nil{t.Fatal(err)}
+			var stored model.Session
+			if err:=db.First(&stored,"id = ?",created.ID).Error;err!=nil{t.Fatal(err)}
+			if created.UserID!=tc.want||stored.UserID!=tc.want{t.Fatal("canonical identity policy mismatch")}
+			if len(tc.fields)>0 {
+				// Explicit session updates under the suppression policy clear a
+				// previously collected canonical identifier, not all historical data.
+				if err:=db.Model(&stored).Update("user_id","old-synthetic-id").Error;err!=nil{t.Fatal(err)}
+				w=httptest.NewRecorder()
+				h.ServeHTTP(w,httptest.NewRequest(http.MethodPatch,"/sessions?session_id="+created.ID,strings.NewReader("{}")))
+				if w.Code!=200{t.Fatalf("patch status=%d",w.Code)}
+				if err:=json.NewDecoder(w.Body).Decode(&created);err!=nil{t.Fatal(err)}
+				if err:=db.First(&stored,"id = ?",created.ID).Error;err!=nil{t.Fatal(err)}
+				if created.UserID!=""||stored.UserID!=""{t.Fatal("suppressed identity retained after update")}
+			}
+		})
+	}
+}
