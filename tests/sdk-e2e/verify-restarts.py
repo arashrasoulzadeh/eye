@@ -159,6 +159,9 @@ if os.environ.get("EYE_TEST_SDK_RECEIPT_EXPIRY") == "1":
         assert post("/ingest/receipts",key,{"events":[extra_identity]}) == (200,{"admitted_event_ids":[extra["event_id"]]})
         all_ids = expected + [extra["event_id"]]
         wait_materialized(tenant,session,all_ids)
+        cached_query = "/query?" + urlencode({"tenant_id":tenant,"session_id":session,"limit":100})
+        status, rows = admin_call(cached_query)
+        assert status == 200 and {row["EventID"] for row in rows or []} == set(all_ids)
         # Tenant write keys must not grant administrative erasure authority.
         status, _ = admin_call("/compliance/erase","DELETE",{"session_id":session},{"x-api-key":key})
         assert status in (401,403), "tenant credential authorized erasure"
@@ -166,6 +169,8 @@ if os.environ.get("EYE_TEST_SDK_RECEIPT_EXPIRY") == "1":
         assert status == 200 and result == {"session_id":session,"events_deleted":len(all_ids)}, (path,status,result)
         status, rows = admin_call("/query?" + urlencode({"tenant_id":tenant,"session_id":session,"fresh":"true"}))
         assert status == 200 and not rows, "erased history remains visible"
+        status, rows = admin_call(cached_query)
+        assert status == 200 and not rows, "normal query returned erased cached history"
         assert admin_call("/sessions?" + urlencode({"tenant_id":tenant,"session_id":session}))[0] == 404
         # Both lookup and ingestion require an existing owned session.
         assert post("/ingest/receipts",key,{"events":ids+[extra_identity]})[0] == 401
