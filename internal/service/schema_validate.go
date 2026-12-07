@@ -65,8 +65,12 @@ func matchesPrimitiveType(value any, t string) bool {
 		_, ok := value.(string)
 		return ok
 	case "number", "integer":
-		_, ok := value.(float64)
-		return ok
+		switch value.(type) {
+		case float64, json.Number:
+			return true
+		default:
+			return false
+		}
 	case "boolean":
 		_, ok := value.(bool)
 		return ok
@@ -86,7 +90,7 @@ func goType(value any) string {
 	switch value.(type) {
 	case string:
 		return "string"
-	case float64:
+	case float64, json.Number:
 		return "number"
 	case bool:
 		return "boolean"
