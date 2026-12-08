@@ -2,11 +2,16 @@ package test
 
 import (
 	"context"
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"errors"
 	"reflect"
 	"testing"
 
 	"github.com/arashrasoulzadeh/eye/internal/model"
+	"github.com/arashrasoulzadeh/eye/internal/handler"
 	"github.com/arashrasoulzadeh/eye/internal/service"
 	"gorm.io/gorm"
 )
@@ -50,4 +55,32 @@ func TestPersistentAdvancedCohort(t *testing.T) {
 	if calls!=3{t.Fatalf("scope calls %d",calls)}
 	rule.Version=2
 	if _,err:=svc.CreateAdvanced("t1","invalid",rule);!errors.Is(err,service.ErrCohortPreviewInput){t.Fatal("unsupported version accepted")}
+}
+
+func TestAdvancedCohortHTTPScopes(t *testing.T) {
+	db:=newCohortTestDB(t)
+	h:=handler.AdminWorkspaceAuth(db,"fixture-admin",&handler.CohortsHandler{Svc:&service.CohortService{DB:db}})
+	request:=func(method,path,key,body string)*httptest.ResponseRecorder{
+		req:=httptest.NewRequest(method,path,bytes.NewBufferString(body))
+		req.Header.Set("x-admin-key",key)
+		w:=httptest.NewRecorder()
+		h.ServeHTTP(w,req)
+		return w
+	}
+	body:=`{"tenant_id":"t1","name":"advanced","rule":{"version":1,"from_ts":0,"to_ts":50,"mode":"any","conditions":[{"event":"view","min_count":1},{"event":"buy","min_count":1}]}}`
+	if w:=request(http.MethodPost,"/cohorts","",""+body);w.Code!=401{t.Fatal("unauthenticated creation")}
+	w:=request(http.MethodPost,"/cohorts","fixture-admin",body)
+	var c model.Cohort
+	if w.Code!=200||json.Unmarshal(w.Body.Bytes(),&c)!=nil||c.RuleJSON==""{t.Fatalf("create status %d",w.Code)}
+	for _,tc:=range []struct{method,path string}{
+		{"GET","/members"},{"POST","/materialize"},{"DELETE",""},
+	}{
+		for _,suffix:=range []string{"","?tenant_id=t2","?tenant_id=t1&tenant_id=t2"}{
+			w=request(tc.method,"/cohorts/"+c.ID+tc.path+suffix,"fixture-admin","")
+			if w.Code!=404&&w.Code!=400{t.Fatalf("invalid scope %s %d",tc.method,w.Code)}
+		}
+	}
+	if w:=request("POST","/cohorts/"+c.ID+"/materialize?tenant_id=t1","fixture-admin","");w.Code!=200{t.Fatal(w.Code)}
+	if w:=request("GET","/cohorts/"+c.ID+"/members?tenant_id=t1","fixture-admin","");w.Code!=200{t.Fatal(w.Code)}
+	if w:=request("DELETE","/cohorts/"+c.ID+"?tenant_id=t1","fixture-admin","");w.Code!=204{t.Fatal(w.Code)}
 }
