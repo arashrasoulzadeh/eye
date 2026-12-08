@@ -25,3 +25,8 @@ Example funnel:
 ```json
 {"tenant_id":"example","steps":["page_view","purchase"],"from_ts":1700000000000,"to_ts":1700086400000}
 ```
+
+
+## Advanced cohort preview
+
+`GET /cohorts/preview?tenant_id=example&from_ts=0&to_ts=1000&mode=all&event=view&min_count=2&event=purchase&min_count=1` returns `{ "sessions": n }`. Each of one to five distinct event names has an integer minimum count (1–100,000), paired by parameter order. `all` requires every condition; `any` requires at least one. Conditions do not require a sequence. Inclusive millisecond bounds span at most 31 days; only retained nonaggregated events with nonempty session IDs are counted. The authenticated request applies exact tenant scope and existing PostgreSQL tenant context, with a five-second shared read budget. Invalid input returns 400, read failures 503. It does not expose session IDs, save rules or change materialized membership.
