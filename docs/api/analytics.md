@@ -25,3 +25,8 @@ Example funnel:
 ```json
 {"tenant_id":"example","steps":["page_view","purchase"],"from_ts":1700000000000,"to_ts":1700086400000}
 ```
+
+
+## Calculated metrics
+
+`GET /analytics/calculated-metric` requires admin authentication, `tenant_id`, inclusive `from_ts`/`to_ts` in Unix milliseconds (at most 31 days), `left_event`, `right_event`, `left_kind`, `right_kind` (`events` or `sessions`), and `operation` (`sum`, `difference`, `ratio`, `percent`). Both counts use retained nonaggregated events in one database read; session counts exclude empty IDs. The response has `left`, `right` and `value`; division by zero returns `null`. Percent means left/right × 100, not an ordered funnel conversion rate. Invalid definitions return 400, read failures 503. Reusable definitions are tenant-scoped saved views with `kind=calculated-metric-v1`; existing workspace write permissions apply. The UI uses the global tenant and time-range selectors.

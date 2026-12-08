@@ -8,6 +8,7 @@ These routes are derived from page files. Route existence does not imply access 
 | `/analytics` | Guided and advanced reports |
 | `/analytics/journeys` | Branching session journey exploration |
 | `/analytics/funnel` | Funnel analysis |
+| `/analytics/calculated-metrics` | Reusable calculated metrics |
 | `/analytics/retention` | Retention analysis |
 | `/dimensions` | Dimension exploration |
 | `/query` | Read-only SQL explorer |

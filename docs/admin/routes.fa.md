@@ -8,6 +8,7 @@
 | `/analytics` | گزارش‌های آماده و پیشرفته |
 | `/analytics/journeys` | کاوش مسیرهای شاخه‌ای نشست |
 | `/analytics/funnel` | تحلیل قیف |
+| `/analytics/calculated-metrics` | شاخص‌های محاسباتی قابل استفاده مجدد |
 | `/analytics/retention` | تحلیل بازگشت کاربران |
 | `/dimensions` | تحلیل ابعاد |
 | `/query` | پرس‌وجوی SQL فقط خواندنی |
