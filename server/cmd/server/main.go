@@ -224,6 +224,7 @@ func run(ctx context.Context) error {
 	mux.Handle("/analytics/funnel/pinned", adminAuth(&handler.PinnedFunnelHandler{DB: db}))
 	mux.Handle("/analytics/funnel/suggested", adminAuth(&handler.SuggestedFunnelHandler{Svc: analyticsSvc}))
 	mux.Handle("/analytics/retention", adminAuth(&handler.RetentionHandler{Svc: analyticsSvc}))
+	mux.Handle("/analytics/calculated-metric", adminAuth(&handler.CalculatedMetricHandler{Svc: analyticsSvc}))
 	mux.Handle("/analytics/views", adminAuth(&handler.AnalyticsViewsHandler{DB: db}))
 	mux.Handle("/analytics/views/", adminAuth(&handler.AnalyticsViewsHandler{DB: db}))
 	mux.Handle("/analytics/session-events", adminAuth(&handler.SessionEventsHandler{Svc: analyticsSvc}))
