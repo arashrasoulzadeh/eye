@@ -1,8 +1,10 @@
 import datetime as dt
 import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -45,6 +47,48 @@ class ScheduledMetricReportTest(unittest.TestCase):
                 self.assertEqual(fetch.call_count,1)
                 other=report.run_report("https://eye.example","fixture","tenant-b",DEF,DAY,TODAY,Path(tmp),"json",7)
                 self.assertNotEqual(path,other)
+
+    def test_http_retry_and_redirect_rejection(self):
+        requests = []
+        mode = ["retry"]
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+            def do_GET(self):
+                requests.append(self.path)
+                if self.headers.get("x-admin-key") != "fixture":
+                    self.send_error(401)
+                    return
+                if mode[0] == "redirect":
+                    self.send_response(302)
+                    self.send_header("Location", "/capture")
+                    self.end_headers()
+                elif len(requests) == 1:
+                    self.send_response(503)
+                    self.send_header("Retry-After", "2")
+                    self.end_headers()
+                else:
+                    self.send_response(200)
+                    self.send_header("Content-Type","application/json")
+                    self.end_headers()
+                    self.wfile.write(b'{"left":2,"right":5,"value":40}')
+        with ThreadingHTTPServer(("127.0.0.1",0), Handler) as server:
+            thread=threading.Thread(target=server.serve_forever,daemon=True)
+            thread.start()
+            try:
+                url=report.metric_url(f"http://127.0.0.1:{server.server_port}","tenant-a",DEF,1,2)
+                with patch.object(report.time,"sleep") as sleep:
+                    self.assertEqual(report.fetch_metric(url,"fixture",DEF)["value"],40)
+                    sleep.assert_called_once_with(2)
+                mode[0]="redirect"
+                requests.clear()
+                with self.assertRaises(report.ExportError):
+                    report.fetch_metric(url,"fixture",DEF)
+                self.assertEqual(len(requests),1)
+                self.assertNotIn("/capture",requests)
+            finally:
+                server.shutdown()
+                thread.join()
 
     def test_failure_does_not_publish(self):
         with tempfile.TemporaryDirectory() as tmp:
