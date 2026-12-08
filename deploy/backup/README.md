@@ -6,7 +6,7 @@ Set `BACKUP_S3_URI=s3://bucket/eye-backups` to upload both files using the AWS C
 
 ## Isolated restore drill
 
-Use a **dedicated disposable PostgreSQL server**, never production. The drill credential must be allowed to create and drop databases on that server. Set `DRILL_DATABASE_URL` to its `/postgres` maintenance database using a PostgreSQL URI, not an existing application database. Only explicit TLS/certificate, application-name and connection-timeout query parameters are accepted. Use verified TLS for a remote server and trusted dumps from the controlled backup pipeline.
+Use a **dedicated disposable PostgreSQL server**, never production. The drill credential must be allowed to create and drop databases on that server. Set `DRILL_DATABASE_URL` to its `/postgres` maintenance database using a PostgreSQL URI, not an existing application database. Only explicit TLS/certificate, application-name and connection-timeout query parameters are accepted. Use verified TLS for a remote server and trusted dumps from the controlled backup pipeline. Unset `PGHOSTADDR`, `PGSERVICE` and `PGOPTIONS` before running a drill: nonempty inherited libpq overrides are rejected before database access, even if the maintenance URI is valid.
 
 ```sh
 BACKUP_FILE=/tmp/eye-backup/eye.dump \
@@ -26,7 +26,7 @@ The monthly workflow requires `EYE_DRILL_DATABASE_URL`, object-storage access cr
 
 اسکریپت پشتیبان فایل PostgreSQL و SHA-256 آن را ایجاد می‌کند و در صورت تنظیم `BACKUP_S3_URI` هر دو را در ذخیره‌سازی شیء بارگذاری می‌کند. PVC به‌تنهایی ذخیره مستقل محسوب نمی‌شود.
 
-برای تمرین بازیابی فقط از سرور PostgreSQL مجزا و موقت استفاده کنید، نه سرور تولید. مقدار `DRILL_DATABASE_URL` باید URI پایگاه نگهداری `/postgres` آن سرور باشد. فایل checksum الزامی است و محتوای فایل دانلودشده مستقل از مسیر قدیمی بررسی می‌شود. اسکریپت پایگاه جدید با نام تصادفی می‌سازد، نام مقصد را بررسی می‌کند و فقط همان پایگاه جدید را در پایان حذف می‌کند. اگر ساخت پایگاه ناموفق باشد هیچ پایگاهی حذف نمی‌شود. در توقف ناگهانی ممکن است پاک‌سازی دستی لازم باشد.
+برای تمرین بازیابی فقط از سرور PostgreSQL مجزا و موقت استفاده کنید، نه سرور تولید. مقدار `DRILL_DATABASE_URL` باید URI پایگاه نگهداری `/postgres` آن سرور باشد. پیش از اجرای تمرین، متغیرهای `PGHOSTADDR`، `PGSERVICE` و `PGOPTIONS` را حذف کنید؛ مقدار غیرخالی آن‌ها پیش از دسترسی به پایگاه رد می‌شود، حتی اگر URI معتبر باشد. فایل checksum الزامی است و محتوای فایل دانلودشده مستقل از مسیر قدیمی بررسی می‌شود. اسکریپت پایگاه جدید با نام تصادفی می‌سازد، نام مقصد را بررسی می‌کند و فقط همان پایگاه جدید را در پایان حذف می‌کند. اگر ساخت پایگاه ناموفق باشد هیچ پایگاهی حذف نمی‌شود. در توقف ناگهانی ممکن است پاک‌سازی دستی لازم باشد.
 
 نتیجه شامل تعداد تنانت، نشست، رویداد، رویداد در انتظار، رسید و تجمیع، مجموع تجمیع و حجم سهمیه صف است. زمان گزارش‌شده فقط ساخت، بازیابی و خواندن داده را پوشش می‌دهد، نه RTO کامل خدمت. برای اثبات صحت داده باید با مبنای مستقل هم‌زمان با پشتیبان مقایسه شود؛ RPO اندازه‌گیری نشده است. برای پشتیبان TimescaleDB، مقدار `DRILL_TIMESCALE_VERSION` را برابر نسخه دقیق افزونه مبدأ (major.minor.patch) نصب‌شده روی سرور مجزای سازگار قرار دهید. اسکریپت افزونه را ایجاد می‌کند، توابع قبل و بعد بازیابی را اجرا می‌کند و hypertable رویداد را بررسی می‌کند. برای اجرای زمان‌بندی‌شده مقدار `EYE_DRILL_TIMESCALE_VERSION` را تنظیم کنید. نسخه‌ها را مخلوط نکنید و هنگام پشتیبان ارتقا ندهید. نسخه سازگار ابزارهای PostgreSQL و Python 3 لازم است. گردش‌کار ماهانه به اطلاعات دسترسی محدود سرور تمرین و ذخیره مستقل نیاز دارد و تا اجرای واقعی نباید آمادگی تولید ادعا شود. آزمون PR تنها داده مصنوعی در PostgreSQL موقت را بررسی می‌کند.
 

@@ -4,6 +4,15 @@ set -euo pipefail
 : "${BACKUP_FILE:?BACKUP_FILE is required}"
 : "${DRILL_DATABASE_URL:?DRILL_DATABASE_URL is required (dedicated drill server maintenance database)}"
 
+# libpq environment defaults can override the address or session settings
+# even when the explicit maintenance URI is valid. Fail before any access.
+for name in PGHOSTADDR PGSERVICE PGOPTIONS; do
+  if [[ -n "${!name:-}" ]]; then
+    echo 'Restore drill rejects inherited libpq connection override; unset PGHOSTADDR, PGSERVICE and PGOPTIONS' >&2
+    exit 1
+  fi
+done
+
 # Optional measured restore objective, not a process timeout or full API RTO.
 # Reject malformed values before touching the database.
 max_restore_seconds="${DRILL_MAX_RESTORE_SECONDS:-}"

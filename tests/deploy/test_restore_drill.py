@@ -176,5 +176,21 @@ if name=="psql":
             self.assertNotEqual(self.run_drill(DRILL_DATABASE_URL=url).returncode,0)
         self.assertEqual(self.commands(),[])
 
+    def test_reject_inherited_libpq_connection_overrides(self):
+        self.checksum()
+        for overrides in (
+            {"PGHOSTADDR": "192.0.2.10"},
+            {"PGSERVICE": "unexpected-service"},
+            {"PGOPTIONS": "-c search_path=unexpected"},
+        ):
+            with self.subTest(overrides=overrides):
+                result = self.run_drill(**overrides)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.commands(), [])
+                self.assertIn("inherited libpq connection override", result.stderr)
+                for value in overrides.values():
+                    self.assertNotIn(value, result.stderr)
+
+
 if __name__=="__main__":
     unittest.main()
