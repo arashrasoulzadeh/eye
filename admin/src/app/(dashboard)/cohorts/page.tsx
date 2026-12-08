@@ -9,9 +9,12 @@ import { DataTable, Column, TableQuery } from "@/components/DataTable";
 import { Badge } from "@/components/Badge";
 import { useToast } from "@/components/Toast";
 import { useTenant } from "@/components/TenantContext";
+import { translate, useLanguage } from "@/components/LanguageContext";
 import { AdvancedCohortPreview } from "@/components/AdvancedCohortPreview";
 
 export default function CohortsPage() {
+  const { language } = useLanguage();
+  const t = (value:string)=>translate(value,language);
   const { tenantId: globalTenant } = useTenant();
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [tenantId, setTenantId] = useState("");
@@ -73,7 +76,7 @@ export default function CohortsPage() {
   async function materialize(c: Cohort) {
     setMaterializing(c.ID);
     try {
-      const { members } = await api.cohorts.materialize(c.ID);
+      const { members } = await api.cohorts.materialize(c.ID,c.TenantID);
       setMemberCounts((prev) => ({ ...prev, [c.ID]: members }));
       push("success", `"${c.Name}" now has ${members} member${members === 1 ? "" : "s"}`);
     } catch (e) {
@@ -82,11 +85,11 @@ export default function CohortsPage() {
       setMaterializing(null);
     }
   }
-  async function remove(c: Cohort) { if (!globalThis.window.confirm(`Delete cohort "${c.Name}" and its membership snapshot?`)) return; setDeleting(c.ID); try { await api.cohorts.remove(c.ID); await refresh(); } catch (e) { push("error", e instanceof ApiError ? e.message : "Failed to delete cohort"); } finally { setDeleting(null); } }
+  async function remove(c: Cohort) { if (!globalThis.window.confirm(`Delete cohort "${c.Name}" and its membership snapshot?`)) return; setDeleting(c.ID); try { await api.cohorts.remove(c.ID,c.TenantID); await refresh(); } catch (e) { push("error", e instanceof ApiError ? e.message : "Failed to delete cohort"); } finally { setDeleting(null); } }
 
   const columns: Column<Cohort>[] = [
     { key: "name", header: "Name", render: (c) => <span className="font-medium text-fg">{c.Name}</span>, sortValue: (c) => c.Name },
-    { key: "rule", header: "Rule", render: (c) => <span className="text-fg-muted">{c.EventName} &ge; {c.MinCount}&times;</span> },
+    { key: "rule", header: "Rule", render: (c) => <span className="text-fg-muted">{c.RuleJSON ? t("Advanced fixed-window rule") : <>{c.EventName} &ge; {c.MinCount}&times;</>}</span> },
     {
       key: "members",
       header: "Members",
@@ -147,7 +150,7 @@ export default function CohortsPage() {
         </div>
       </Card>
 
-      <AdvancedCohortPreview tenantId={globalTenant || tenantId} />
+      <AdvancedCohortPreview tenantId={tenantId} onSaved={()=>void refresh()} />
 
       <Card className="mt-6">
         <CardHeader title={`Cohorts (${cohorts.length})`} />
