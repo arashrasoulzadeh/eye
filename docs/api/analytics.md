@@ -18,7 +18,7 @@ All routes below are registered with admin authentication. Supply tenant_id. Tim
 | `/analytics/geography` | GET | dimension defaults to country |
 | `/analytics/buckets` | GET | event_name, bucket (default hour), increasing from_ts and to_ts required |
 
-Note: the views handler implements PUT and DELETE with a path ID, but the current mux registration is only /analytics/views; subpath reachability is not guaranteed.
+`GET /analytics/views/{id}?tenant_id=...` returns one saved report using both the ID and tenant ID. A wrong tenant, unknown ID or deleted report returns 404; duplicate or missing tenant parameters return 400. Responses are not cacheable. The same registered subpath also supports tenant-scoped PUT and DELETE, subject to existing workspace write permissions. A shared link does not grant authorization; workspace readers retain their existing access to tenant data. Individual tenant membership roles are not introduced by this feature.
 
 Example funnel:
 
