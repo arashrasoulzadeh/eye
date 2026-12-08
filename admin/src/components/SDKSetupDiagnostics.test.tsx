@@ -50,3 +50,29 @@ describe("SDKSetupDiagnostics", () => {
     expect(screen.getByRole("button",{name:"بررسی رویداد SDK"})).toBeDisabled();
   });
 });
+
+describe("SDK guide navigation", () => {
+  const links = [
+    ["Web / JavaScript", "docs/sdk/web-sdk.md", "docs/sdk/web-sdk.fa.md"],
+    ["Go", "docs/sdk/go-sdk.md", "docs/sdk/go-sdk.fa.md"],
+    ["Python", "sdk-python/README.md", "sdk-python/README.md#فارسی"],
+    ["Node.js", "sdk-node/README.md", "sdk-node/README.md#فارسی"],
+    ["React Native", "sdk-react-native/README.md", "sdk-react-native/README.md#فارسی"],
+    ["Flutter", "sdk-flutter/README.md", "sdk-flutter/README.md#فارسی"],
+    ["Android / Kotlin", "sdk-android/README.md", "sdk-android/README.md#فارسی"],
+    ["Swift / iOS", "sdk-swift/README.md", "sdk-swift/README.md#فارسی"],
+  ];
+  for (const language of ["en", "fa"]) {
+    it("links all eight SDK guides in " + language, () => {
+      window.localStorage.setItem("eye.admin.language", language);
+      try {
+        render(<LanguageProvider><SDKSetupDiagnostics tenantId="tenant-a" /></LanguageProvider>);
+        for (const [label, en, fa] of links) {
+          expect(screen.getByRole("link", { name: label })).toHaveAttribute("href",
+            "https://github.com/arashrasoulzadeh/eye/blob/main/" + (language === "fa" ? fa : en));
+        }
+        expect(screen.queryByText("راهنماهای وب و Go به فارسی موجودند؛ سایر راهنماهای SDK انگلیسی هستند.")).not.toBeInTheDocument();
+      } finally { window.localStorage.removeItem("eye.admin.language"); }
+    });
+  }
+});
