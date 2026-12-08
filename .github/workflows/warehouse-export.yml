@@ -1,0 +1,48 @@
+name: Warehouse Export Integration
+
+on:
+  pull_request:
+    paths:
+      - "deploy/warehouse/**"
+      - "deploy/warehouse_export.py"
+      - "deploy/scheduled_export.py"
+      - "tests/deploy/test_warehouse_export.py"
+      - ".github/workflows/warehouse-export.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  warehouse:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: owner
+          POSTGRES_PASSWORD: fixture-owner
+          POSTGRES_DB: warehouse
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U owner -d warehouse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Provision isolated warehouse and non-owner loader
+        env:
+          PGPASSWORD: fixture-owner
+        run: |
+          set -euo pipefail
+          psql -X -h 127.0.0.1 -U owner -d warehouse -v ON_ERROR_STOP=1 -f deploy/warehouse/postgres.sql
+          psql -X -h 127.0.0.1 -U owner -d warehouse -v ON_ERROR_STOP=1 -f deploy/warehouse/postgres.sql
+          psql -X -h 127.0.0.1 -U owner -d warehouse -v ON_ERROR_STOP=1 -c "CREATE ROLE loader LOGIN PASSWORD 'fixture-loader' NOSUPERUSER NOCREATEDB NOCREATEROLE; GRANT CONNECT, TEMP ON DATABASE warehouse TO loader; GRANT USAGE ON SCHEMA eye_warehouse TO loader; GRANT SELECT, INSERT, UPDATE, DELETE ON eye_warehouse.events TO loader;"
+      - name: Validate warehouse export
+        env:
+          EYE_TEST_WAREHOUSE: "1"
+        run: python -m unittest discover -s tests/deploy -p test_warehouse_export.py -v

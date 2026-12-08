@@ -55,6 +55,7 @@ nav:
   - Intelligence: intelligence/README.md
   - Operations:
     - Deployment: operations/deployment.md
+    - Warehouse exports: operations/warehouse.md
     - Configuration: operations/configuration.md
   - Testing & Benchmarks: testing/README.md
   - Changelog: changelog.md
@@ -96,6 +97,7 @@ plugins:
             Intelligence: هوشمندی
             Operations: عملیات
             Deployment: استقرار
+            Warehouse exports: خروجی انبار داده
             Configuration: پیکربندی
             Testing & Benchmarks: آزمون و عملکرد
             Changelog: تاریخچه تغییرات
