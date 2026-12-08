@@ -206,7 +206,7 @@ const TRANSLATIONS: Record<string, string> = {
   "Difference": "تفاضل",
   "Ratio": "نسبت",
   "Counts include retained, nonaggregated events only. A ratio is not a funnel conversion rate.": "فقط رویدادهای نگهداری‌شده و غیرتجمیعی شمارش می‌شوند. نسبت، نرخ تبدیل قیف نیست.",
-  "Select a time range of at most 31 days.": "بازه زمانی حداکثر ۳۱ روز را انتخاب کنید.",
+  "Metrics require a time range of at most 31 days.": "بازه زمانی حداکثر ۳۱ روز را انتخاب کنید.",
   "Calculate metric": "محاسبه شاخص",
   "Could not calculate metric.": "محاسبه شاخص ناموفق بود.",
   "Calculated value": "مقدار محاسبه‌شده",
