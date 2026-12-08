@@ -95,3 +95,8 @@ Create or invite a user with email, name, role and status. Protect invitation to
 Review retention hours and ingestion rate limit in events per second. Save only after evaluating data retention and traffic requirements.
 
 [Page source](https://github.com/arashrasoulzadeh/eye/blob/main/admin/src/app/%28dashboard%29/settings/page.tsx)
+
+
+## SDK setup diagnostics
+
+Open a development tenant’s detail page. Select the SDK guide, configure your endpoint and tenant API key in your application, establish a session, send a permitted test event and flush. Enter the session ID and exact event name in the read-only diagnostic; never enter credentials. It uses a fresh, tenant- and session-scoped query for at most 20 matching rows with client timestamps in the last hour. It confirms an exact nonaggregated event only. A missing observation may indicate a queued event, client clock skew, schema rejection, retention or an incorrect scope; it is not proof of delivery failure. The check is independent of the global time range. The eight SDK guides are linked; the Web and Go guides have Persian editions.
