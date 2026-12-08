@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -23,6 +24,7 @@ type analyticsViewInput struct {
 }
 
 func (h *AnalyticsViewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	const root = "/analytics/views"
 	var id string
 	if r.URL.Path != root && r.URL.Path != root+"/" {
@@ -36,8 +38,9 @@ func (h *AnalyticsViewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	tenantID := r.URL.Query().Get("tenant_id")
-	if strings.TrimSpace(tenantID) == "" {
+	q, parseErr := url.ParseQuery(r.URL.RawQuery)
+	tenantID := q.Get("tenant_id")
+	if parseErr != nil || len(q["tenant_id"]) != 1 || strings.TrimSpace(tenantID) == "" {
 		http.Error(w, "tenant_id is required", http.StatusBadRequest)
 		return
 	}
@@ -62,6 +65,15 @@ func (h *AnalyticsViewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 		writeJSON(views)
 		return
 	}
+	if id != "" && r.Method == http.MethodGet {
+		var view model.AnalyticsView
+		if err := db.Where("id = ? AND tenant_id = ?", id, tenantID).First(&view).Error; err != nil {
+			writeError(err)
+			return
+		}
+		writeJSON(view)
+		return
+	}
 	if id != "" && r.Method == http.MethodDelete {
 		result := db.Where("id = ? AND tenant_id = ?", id, tenantID).Delete(&model.AnalyticsView{})
 		if result.Error != nil {
@@ -79,7 +91,7 @@ func (h *AnalyticsViewsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 		if id == "" {
 			w.Header().Set("Allow", "GET, POST")
 		} else {
-			w.Header().Set("Allow", "PUT, DELETE")
+			w.Header().Set("Allow", "GET, PUT, DELETE")
 		}
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
