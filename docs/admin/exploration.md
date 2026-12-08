@@ -17,3 +17,8 @@ SELECT type, timestamp, user_id FROM events ORDER BY timestamp DESC LIMIT 20;
 ```
 
 Only implemented SQL expressions are supported; editor suggestions are not a guarantee of backend support.
+
+
+## Shared saved reports
+
+In Analytics, customize the widgets and their order under Saved reports & dashboard settings, save the report, and choose Copy report link. The URL carries the report ID and tenant ID, not query contents, credentials or results. Recipients must already be signed in to the workspace; a mismatched tenant prompts an explicit switch before any report lookup. A deleted or inaccessible report does not fall back to another tenant. The report uses the recipient’s current global time range. Links resolve the current saved definition, not an immutable snapshot, and do not provide public access or new per-tenant membership permissions.
