@@ -6,6 +6,7 @@ import datetime as dt
 import email.utils
 import fcntl
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -118,7 +119,7 @@ def fetch_rows(endpoint, key, tenant, event, start, end, limit):
             if status not in RETRY_CODES or attempt == 2:
                 raise ExportError(f"export request failed (HTTP {status})") from None
             time.sleep(retry_delay(header, attempt))
-        except (urllib.error.URLError, TimeoutError, OSError):
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException):
             if attempt == 2:
                 raise ExportError("export connection failed") from None
             time.sleep(retry_delay(None, attempt))
