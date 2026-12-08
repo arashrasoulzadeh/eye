@@ -34,9 +34,10 @@ CREATE TEMP TABLE eye_batch ON COMMIT DROP AS
 SELECT convert_from(decode(encoded, 'base64'), 'UTF8')::jsonb AS data FROM eye_wire;
 SELECT pg_advisory_xact_lock(hashtextextended((data->>'source') || ':' || (data->>'tenant'), 0)) FROM eye_batch;
 INSERT INTO eye_warehouse.events (source_id, tenant_id, event_id, client_ts, event_name, record)
-SELECT batch.data->>'source', batch.data->>'tenant', row.data->>'EventID',
-       (row.data->>'ClientTS')::bigint, row.data->>'EventName', row.data
-FROM eye_batch AS batch CROSS JOIN LATERAL jsonb_array_elements(batch.data->'rows') AS row(data)
+SELECT batch.data->>'source', batch.data->>'tenant', event_row.data->>'EventID',
+       (event_row.data->>'ClientTS')::bigint, event_row.data->>'EventName', event_row.data
+FROM eye_batch AS batch CROSS JOIN LATERAL jsonb_array_elements(batch.data->'rows') AS event_row(data)
+WHERE true
 ON CONFLICT (source_id, tenant_id, event_id)
 DO UPDATE SET client_ts=EXCLUDED.client_ts, event_name=EXCLUDED.event_name, record=EXCLUDED.record;
 DELETE FROM eye_warehouse.events AS event USING eye_batch AS batch
