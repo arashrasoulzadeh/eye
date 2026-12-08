@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, Cohort, Tenant, ApiError } from "@/lib/api";
 import { Card, CardHeader } from "@/components/Card";
 import { Button } from "@/components/Button";
@@ -19,7 +19,7 @@ export default function CohortsPage() {
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [tenantId, setTenantId] = useState("");
   const activeTenant = useRef(tenantId);
-  activeTenant.current = tenantId;
+  useLayoutEffect(() => { activeTenant.current = tenantId; }, [tenantId]);
   const requestId = useRef(0);
   useEffect(() => { if (globalTenant && globalTenant !== tenantId) setTenantId(globalTenant); }, [globalTenant, tenantId]);
   const [cohorts, setCohorts] = useState<Cohort[]>([]);
