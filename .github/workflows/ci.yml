@@ -38,6 +38,8 @@ jobs:
 
       - name: Validate scheduled file exports
         run: python -m unittest discover -s tests/deploy -p test_scheduled_export.py -v
+      - name: Validate scheduled metric reports
+        run: python -m unittest discover -s tests/deploy -p test_scheduled_metric_report.py -v
 
       - name: Validate migration cutover recovery
         run: python -m unittest discover -s tests/deploy -p test_migration_cutover.py -v
