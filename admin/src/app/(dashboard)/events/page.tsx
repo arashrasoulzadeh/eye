@@ -1,6 +1,6 @@
 "use client";
 import { IntelligenceTags } from "@/components/IntelligenceTags";
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { translate, useLanguage } from "@/components/LanguageContext";
 import { api, Event, Tenant, Session, ApiError } from "@/lib/api";
@@ -45,6 +45,10 @@ function EventsExplorer({ initialEventName, query }: {
   const [events, setEvents] = useState<Event[]>([]);
   const [totalEvents, setTotalEvents] = useState(0);
   const [eventName, setEventName] = useState(initialEventName);
+  const [searchDraft, setSearchDraft] = useState("");
+  const [textSearch, setTextSearch] = useState("");
+  const [searchError, setSearchError] = useState("");
+  const requestId = useRef(0);
   const tenantId = query.get("tenant_id") ?? globalTenant;
   const [sessionId, setSessionId] = useState("");
   const [loading, setLoading] = useState(false);
@@ -73,12 +77,18 @@ function EventsExplorer({ initialEventName, query }: {
     };
   }, []);
 
+  const invalidSearch = !!textSearch && (!tenantId || globalFrom < 0 || globalTo < globalFrom || globalTo - globalFrom > 31 * 86400000 || new TextEncoder().encode(textSearch).length > 256);
   const load = useCallback(async () => {
     if (scopeLoading || !globalTo) return;
+    const id = ++requestId.current;
+    setSearchError("");
+    setEvents([]); setTotalEvents(0);
+    if (invalidSearch) { setLoading(false); return; }
     setLoading(true);
     try {
       const page = await api.events.listPage({
           event_name: eventName,
+          search: textSearch,
           tenant_id: tenantId,
           session_id: sessionId,
           from_ts: globalFrom,
@@ -87,21 +97,26 @@ function EventsExplorer({ initialEventName, query }: {
           limit: 10,
           offset: 0,
         });
-      setEvents(page.items);
-      setTotalEvents(page.total);
+      if (id === requestId.current) { setEvents(page.items); setTotalEvents(page.total); }
     } catch (e) {
-      push("error", e instanceof ApiError ? e.message : "Failed to load events");
+      if (id === requestId.current) {
+        if (textSearch) setSearchError("Could not search events.");
+        else push("error", e instanceof ApiError ? e.message : "Failed to load events");
+      }
     } finally {
-      setLoading(false);
+      if (id === requestId.current) setLoading(false);
     }
-  }, [eventName, push, sessionId, tenantId, globalFrom, globalTo, scopeLoading]);
+  }, [eventName, push, sessionId, tenantId, globalFrom, globalTo, scopeLoading, textSearch, invalidSearch]);
 
   async function loadTable(query: TableQuery) {
-    if (scopeLoading || !globalTo) return;
+    if (scopeLoading || !globalTo || invalidSearch) return;
+    const id = ++requestId.current;
+    setSearchError("");
     setLoading(true);
     try {
       const page = await api.events.listPage({
-        event_name: query.filter || eventName,
+        event_name: eventName,
+        search: textSearch,
         tenant_id: tenantId,
         session_id: sessionId,
         from_ts: globalFrom,
@@ -109,11 +124,14 @@ function EventsExplorer({ initialEventName, query }: {
         sort: query.sortDir,
         limit: 10,
         offset: query.page * 10,
-      }); setEvents(page.items); setTotalEvents(page.total);
+      }); if (id === requestId.current) { setEvents(page.items); setTotalEvents(page.total); }
     } catch (e) {
-      push("error", e instanceof ApiError ? e.message : "Failed to load events");
+      if (id === requestId.current) {
+        if (textSearch) setSearchError("Could not search events.");
+        else push("error", e instanceof ApiError ? e.message : "Failed to load events");
+      }
     } finally {
-      setLoading(false);
+      if (id === requestId.current) setLoading(false);
     }
   }
 
@@ -122,6 +140,7 @@ function EventsExplorer({ initialEventName, query }: {
     api.tenants.list().then(setTenants).catch((e) => push("error", e instanceof ApiError ? e.message : "Failed to load tenants"));
     if (scopeLoading || !globalTo) return;
     api.sessions.list({ tenant_id: tenantId, from_ts: globalFrom, to_ts: globalTo }).then((page) => setSessions(page.items)).catch((e) => push("error", e instanceof ApiError ? e.message : "Failed to load sessions"));
+    return () => { requestId.current++; };
   }, [load, push, scopeLoading, tenantId, globalFrom, globalTo]);
 
   useEffect(() => { if (!scopeLoading && globalTo) api.eventOptions(tenantId, "", false, { from_ts: globalFrom, to_ts: globalTo }).then((options) => setEventNameOptions((Array.isArray(options) ? options : []).map((option) => ({ value: option.value })))).catch((e) => push("error", e instanceof ApiError ? e.message : "Failed to load event names")); }, [tenantId, push, globalFrom, globalTo, scopeLoading]);
@@ -166,21 +185,31 @@ function EventsExplorer({ initialEventName, query }: {
             <Label>Session ID</Label>
             <Combobox value={sessionId} onChange={setSessionId} options={sessionOptions} placeholder="session id" />
           </div>
+          <div className="min-w-[220px] flex-1">
+            <label htmlFor="event-text-search" className="block text-sm">{translate("Search event content", language)}</label>
+            <input id="event-text-search" value={searchDraft} maxLength={256}
+              onChange={event => setSearchDraft(event.target.value)}
+              onKeyDown={event => { if (event.key === "Enter") setTextSearch(searchDraft.trim()); }}
+              placeholder={translate("Name, payload or dimensions", language)} className="w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-fg" />
+            <p className="mt-1 text-xs text-fg-muted">{translate("Literal text search requires a tenant and up to 31 days.", language)}</p>
+          </div>
           <span className="text-xs text-fg-muted">
             {translate(linkedRange ? "Linked time range" : "Global range", language)}{" "}
             <bdi className="font-medium text-fg">{timeRangeLabel}</bdi>
           </span>
-          <Button onClick={load} loading={loading}>
+          <Button onClick={() => { const next = searchDraft.trim(); if (next === textSearch) void load(); else setTextSearch(next); }} loading={loading}>
             Apply
           </Button>
         </div>
       </Card>
+      {invalidSearch && <p role="alert" className="mt-3 text-sm text-danger">{translate("Select a tenant, a range of at most 31 days and a search term of at most 256 bytes.", language)}</p>}
+      {searchError && <p role="alert" className="mt-3 text-sm text-danger">{translate(searchError, language)}</p>}
       {exploring && <EventExplorer event={exploring} onClose={() => setExploring(null)} />}
 
-      <Card className="mt-6">
+      {!invalidSearch && !searchError && <Card className="mt-6">
         <CardHeader title={`Events (${totalEvents})`} />
-        <DataTable columns={columns} rows={events} rowKey={(e) => e.EventID} emptyMessage="No events match these filters." serverSide totalRows={totalEvents} loading={loading} onQueryChange={loadTable} />
-      </Card>
+        <DataTable key={JSON.stringify([tenantId,sessionId,eventName,textSearch,globalFrom,globalTo])} showFilter={false} columns={columns} rows={events} rowKey={(e) => e.EventID} emptyMessage="No events match these filters." serverSide totalRows={totalEvents} loading={loading} onQueryChange={loadTable} />
+      </Card>}
     </div>
   );
 }
