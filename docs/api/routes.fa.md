@@ -23,6 +23,7 @@
 | `/analytics/funnel` | مدیر |
 | `/analytics/funnel/pinned` | مدیر |
 | `/analytics/funnel/suggested` | مدیر |
+| `/analytics/calculated-metric` | مدیر |
 | `/analytics/retention` | مدیر |
 | `/analytics/views` | مدیر |
 | `/analytics/views/` | مدیر |
