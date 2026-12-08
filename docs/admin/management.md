@@ -100,3 +100,8 @@ Review retention hours and ingestion rate limit in events per second. Save only 
 ## SDK setup diagnostics
 
 Open a development tenant’s detail page. Select the SDK guide, configure your endpoint and tenant API key in your application, establish a session, send a permitted test event and flush. Enter the session ID and exact event name in the read-only diagnostic; never enter credentials. It uses a fresh, tenant- and session-scoped query for at most 20 matching rows with client timestamps in the last hour. It confirms an exact nonaggregated event only. A missing observation may indicate a queued event, client clock skew, schema rejection, retention or an incorrect scope; it is not proof of delivery failure. The check is independent of the global time range. The eight SDK guides are linked; the Web and Go guides have Persian editions.
+
+
+### Advanced cohort preview
+
+On the Cohorts page, add up to five distinct event names and minimum counts, select all (AND) or any (OR), and preview the number of matching sessions in the global time range (maximum 31 days). This is an exploratory count of retained raw events, not a saved multi-condition cohort or a funnel. Existing single-event cohort materialization is unchanged.
