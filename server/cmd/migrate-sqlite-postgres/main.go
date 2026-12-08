@@ -143,7 +143,19 @@ func copyTable(source, destination *gorm.DB, table string) error {
 		if len(records) == 0 {
 			break
 		}
-		if err := destination.Table(table).Clauses(clause.OnConflict{DoNothing: true}).Create(&records).Error; err != nil {
+		// A conflict can indicate a divergent or partially migrated destination.
+		// Never report success after silently discarding source rows. Roll back
+		// the entire affected batch, without overwriting existing destination data.
+		if err := destination.Transaction(func(tx *gorm.DB) error {
+			result := tx.Table(table).Clauses(clause.OnConflict{DoNothing: true}).Create(&records)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != int64(len(records)) {
+				return fmt.Errorf("destination conflict or incomplete insert: copied %d of %d rows; reconcile destination before retrying", result.RowsAffected, len(records))
+			}
+			return nil
+		}); err != nil {
 			return fmt.Errorf("copy %s batch %d: %w", table, batch, err)
 		}
 		log.Printf("migrated %s batch %d (%d rows)", table, batch, len(records))
