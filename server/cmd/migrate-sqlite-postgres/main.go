@@ -11,6 +11,7 @@ import (
 
 	"github.com/arashrasoulzadeh/eye/internal/model"
 	"github.com/arashrasoulzadeh/eye/internal/repository"
+	"github.com/arashrasoulzadeh/eye/internal/service"
 	"gorm.io/driver/postgres"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -49,23 +50,37 @@ func main() {
 	if err := repository.New(destination).Migrate(); err != nil {
 		log.Fatal(err)
 	}
-	models := []any{
-		&model.Tenant{}, &model.Session{}, &model.Event{}, &model.Schema{}, &model.Aggregation{}, &model.Experiment{}, &model.ExperimentAssignment{}, &model.Cohort{}, &model.CohortMembership{}, &model.AggregateCount{}, &model.AlertRule{}, &model.RuntimeSettings{}, &model.WebhookDeadLetter{}, &model.AuditLog{}, &model.AdminUser{}, &model.FeatureFlag{}, &model.DashboardCache{}, &model.Question{}, &model.PendingStreamEvent{}, &model.IngestReceipt{}, &model.EventBucket{}, &model.UserIntelligence{}, &model.UserIntelligenceLabel{}, &model.IntelligenceTrainingRun{}, &model.IntelligencePipelineRun{}, &model.IntelligenceModel{}, &model.IntelligenceEvaluation{}, &model.IntelligenceDataQuality{}, &model.IntelligenceAlert{}, &model.AdminTeam{}, &model.AdminTeamMember{}, &model.AdminSession{},
+	// These two portable tables are provisioned separately at server startup.
+	if err := destination.AutoMigrate(&service.MetricSample{}, &model.AnalyticsView{}); err != nil {
+		log.Fatal(err)
 	}
-	for _, value := range models {
-		statement := destination.Session(&gorm.Session{}).Model(value)
-		if err := statement.Statement.Parse(value); err != nil {
-			log.Fatal(err)
+	if err := copyMigrationTables(source, destination); err != nil {
+		log.Fatal(err)
+	}
+	log.Println("SQLite to PostgreSQL migration completed; SQLite source was preserved")
+}
+
+// Keep migration coverage aligned with the portable server schema instead
+// of maintaining an independent, easily outdated list of copied tables.
+func migrationModels() []any {
+	return append(repository.SchemaModels(), &service.MetricSample{}, &model.AnalyticsView{})
+}
+
+func copyMigrationTables(source, destination *gorm.DB) error {
+	for _, value := range migrationModels() {
+		statement := &gorm.Statement{DB: destination}
+		if err := statement.Parse(value); err != nil {
+			return err
 		}
-		table := statement.Statement.Schema.Table
+		table := statement.Schema.Table
 		if !source.Migrator().HasTable(table) {
 			continue
 		}
 		if err := copyTable(source, destination, table); err != nil {
-			log.Fatal(err)
+			return err
 		}
 	}
-	log.Println("SQLite to PostgreSQL migration completed; SQLite source was preserved")
+	return nil
 }
 
 // copyTable deliberately uses database rows instead of GORM's FindInBatches:
