@@ -40,7 +40,6 @@ Use TDD and the repository rules in [AGENTS.md](AGENTS.md) and [phases.md](phase
 - [ ] Extend existing cohorts, segmentation and reports with reusable calculated metrics and advanced filters; avoid duplicating current funnel/retention functionality.
 - [ ] Add customizable dashboards and saved report sharing with tenant-scoped access controls where not already implemented.
 - [ ] Add scheduled reports and exports (CSV/JSON and warehouse destinations), with tenant authorization, retry handling and retention.
-- [ ] Improve full-text event search where needed, using bounded queries and tenant isolation.
 - [ ] Improve product onboarding, SDK integration guides and setup diagnostics; maintain Persian/English parity.
 - [ ] Add accessibility, responsive layouts and localization regression checks for new and existing admin workflows.
 
