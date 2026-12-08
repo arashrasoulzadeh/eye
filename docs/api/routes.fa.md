@@ -20,6 +20,7 @@
 | `/events/` | مدیر |
 | `/query` | مدیر |
 | `/query-explorer` | نشست مدیر |
+| `/analytics/journeys` | مدیر |
 | `/analytics/funnel` | مدیر |
 | `/analytics/funnel/pinned` | مدیر |
 | `/analytics/funnel/suggested` | مدیر |
