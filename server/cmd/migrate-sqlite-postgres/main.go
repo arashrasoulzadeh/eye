@@ -28,9 +28,19 @@ func main() {
 		log.Fatal("-postgres or DATABASE_URL is required")
 	}
 	gormLogger := logger.New(log.New(io.Discard, "", 0), logger.Config{LogLevel: logger.Silent})
-	source, err := gorm.Open(sqlite.Open(*sourcePath+"?_busy_timeout=10000"), &gorm.Config{Logger: gormLogger})
+	sourceDSN, err := sqliteSourceDSN(*sourcePath)
 	if err != nil {
 		log.Fatal(err)
+	}
+	source, err := gorm.Open(sqlite.Open(sourceDSN), &gorm.Config{Logger: gormLogger})
+	if err != nil {
+		log.Fatal(err)
+	}
+	// Reject an empty or unrelated database before contacting PostgreSQL.
+	for _, table := range []string{"tenants", "sessions", "events"} {
+		if !source.Migrator().HasTable(table) {
+			log.Fatalf("SQLite source lacks required Eye table: %s", table)
+		}
 	}
 	destination, err := gorm.Open(postgres.Open(*databaseURL), &gorm.Config{Logger: gormLogger})
 	if err != nil {
