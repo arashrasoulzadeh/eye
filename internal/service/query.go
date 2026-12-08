@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 	"sync"
 	"time"
 
@@ -124,6 +125,7 @@ type EventFilter struct {
 	// operator dependency, at the cost of being a text match rather than a
 	// structural one.
 	DimsContains string
+	SearchText string
 	// SortDesc orders results by ClientTS descending (newest first) instead
 	// of the default ascending order. Ascending stays the default because
 	// gRPC streaming pagination (query_grpc.go) and existing callers rely on
@@ -154,6 +156,9 @@ func (q *QueryService) FilterFreshContext(ctx context.Context, f EventFilter, li
 
 func (q *QueryService) filterContext(ctx context.Context, f EventFilter, limit, offset int, useCache bool) ([]model.Event, error) {
 	if err := ctx.Err(); err != nil { return nil, err }
+	if err := ValidateEventTextSearch(f); err != nil { return nil, err }
+	// Search terms can contain sensitive text; do not retain them in cache keys.
+	if f.SearchText != "" { useCache = false }
 	q.gateOnce.Do(func() { q.queue = make(chan struct{}, 128); q.tenants = make(map[string]int) })
 	run := func(workCtx context.Context, key string) ([]model.Event, error) {
 		select { case q.queue <- struct{}{}: defer func(){ <-q.queue }(); default: return nil, fmt.Errorf("query queue full") }
@@ -200,6 +205,7 @@ func (q *QueryService) filterContext(ctx context.Context, f EventFilter, limit, 
 
 func (q *QueryService) filterDB(ctx context.Context, f EventFilter, limit, offset int) ([]model.Event, error) {
 	queryDB := q.DB.WithContext(ctx)
+	if f.SearchText != "" { queryDB = queryDB.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}) }
 	var tx *gorm.DB
 	if q.SetTenantContext != nil && f.TenantID != "" {
 		tx = queryDB.Begin()
@@ -232,6 +238,7 @@ func (q *QueryService) filterDB(ctx context.Context, f EventFilter, limit, offse
 		query = query.Where("dims LIKE ?", "%"+f.DimsContains+"%")
 	}
 
+	query = applyEventTextSearch(query, f)
 	order := "client_ts asc"
 	if f.SortDesc {
 		order = "client_ts desc"
@@ -263,6 +270,7 @@ func (q *QueryService) Count(f EventFilter) (int64, error) {
 }
 
 func (q *QueryService) CountContext(ctx context.Context, f EventFilter) (int64, error) {
+	if err := ValidateEventTextSearch(f); err != nil { return 0, err }
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	q.gateOnce.Do(func() { q.queue = make(chan struct{}, 128); q.tenants = make(map[string]int) })
@@ -274,6 +282,7 @@ func (q *QueryService) CountContext(ctx context.Context, f EventFilter) (int64, 
 	defer func(){ q.tenantMu.Lock(); q.tenants[f.TenantID]--; if q.tenants[f.TenantID] == 0 { delete(q.tenants, f.TenantID) }; q.tenantMu.Unlock() }()
 	select { case analyticsReadGate <- struct{}{}: defer func(){ <-analyticsReadGate }(); case <-ctx.Done(): return 0, ctx.Err() }
 	db := q.DB.WithContext(ctx)
+	if f.SearchText != "" { db = db.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}) }
 	if q.SetTenantContext != nil && f.TenantID != "" {
 		var total int64
 		err := db.Transaction(func(tx *gorm.DB) error {
@@ -307,6 +316,7 @@ func countEvents(db *gorm.DB, f EventFilter) (int64, error) {
 	if f.ToTS != nil {
 		db = db.Where("client_ts <= ?", *f.ToTS)
 	}
+	db = applyEventTextSearch(db, f)
 	var total int64
 	err := db.Count(&total).Error
 	return total, err
