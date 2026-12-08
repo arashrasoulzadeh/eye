@@ -36,11 +36,11 @@ class WarehouseExportTests(unittest.TestCase):
     def test_scope_and_retention_validation_precede_destination(self):
         with patch.object(warehouse,"fetch_rows",return_value=[dict(ROW,TenantID="b")]), patch.object(warehouse,"deliver") as deliver:
             with self.assertRaises(warehouse.ExportError):
-                warehouse.run_export("https://eye.example","fixture","a",DAY,TODAY,7,10,{}, {})
+                warehouse.run_export("https://eye.example","fixture","a",DAY,TODAY,7,10,{})
             deliver.assert_not_called()
         with patch.object(warehouse,"fetch_rows") as fetch:
             with self.assertRaises(warehouse.ExportError):
-                warehouse.run_export("https://eye.example","fixture","a",TODAY,TODAY,7,10,{}, {})
+                warehouse.run_export("https://eye.example","fixture","a",TODAY,TODAY,7,10,{})
             fetch.assert_not_called()
 
     def test_retry_uses_identical_transaction_without_ambient_credentials(self):
@@ -79,7 +79,7 @@ class WarehouseExportTests(unittest.TestCase):
 
     def test_delivery_only_after_verified_complete_scope(self):
         with patch.object(warehouse,"fetch_rows",return_value=[ROW]) as fetch, patch.object(warehouse,"deliver") as deliver:
-            self.assertEqual(warehouse.run_export("https://eye.example","fixture","a",DAY,TODAY,7,10,{},{}),1)
+            self.assertEqual(warehouse.run_export("https://eye.example","fixture","a",DAY,TODAY,7,10,{}),1)
             fetch.assert_called_once_with("https://eye.example","fixture","a","",START,END,10)
             deliver.assert_called_once()
 
