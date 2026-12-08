@@ -17,8 +17,11 @@ CONFIRM_MIGRATION=YES ./deploy/migrate.sh
 
 The script stops ingestion to obtain a consistent SQLite snapshot, starts the
 PostgreSQL service from `docker-compose.postgres.yml`, copies all known Eye
-tables idempotently into PostgreSQL, and then starts the stack with the
-PostgreSQL overlay. The original `eye-data` volume is preserved for rollback;
+tables into PostgreSQL, and then starts the stack with the PostgreSQL overlay.
+Use a fresh destination. Conflicting rows fail the migration and roll back the
+affected batch; earlier committed batches may remain. Preserve both databases
+and reconcile any partial destination before retrying. Do not treat retries as
+idempotent or overwrite existing records. The original `eye-data` volume is preserved for rollback;
 the destination is the separate `eye-postgres` volume. Do not run ingestion
 during the migration.
 
