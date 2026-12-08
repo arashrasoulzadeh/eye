@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/arashrasoulzadeh/eye/internal/service"
@@ -19,10 +20,14 @@ type queryCursor struct {
 }
 
 func (h *QueryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
+	q, parseErr := url.ParseQuery(r.URL.RawQuery)
+	if parseErr != nil {
+		http.Error(w, "invalid query parameters", http.StatusBadRequest)
+		return
+	}
 
 	// Reject ambiguous or malformed filters instead of widening the read.
-	for _, key := range []string{"limit", "offset", "from_ts", "to_ts", "cursor", "tenant_id", "session_id", "event_name", "dims_contains", "sort"} {
+	for _, key := range []string{"limit", "offset", "from_ts", "to_ts", "cursor", "tenant_id", "session_id", "event_name", "dims_contains", "sort", "search"} {
 		if len(q[key]) > 1 {
 			http.Error(w, "duplicate query parameter", http.StatusBadRequest)
 			return
@@ -52,6 +57,7 @@ func (h *QueryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		SessionID:    q.Get("session_id"),
 		EventName:    q.Get("event_name"),
 		DimsContains: q.Get("dims_contains"),
+		SearchText: q.Get("search"),
 		SortDesc:     q.Get("sort") == "desc",
 	}
 	if raw := q.Get("cursor"); raw != "" {
@@ -81,6 +87,13 @@ func (h *QueryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if q.Has("search") {
+		w.Header().Set("Cache-Control", "no-store")
+		if f.SearchText == "" || service.ValidateEventTextSearch(f) != nil {
+			http.Error(w, "invalid event text search scope or term", http.StatusBadRequest)
+			return
+		}
+	}
 	filter := h.Svc.FilterContext
 	if q.Get("fresh") == "true" {
 		if f.TenantID == "" || f.SessionID == "" || limit > 500 {
@@ -91,14 +104,14 @@ func (h *QueryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := filter(r.Context(), f, limit, offset)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		if f.SearchText != "" { http.Error(w, "event search unavailable", http.StatusServiceUnavailable) } else { http.Error(w, err.Error(), http.StatusInternalServerError) }
 		return
 	}
 	list = attachEventTags(r.Context(), h.Intelligence, list)
 	if q.Get("page") == "true" {
 		total, countErr := h.Svc.CountContext(r.Context(), f)
 		if countErr != nil {
-			http.Error(w, countErr.Error(), http.StatusInternalServerError)
+			if f.SearchText != "" { http.Error(w, "event search unavailable", http.StatusServiceUnavailable) } else { http.Error(w, countErr.Error(), http.StatusInternalServerError) }
 			return
 		}
 		json.NewEncoder(w).Encode(map[string]any{"items": list, "total": total, "limit": limit, "offset": offset})
