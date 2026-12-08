@@ -237,7 +237,7 @@ func run(ctx context.Context) error {
 	mux.Handle("/analytics/geography", adminAuth(&handler.GeoBreakdownHandler{Svc: analyticsSvc}))
 	mux.Handle("/analytics/buckets", adminAuth(&handler.BucketsHandler{Svc: bucketSvc}))
 	mux.Handle("/export/events", adminAuth(&handler.ExportHandler{Svc: qs}))
-	cohortSvc := &service.CohortService{DB: db}
+	cohortSvc := &service.CohortService{DB: db, SetTenantContext: setTenantContext}
 	mux.Handle("/cohorts", adminAuth(&handler.CohortsHandler{Svc: cohortSvc}))
 	mux.Handle("/cohorts/preview", adminAuth(&handler.CohortPreviewHandler{Svc: qs}))
 	mux.Handle("/cohorts/", adminAuth(&handler.CohortsHandler{Svc: cohortSvc}))
