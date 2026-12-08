@@ -282,6 +282,7 @@ type Cohort struct {
 	Name      string
 	EventName string
 	MinCount  int
+	RuleJSON  string // Empty for legacy single-event cohorts; versioned JSON otherwise.
 	CreatedAt int64
 	UpdatedAt int64
 }
