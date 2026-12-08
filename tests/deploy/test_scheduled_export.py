@@ -1,9 +1,11 @@
 import datetime as dt
 import importlib.util
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -56,6 +58,53 @@ class ScheduledExportTest(unittest.TestCase):
 
     def test_csv_escapes_spreadsheet_formulas(self):
         self.assertIn("'=formula",export.encode_rows([ROW],"csv").decode("utf-8"))
+
+    def test_http_retry_requires_complete_marker_and_blocks_redirects(self):
+        requests = []
+        mode = ["retry"]
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                requests.append(self.path)
+                if self.headers.get("x-admin-key") != "fixture":
+                    self.send_error(401)
+                    return
+                if mode[0] == "redirect":
+                    self.send_response(302)
+                    self.send_header("Location", "/credential-capture")
+                    self.end_headers()
+                elif mode[0] == "retry" and len(requests) == 1:
+                    self.send_response(503)
+                    self.send_header("Retry-After", "2")
+                    self.end_headers()
+                else:
+                    self.send_response(200)
+                    self.send_header("Content-Type","application/json")
+                    if mode[0] != "no-marker":
+                        self.send_header("X-Eye-Export-Complete","true")
+                    self.end_headers()
+                    self.wfile.write(json.dumps([ROW]).encode())
+
+        with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server:
+            thread=threading.Thread(target=server.serve_forever,daemon=True)
+            thread.start()
+            try:
+                endpoint=f"http://127.0.0.1:{server.server_port}"
+                with patch.object(export.time,"sleep") as sleep:
+                    self.assertEqual(export.fetch_rows(endpoint,"fixture","tenant-a","",START,END,1),[ROW])
+                    sleep.assert_called_once_with(2)
+                for case in ("redirect","no-marker"):
+                    requests.clear()
+                    mode[0]=case
+                    with self.assertRaises(export.ExportError):
+                        export.fetch_rows(endpoint,"fixture","tenant-a","",START,END,1)
+                    self.assertEqual(len(requests),1)
+                    self.assertNotIn("/credential-capture",requests)
+            finally:
+                server.shutdown()
+                thread.join()
 
     def test_endpoint_validation(self):
         for endpoint in ("http://eye.example","https://user:pass@eye.example","https://eye.example?x=1","file:///etc/passwd"):
