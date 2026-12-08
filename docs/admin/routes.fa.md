@@ -6,6 +6,7 @@
 |---|---|
 | `/dashboard` | نمای کلی |
 | `/analytics` | گزارش‌های آماده و پیشرفته |
+| `/analytics/journeys` | کاوش مسیرهای شاخه‌ای نشست |
 | `/analytics/funnel` | تحلیل قیف |
 | `/analytics/retention` | تحلیل بازگشت کاربران |
 | `/dimensions` | تحلیل ابعاد |

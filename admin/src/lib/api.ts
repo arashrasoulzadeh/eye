@@ -191,6 +191,11 @@ export const api = {
   eventOptions: (tenantId: string, query = "", all = false, range?: { from_ts: number; to_ts: number }) => req<EventOption[]>(`event-options?tenant_id=${encodeURIComponent(tenantId)}&q=${encodeURIComponent(query)}${all ? "&all=1" : ""}${range ? `&from_ts=${range.from_ts}&to_ts=${range.to_ts}` : ""}`).then((value) => Array.isArray(value) ? value : []),
   slo: () => req<{ target: number; availability: number; requests: number; errors: number; error_budget: number; error_budget_remaining: number; within_slo: boolean }>("slo"),
   analytics: {
+    journeys: (tenantId: string, from: number, to: number, prefix: string[], signal?: AbortSignal) => {
+      const params = new URLSearchParams({ tenant_id: tenantId, from_ts: String(from), to_ts: String(to) });
+      prefix.forEach(step => params.append("step", step));
+      return req<{ sessions: number; ended: number; other: number; branches: Array<{ event_name: string; sessions: number }> }>(`analytics/journeys?${params}`, { signal });
+    },
     buckets: (tenantId: string, params: { event_name?: string; bucket: "minute" | "10minute" | "hour"; from_ts: number; to_ts: number }) => req<BucketPoint[]>(`analytics/buckets?tenant_id=${encodeURIComponent(tenantId)}&event_name=${encodeURIComponent(params.event_name ?? "")}&bucket=${params.bucket}&from_ts=${params.from_ts}&to_ts=${params.to_ts}`).then((value) => Array.isArray(value) ? value : []),
     funnel: (tenantId: string, steps: string[], fromTs?: number, toTs?: number) => req<Array<{ event_name: string; sessions: number; conversion_rate: number }>>("analytics/funnel", { method: "POST", body: JSON.stringify({ tenant_id: tenantId, steps, from_ts: fromTs, to_ts: toTs }) }).then((value) => Array.isArray(value) ? value : []),
     pinnedFunnel: (tenantId: string) => req<PinnedFunnel | null>(`analytics/funnel/pinned?tenant_id=${encodeURIComponent(tenantId)}`),
