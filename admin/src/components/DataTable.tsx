@@ -1,5 +1,6 @@
 "use client";
 import { ReactNode, useMemo, useState } from "react";
+import { translate, useLanguage } from "./LanguageContext";
 
 export type Column<T> = {
   key: string;
@@ -38,6 +39,8 @@ export function DataTable<T>({
   showFilter?: boolean;
   loading?: boolean;
 }) {
+  const { language } = useLanguage();
+  const t = (value: string) => translate(value, language);
   const [filter, setFilter] = useState("");
   const [sortKey, setSortKey] = useState<string | null>(() =>
     defaultSortKey ?? columns.find((column) => ["last_seen", "last_fired", "fired", "time", "created", "started", "version"].includes(column.key))?.key ?? null,
@@ -95,16 +98,10 @@ export function DataTable<T>({
     }
   }
 
-  if (loading && rows.length === 0) {
-    return <div className="space-y-3 px-5 py-10" aria-label="Loading table"><div className="h-4 animate-pulse rounded bg-surface-2"/><div className="h-4 animate-pulse rounded bg-surface-2"/><div className="h-4 animate-pulse rounded bg-surface-2"/></div>;
-  }
-  if (rows.length === 0) {
-    return <div className="px-5 py-10 text-center text-sm text-fg-muted">{emptyMessage}</div>;
-  }
 
   return (
     <div>
-      {showFilter && <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-surface px-5 py-3">
+      {showFilter && <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-5 py-3">
         <input
           value={filter}
           onChange={(event) => {
@@ -112,14 +109,14 @@ export function DataTable<T>({
             setPage(0);
             notify({ filter: event.target.value, page: 0 });
           }}
-          placeholder="Filter all fields…"
-          aria-label="Filter table"
+          placeholder={t("Filter all fields…")}
+          aria-label={t("Filter table")}
           className="w-full max-w-xs rounded-md border border-border bg-surface px-3 py-1.5 text-sm text-fg outline-none placeholder:text-fg-muted focus:border-accent"
         />
-        <span className="text-xs text-fg-muted">{serverSide ? totalRows ?? rows.length : filtered.length} rows</span>
+        <span className="text-xs text-fg-muted">{t("{count} rows").replace("{count}", (serverSide ? totalRows ?? rows.length : filtered.length).toLocaleString(language))}</span>
       </div>}
-      {loading && <div className="h-1 animate-pulse bg-accent" aria-label="Refreshing table" />}
-      <div className="overflow-x-auto">
+      {loading && pageRows.length > 0 && <div className="h-1 animate-pulse bg-accent" role="status" aria-label={t("Refreshing table")} />}
+      {loading && pageRows.length === 0 ? <div className="space-y-3 px-5 py-10" role="status" aria-label={t("Loading table")}><div className="h-4 animate-pulse rounded bg-surface-2"/><div className="h-4 animate-pulse rounded bg-surface-2"/><div className="h-4 animate-pulse rounded bg-surface-2"/></div> : pageRows.length === 0 ? <div role="status" className="px-5 py-10 text-center text-sm text-fg-muted">{t(filter.trim() ? "No matching rows." : emptyMessage)}</div> : <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="sticky top-0 border-b border-border bg-surface-2 text-left text-xs font-medium uppercase tracking-wide text-fg-muted">
@@ -162,7 +159,7 @@ export function DataTable<T>({
             ))}
           </tbody>
         </table>
-      </div>
+      </div>}
       {pageCount > 1 && (
         <div className="flex items-center justify-between border-t border-border px-5 py-3 text-xs text-fg-muted">
           <span>
@@ -186,7 +183,7 @@ export function DataTable<T>({
           </div>
         </div>
       )}
-      {inspectRow && (
+      {inspectRow && rows.length > 0 && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Row details">
           <div className="max-h-[80vh] w-full max-w-2xl overflow-hidden rounded-xl border border-border bg-surface shadow-xl">
             <div className="flex items-center justify-between border-b border-border px-5 py-4">
