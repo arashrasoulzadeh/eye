@@ -364,6 +364,7 @@ const TRANSLATIONS: Record<string, string> = {
   "Select the original tenant before retrying.": "پیش از تلاش دوباره، تنانت اصلی را انتخاب کنید.",
   "Retry same operation": "تلاش دوبارهٔ همان عملیات",
   "Discard operation": "کنار گذاشتن عملیات",
+  "Confirm": "تأیید",
   "Replay result": "نتیجهٔ بازپخش",
   "Newly admitted": "پذیرفته‌شدهٔ جدید",
   "Not admitted (duplicate, quota or validation)": "پذیرفته‌نشده (تکراری، سهمیه یا اعتبارسنجی)",
