@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { SDKSetupDiagnostics } from "./SDKSetupDiagnostics";
 import { api } from "@/lib/api";
 import { LanguageProvider } from "./LanguageContext";
@@ -40,8 +40,8 @@ describe("SDKSetupDiagnostics", () => {
     fill();
     fireEvent.click(screen.getByRole("button",{name:"Check SDK event"}));
     fireEvent.change(screen.getByLabelText("SDK session ID"),{target:{value:"another"}});
-    finish([{...row,ClientTS:Date.now()}]);
-    await waitFor(()=>expect(screen.queryByText("Matching raw event observed.")).not.toBeInTheDocument());
+    await act(async () => { finish([{...row,ClientTS:Date.now()}]); });
+    expect(screen.queryByText("Matching raw event observed.")).not.toBeInTheDocument();
   });
   it("renders Persian labels on the first render when selected", () => {
     window.localStorage.setItem("eye.admin.language","fa");
