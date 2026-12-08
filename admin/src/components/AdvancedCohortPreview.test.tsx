@@ -4,7 +4,7 @@ import { AdvancedCohortPreview } from "./AdvancedCohortPreview";
 import { LanguageProvider } from "./LanguageContext";
 import { api } from "@/lib/api";
 
-vi.mock("@/lib/api",()=>({api:{cohorts:{preview:vi.fn()}}}));
+vi.mock("@/lib/api",()=>({api:{cohorts:{preview:vi.fn(),createAdvanced:vi.fn()}}}));
 vi.mock("./TimeRangeContext",()=>({useTimeRange:()=>({from:100,to:200})}));
 
 describe("AdvancedCohortPreview",()=>{
@@ -33,5 +33,20 @@ describe("AdvancedCohortPreview",()=>{
     window.localStorage.setItem("eye.admin.language","fa");
     render(<LanguageProvider><AdvancedCohortPreview tenantId="tenant-a"/></LanguageProvider>);
     expect(screen.getByRole("button",{name:"پیش‌نمایش نشست‌های منطبق"})).toBeDisabled();
+  });
+});
+
+describe("saved advanced cohorts",()=>{
+  it("saves the fixed time bounds and exact conditions",async()=>{
+    const saved={ID:"c1",TenantID:"tenant-a",Name:"Saved",EventName:"",MinCount:100001,CreatedAt:1,UpdatedAt:1};
+    vi.mocked(api.cohorts.createAdvanced).mockResolvedValue(saved);
+    const onSaved=vi.fn();
+    render(<AdvancedCohortPreview tenantId="tenant-a" onSaved={onSaved}/>);
+    fireEvent.change(screen.getByLabelText("Event name"),{target:{value:"view"}});
+    fireEvent.change(screen.getByLabelText("Advanced cohort name"),{target:{value:"Saved"}});
+    fireEvent.click(screen.getByRole("button",{name:"Save advanced cohort"}));
+    await screen.findByText("Advanced cohort saved.");
+    expect(api.cohorts.createAdvanced).toHaveBeenCalledWith("tenant-a","Saved",{version:1,from_ts:100,to_ts:200,mode:"all",conditions:[{event:"view",min_count:1}]});
+    expect(onSaved).toHaveBeenCalled();
   });
 });
