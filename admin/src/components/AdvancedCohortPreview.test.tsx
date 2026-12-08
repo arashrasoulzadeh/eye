@@ -1,0 +1,37 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent } from "@testing-library/react";
+import { AdvancedCohortPreview } from "./AdvancedCohortPreview";
+import { LanguageProvider } from "./LanguageContext";
+import { api } from "@/lib/api";
+
+vi.mock("@/lib/api",()=>({api:{cohorts:{preview:vi.fn()}}}));
+vi.mock("./TimeRangeContext",()=>({useTimeRange:()=>({from:100,to:200})}));
+
+describe("AdvancedCohortPreview",()=>{
+  beforeEach(()=>{vi.clearAllMocks();window.localStorage.clear();});
+  it("runs a scoped multi-condition preview only on request",async()=>{
+    vi.mocked(api.cohorts.preview).mockResolvedValue({sessions:3});
+    render(<AdvancedCohortPreview tenantId="tenant-a"/>);
+    expect(api.cohorts.preview).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Event name"),{target:{value:"view"}});
+    fireEvent.click(screen.getByRole("button",{name:"Add event condition"}));
+    fireEvent.change(screen.getAllByLabelText("Event name")[1],{target:{value:"buy"}});
+    fireEvent.change(screen.getByLabelText("Match conditions"),{target:{value:"any"}});
+    fireEvent.click(screen.getByRole("button",{name:"Preview matching sessions"}));
+    await screen.findByText("Matching session count: 3");
+    expect(api.cohorts.preview).toHaveBeenCalledWith("tenant-a",100,200,"any",[{event:"view",min_count:1},{event:"buy",min_count:1}],expect.any(AbortSignal));
+  });
+  it("rejects duplicate conditions before querying",()=>{
+    render(<AdvancedCohortPreview tenantId="tenant-a"/>);
+    fireEvent.change(screen.getByLabelText("Event name"),{target:{value:"view"}});
+    fireEvent.click(screen.getByRole("button",{name:"Add event condition"}));
+    fireEvent.change(screen.getAllByLabelText("Event name")[1],{target:{value:"view"}});
+    expect(screen.getByRole("button",{name:"Preview matching sessions"})).toBeDisabled();
+    expect(api.cohorts.preview).not.toHaveBeenCalled();
+  });
+  it("uses accessible Persian labels at first render",()=>{
+    window.localStorage.setItem("eye.admin.language","fa");
+    render(<LanguageProvider><AdvancedCohortPreview tenantId="tenant-a"/></LanguageProvider>);
+    expect(screen.getByRole("button",{name:"پیش‌نمایش نشست‌های منطبق"})).toBeDisabled();
+  });
+});
