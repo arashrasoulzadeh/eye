@@ -83,5 +83,38 @@ class WarehouseExportTests(unittest.TestCase):
             fetch.assert_called_once_with("https://eye.example","fixture","a","",START,END,10)
             deliver.assert_called_once()
 
+@unittest.skipUnless(os.environ.get("EYE_TEST_WAREHOUSE")=="1","requires disposable PostgreSQL fixture")
+class WarehousePostgresIntegration(unittest.TestCase):
+    def test_scoped_idempotent_upsert_and_atomic_rollback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            password=Path(tmp)/"pgpass"
+            password.write_text("127.0.0.1:5432:warehouse:loader:fixture-loader\n127.0.0.1:5432:warehouse:owner:fixture-owner\n")
+            password.chmod(0o600)
+            config={"host":"127.0.0.1","port":5432,"database":"warehouse","user":"loader",
+                    "pgpass":str(password),"sslrootcert":None,"insecure_loopback":True}
+            args,env=warehouse.destination(dict(config,user="owner"))
+            def inspect(sql):
+                return subprocess.run(args+["-At","-c",sql],env=env,check=True,
+                                      capture_output=True,text=True,timeout=10).stdout.strip()
+            inspect("TRUNCATE eye_warehouse.events")
+            def publish(endpoint,tenant,day,row,retention=30):
+                with patch.object(warehouse,"fetch_rows",return_value=[row]):
+                    return warehouse.run_export(endpoint,"fixture",tenant,day,TODAY,retention,10,config)
+            old_day=TODAY-dt.timedelta(days=10)
+            old_ts,_=warehouse.day_bounds(old_day)
+            for source,tenant in (("https://eye.example","a"),("https://eye.example","b"),("https://other.example","a")):
+                publish(source,tenant,old_day,dict(ROW,EventID="old",TenantID=tenant,ClientTS=old_ts))
+            row=dict(ROW,BigNumber=9007199254740993)
+            publish("https://eye.example","a",DAY,row,7)
+            publish("https://eye.example","a",DAY,dict(row,EventName="changed"),7)
+            self.assertEqual(inspect("SELECT count(*) FROM eye_warehouse.events"),"3")
+            self.assertEqual(inspect("SELECT count(*) FROM eye_warehouse.events WHERE event_id='old'"),"2")
+            self.assertEqual(inspect("SELECT event_name || ':' || (record->>'BigNumber') FROM eye_warehouse.events WHERE event_id='e1'"),"changed:9007199254740993")
+            bad=warehouse.warehouse_script("https://eye.example","a",[dict(row,EventID="bad",EventName=None)],END+1)
+            with patch.object(warehouse.time,"sleep"),self.assertRaises(warehouse.ExportError):
+                warehouse.deliver(bad,config)
+            self.assertEqual(inspect("SELECT count(*) FROM eye_warehouse.events"),"3")
+            self.assertEqual(inspect("SELECT event_name FROM eye_warehouse.events WHERE event_id='e1'"),"changed")
+
 if __name__=="__main__":
     unittest.main()
