@@ -104,4 +104,4 @@ Open a development tenant’s detail page. Select the SDK guide, configure your 
 
 ### Advanced cohort preview
 
-On the Cohorts page, add up to five distinct event names and minimum counts, select all (AND) or any (OR), and preview the number of matching sessions in the global time range (maximum 31 days). This is an exploratory count of retained raw events, not a saved multi-condition cohort or a funnel. Existing single-event cohort materialization is unchanged.
+On the Cohorts page, add up to five distinct event names and minimum counts, select all (AND) or any (OR), and preview the number of matching sessions in the global time range (maximum 31 days). The preview is an exploratory count of retained raw events, not a funnel. Enter a name and choose Save advanced cohort to persist the current fixed time bounds and conditions. Use Materialize to refresh membership immediately; the existing background job also recomputes it. A saved rule does not follow subsequent changes to the global time range. Legacy single-event rules remain supported. An oversized or failed advanced refresh preserves the previous membership snapshot.
