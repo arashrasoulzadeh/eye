@@ -65,10 +65,9 @@ function SDKSetupCheck({ tenantId }: { tenantId: string }) {
       </ol>
       <p className="text-xs text-fg-muted">{t("Never paste an API key here. This check is read-only and does not send events.")}</p>
       <div className="flex flex-wrap gap-2">
-        {guides.map(([label, path]) => <a key={path} href={repository + path + (language === "fa" && path.startsWith("docs/") ? ".fa.md" : ".md")} target="_blank" rel="noopener noreferrer"
+        {guides.map(([label, path]) => <a key={path} href={repository + path + (language === "fa" ? (path.startsWith("docs/") ? ".fa.md" : ".md#فارسی") : ".md")} target="_blank" rel="noopener noreferrer"
           className="rounded border border-border px-3 py-1 text-accent"><bdi>{label}</bdi></a>)}
       </div>
-      {language === "fa" && <p className="text-xs text-fg-muted">{t("The Web and Go guides are available in Persian; other SDK guides are in English.")}</p>}
       <form className="space-y-3" onSubmit={e => { e.preventDefault(); void check(); }}>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="block min-w-0 font-medium">{t("SDK session ID")}
