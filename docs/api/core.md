@@ -56,3 +56,8 @@ Tenant analytics erasure also removes attributable cohort memberships, experimen
 ## Session journeys
 
 `GET /analytics/journeys?tenant_id=t1&from_ts=0&to_ts=1000&step=view&step=cart` requires administrator authentication and a nonempty tenant. Supply inclusive Unix millisecond bounds spanning at most 31 days; omit repeated `step` parameters to explore the root. The optional prefix has at most seven event names. The response includes `sessions`, `ended`, `other` and `branches` (event name and session count). Paths contain consecutive nonaggregated events observed within the window, ordered by client timestamp then event ID. The 20 largest branches are shown, with remaining sessions counted in `other`. An observed ending is not necessarily abandonment. HTTP 400 rejects invalid scope; HTTP 422 rejects windows with more than 20,000 matching events, without returning partial counts. Query failures return 503. The admin journey page uses the global tenant and time-range selectors. No user-level cross-session stitching is performed.
+
+
+## Bounded complete export
+
+The existing admin-authenticated `GET /export/events` accepts an opt-in `complete=true` mode for scheduled jobs. Supply exactly one nonempty `tenant_id`, inclusive Unix millisecond `from_ts` and `to_ts` (at most 31 days), `limit` (1–1000), and optionally an exact `event_name` or `session_id`. JSON is the only supported complete-mode wire format. A fresh query returns all rows in the bounded observed snapshot with `X-Eye-Export-Complete: true`, or 422 if the requested limit would truncate it; invalid or ambiguous filters return 400, read failures 503. It does not guarantee late-arriving events are already present. Existing manual export behavior is unchanged outside this opt-in mode. 
