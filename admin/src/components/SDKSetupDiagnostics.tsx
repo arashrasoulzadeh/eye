@@ -31,7 +31,7 @@ function SDKSetupCheck({ tenantId }: { tenantId: string }) {
   const [result, setResult] = useState<SDKProbeResult | { kind: "error" } | null>(null);
   const generation = useRef(0);
   useEffect(() => () => { generation.current++; }, []);
-  const valid = buildSDKProbe(tenantId, session.trim(), event.trim(), Date.now()) !== null;
+  const valid = buildSDKProbe(tenantId, session, event, 3600000) !== null;
 
   function reset() {
     generation.current++;
@@ -40,7 +40,7 @@ function SDKSetupCheck({ tenantId }: { tenantId: string }) {
   }
 
   async function check() {
-    const probe = buildSDKProbe(tenantId, session.trim(), event.trim(), Date.now());
+    const probe = buildSDKProbe(tenantId, session, event, Date.now());
     if (!probe || busy) return;
     const id = ++generation.current;
     setBusy(true);
