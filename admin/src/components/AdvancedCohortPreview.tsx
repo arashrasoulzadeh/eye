@@ -8,14 +8,18 @@ import { useTimeRange } from "./TimeRangeContext";
 
 type Condition = { event: string; min_count: number };
 
-export function AdvancedCohortPreview({ tenantId }: { tenantId: string }) {
-  return <Preview key={tenantId} tenantId={tenantId} />;
+type Props = {tenantId:string; onSaved?:()=>void};
+export function AdvancedCohortPreview({ tenantId,onSaved }: Props) {
+  return <Preview key={tenantId} tenantId={tenantId} onSaved={onSaved} />;
 }
-function Preview({ tenantId }: { tenantId: string }) {
+function Preview({ tenantId,onSaved }: Props) {
   const { language } = useLanguage();
   const t = (value: string) => translate(value, language);
   const { from, to } = useTimeRange();
   const [conditions, setConditions] = useState<Condition[]>([{event:"",min_count:1}]);
+  const [name,setName] = useState("");
+  const [saving,setSaving] = useState(false);
+  const [saveStatus,setSaveStatus] = useState<{key:string;error?:boolean}>();
   const [mode,setMode] = useState<"all"|"any">("all");
   const [state,setState] = useState<{key:string;count?:number;error?:boolean;busy?:boolean}>();
   const controller = useRef<AbortController | null>(null);
@@ -43,10 +47,18 @@ function Preview({ tenantId }: { tenantId: string }) {
       }
     } catch { if(!request.signal.aborted)setState({key,error:true}); }
   }
+  async function save() {
+    if (!valid || !name.trim() || Array.from(name.trim()).length>100 || saving) return;
+    setSaving(true);setSaveStatus(undefined);
+    try {
+      await api.cohorts.createAdvanced(tenantId,name.trim(),{version:1,from_ts:from,to_ts:to,mode,conditions});
+      setName("");setSaveStatus({key});onSaved?.();
+    } catch {setSaveStatus({key,error:true});} finally {setSaving(false);}
+  }
   return <Card className="mt-6">
     <CardHeader title={t("Advanced cohort preview")} />
     <form className="space-y-4 p-5 text-sm" onSubmit={e=>{e.preventDefault();void run();}}>
-      <p className="text-fg-muted">{t("Combine up to five event-count conditions in the selected time range. This preview does not save or change membership.")}</p>
+      <p className="text-fg-muted">{t("Combine up to five event-count conditions. Previewing does not modify membership; saving keeps the current time bounds.")}</p>
       <label className="block">{t("Match conditions")}
         <select value={mode} onChange={e=>setMode(e.target.value==="any"?"any":"all")} className="mt-1 block w-full rounded border border-border bg-surface px-3 py-2">
           <option value="all">{t("All conditions (AND)")}</option>
@@ -67,6 +79,12 @@ function Preview({ tenantId }: { tenantId: string }) {
         <button type="button" disabled={conditions.length>=5} onClick={()=>setConditions(old=>[...old,{event:"",min_count:1}])} className="rounded border border-border px-3 py-2 disabled:opacity-50">{t("Add event condition")}</button>
         <button type="submit" disabled={!valid||current?.busy} className="rounded bg-accent px-3 py-2 text-accent-fg disabled:opacity-50">{t("Preview matching sessions")}</button>
       </div>
+      <label className="block">{t("Advanced cohort name")}
+        <input value={name} onChange={e=>setName(e.target.value)} maxLength={100} className="mt-1 block w-full rounded border border-border bg-surface px-3 py-2"/>
+      </label>
+      <button type="button" disabled={!valid||!name.trim()||saving} onClick={()=>void save()} className="rounded border border-border px-3 py-2 disabled:opacity-50">{t("Save advanced cohort")}</button>
+      {saveStatus?.key===key&&<p role={saveStatus.error?"alert":"status"}>{t(saveStatus.error?"Could not save advanced cohort.":"Advanced cohort saved.")}</p>}
+      <p className="text-xs text-fg-muted">{t("Saved rules use a fixed time window and are recomputed by the existing cohort refresh job. They do not follow the global time range.")}</p>
       {!scoped&&<p role="status">{t("Cohort preview requires a tenant and a time range of at most 31 days.")}</p>}
       {current?.busy&&<p role="status">{t("Calculating cohort preview…")}</p>}
       {current?.error&&<p role="alert">{t("Cohort preview unavailable.")}</p>}

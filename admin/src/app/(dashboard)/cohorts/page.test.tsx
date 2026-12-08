@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { act, render, screen, waitFor, fireEvent } from "@testing-library/react";
 import CohortsPage from "./page";
 import { ToastProvider } from "@/components/Toast";
 
@@ -47,7 +47,7 @@ describe("CohortsPage", () => {
     renderPage();
     await waitFor(() => expect(screen.getByText("power_users")).toBeInTheDocument());
     fireEvent.click(screen.getByText("Materialize"));
-    await waitFor(() => expect(api.cohorts.materialize).toHaveBeenCalledWith("c1"));
+    await waitFor(() => expect(api.cohorts.materialize).toHaveBeenCalledWith("c1","t1"));
     await waitFor(() => expect(screen.getByText("7")).toBeInTheDocument());
   });
 
@@ -61,5 +61,19 @@ describe("CohortsPage", () => {
     fireEvent.click(screen.getByText("Create cohort"));
 
     await waitFor(() => expect(api.cohorts.create).toHaveBeenCalledWith("t1", "new", "signup", 1));
+  });
+});
+
+describe("cohort tenant transitions",()=>{
+  it("does not display a delayed response for the previously selected tenant",async()=>{
+    vi.mocked(api.tenants.list).mockResolvedValue([{ID:"a",Name:"A",APIKey:"",CreatedAt:""},{ID:"b",Name:"B",APIKey:"",CreatedAt:""}]);
+    let complete!: (value:Awaited<ReturnType<typeof api.cohorts.listPage>>)=>void;
+    vi.mocked(api.cohorts.listPage).mockImplementation(tenant=>tenant==="a"?new Promise(resolve=>{complete=resolve;}):Promise.resolve({items:[],total:0,limit:10,offset:0}));
+    renderPage();
+    await waitFor(()=>expect(api.cohorts.listPage).toHaveBeenCalledWith("a",expect.anything()));
+    fireEvent.change(screen.getAllByRole("combobox")[0],{target:{value:"b"}});
+    await waitFor(()=>expect(api.cohorts.listPage).toHaveBeenCalledWith("b",expect.anything()));
+    await act(async()=>complete({items:[{ID:"old",TenantID:"a",Name:"Old tenant report",EventName:"view",MinCount:1,CreatedAt:0,UpdatedAt:0}],total:1,limit:10,offset:0}));
+    expect(screen.queryByText("Old tenant report")).not.toBeInTheDocument();
   });
 });

@@ -2,6 +2,10 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
+	"net/url"
+	"gorm.io/gorm"
 	"net/http"
 	"sort"
 	"strings"
@@ -12,13 +16,26 @@ import (
 type CohortsHandler struct{ Svc *service.CohortService }
 
 func (h *CohortsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(q["tenant_id"]) > 1 || (q.Has("tenant_id") && strings.TrimSpace(q.Get("tenant_id")) == "") {
+		http.Error(w, "invalid cohort tenant", http.StatusBadRequest)
+		return
+	}
+	tenant := q.Get("tenant_id")
 	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/cohorts"), "/")
+	writeError := func(err error) {
+		status := http.StatusServiceUnavailable
+		if errors.Is(err, gorm.ErrRecordNotFound) { status = http.StatusNotFound }
+		if errors.Is(err, service.ErrCohortMemberLimit) { status = http.StatusUnprocessableEntity }
+		http.Error(w, "cohort operation unavailable", status)
+	}
 
 	if r.Method == http.MethodPost && strings.HasSuffix(path, "/materialize") {
 		id := strings.TrimSuffix(path, "/materialize")
-		n, err := h.Svc.Materialize(id)
+		n, err := h.Svc.MaterializeForTenant(r.Context(), id, tenant)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusNotFound)
+			writeError(err)
 			return
 		}
 		json.NewEncoder(w).Encode(map[string]int{"members": n})
@@ -26,17 +43,17 @@ func (h *CohortsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodGet && strings.HasSuffix(path, "/members") {
 		id := strings.TrimSuffix(path, "/members")
-		members, err := h.Svc.ListMembers(id)
+		members, err := h.Svc.ListMembersForTenant(r.Context(), id, tenant)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			writeError(err)
 			return
 		}
 		json.NewEncoder(w).Encode(members)
 		return
 	}
 	if path != "" && r.Method == http.MethodDelete {
-		if err := h.Svc.Delete(path); err != nil {
-			http.Error(w, err.Error(), http.StatusNotFound)
+		if err := h.Svc.DeleteForTenant(r.Context(), path, tenant); err != nil {
+			writeError(err)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -45,16 +62,16 @@ func (h *CohortsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case http.MethodGet:
-		list, err := h.Svc.List(r.URL.Query().Get("tenant_id"))
+		list, err := h.Svc.List(tenant)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			writeError(err)
 			return
 		}
 		filter := strings.ToLower(r.URL.Query().Get("filter"))
 		if filter != "" {
 			filtered := list[:0]
 			for _, item := range list {
-				if strings.Contains(strings.ToLower(item.Name), filter) || strings.Contains(strings.ToLower(item.EventName), filter) {
+				if strings.Contains(strings.ToLower(item.Name), filter) || strings.Contains(strings.ToLower(item.EventName), filter) || strings.Contains(strings.ToLower(item.RuleJSON), filter) {
 					filtered = append(filtered, item)
 				}
 			}
@@ -79,10 +96,7 @@ func (h *CohortsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if offset > total {
 				offset = total
 			}
-			end := offset + limit
-			if end > total {
-				end = total
-			}
+			end := offset + min(limit, total-offset)
 			json.NewEncoder(w).Encode(map[string]any{"items": list[offset:end], "total": total, "limit": limit, "offset": offset})
 			return
 		}
@@ -93,14 +107,27 @@ func (h *CohortsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Name      string `json:"name"`
 			EventName string `json:"event_name"`
 			MinCount  int    `json:"min_count"`
+			Rule *service.AdvancedCohortRule `json:"rule"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		r.Body = http.MaxBytesReader(w, r.Body, 65536)
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&b); err != nil || dec.Decode(new(any)) != io.EOF {
+			http.Error(w, "invalid cohort definition", http.StatusBadRequest)
+			return
+		}
+		if tenant != "" && tenant != b.TenantID { http.Error(w, "tenant mismatch",400); return }
+		if b.Rule != nil {
+			if b.EventName != "" || b.MinCount != 0 {http.Error(w,"ambiguous cohort definition",400);return}
+			c, err := h.Svc.CreateAdvanced(b.TenantID,b.Name,*b.Rule)
+			if errors.Is(err,service.ErrCohortPreviewInput) {http.Error(w,"invalid advanced cohort",400);return}
+			if err != nil {writeError(err);return}
+			json.NewEncoder(w).Encode(c)
 			return
 		}
 		c, err := h.Svc.Create(b.TenantID, b.Name, b.EventName, b.MinCount)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			writeError(err)
 			return
 		}
 		json.NewEncoder(w).Encode(c)

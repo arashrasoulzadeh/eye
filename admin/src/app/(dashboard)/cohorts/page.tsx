@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, Cohort, Tenant, ApiError } from "@/lib/api";
 import { Card, CardHeader } from "@/components/Card";
 import { Button } from "@/components/Button";
@@ -9,14 +9,21 @@ import { DataTable, Column, TableQuery } from "@/components/DataTable";
 import { Badge } from "@/components/Badge";
 import { useToast } from "@/components/Toast";
 import { useTenant } from "@/components/TenantContext";
+import { translate, useLanguage } from "@/components/LanguageContext";
 import { AdvancedCohortPreview } from "@/components/AdvancedCohortPreview";
 
 export default function CohortsPage() {
+  const { language } = useLanguage();
+  const t = (value:string)=>translate(value,language);
   const { tenantId: globalTenant } = useTenant();
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [tenantId, setTenantId] = useState("");
+  const activeTenant = useRef(tenantId);
+  useLayoutEffect(() => { activeTenant.current = tenantId; }, [tenantId]);
+  const requestId = useRef(0);
   useEffect(() => { if (globalTenant && globalTenant !== tenantId) setTenantId(globalTenant); }, [globalTenant, tenantId]);
   const [cohorts, setCohorts] = useState<Cohort[]>([]);
+  const [resultTenant, setResultTenant] = useState("");
   const [totalCohorts, setTotalCohorts] = useState(0);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [eventNameOptions, setEventNameOptions] = useState<ComboOption[]>([]);
@@ -40,17 +47,22 @@ export default function CohortsPage() {
   useEffect(() => { if (!tenantId) return; api.events.list({ tenant_id: tenantId, limit: 100, sort: "desc" }).then((events) => { const items = Array.isArray(events) ? events : []; setEventNameOptions([...new Set(items.map((event) => event.EventName))].map((value) => ({ value }))); }).catch((e) => push("error", e instanceof ApiError ? e.message : "Failed to load event names")); }, [push, tenantId]);
 
   const refresh = useCallback(async (query: TableQuery = { filter: "", sortKey: "created", sortDir: "desc", page: 0 }) => {
-    if (!tenantId) return;
+    if (!tenantId || activeTenant.current !== tenantId) return;
+    const id = ++requestId.current;
     setLoading(true);
     try {
-      const page = await api.cohorts.listPage(tenantId, { filter: query.filter, dir: query.sortDir, limit: 10, offset: query.page * 10 }); setCohorts(page.items); setTotalCohorts(page.total);
+      const page = await api.cohorts.listPage(tenantId, { filter: query.filter, dir: query.sortDir, limit: 10, offset: query.page * 10 });
+      if (id !== requestId.current || activeTenant.current !== tenantId) return;
+      if (page.items.some(item => item.TenantID !== tenantId)) throw Error("cohort scope mismatch");
+      setCohorts(page.items); setTotalCohorts(page.total); setResultTenant(tenantId);
     } catch (e) {
-      push("error", e instanceof ApiError ? e.message : "Failed to load cohorts");
-    } finally { setLoading(false); }
+      if (id === requestId.current && activeTenant.current === tenantId) push("error", e instanceof ApiError ? e.message : "Failed to load cohorts");
+    } finally { if (id === requestId.current && activeTenant.current === tenantId) setLoading(false); }
   }, [push, tenantId]);
 
   useEffect(() => {
     void refresh();
+    return () => { requestId.current++; };
   }, [refresh]);
 
   async function create() {
@@ -71,9 +83,10 @@ export default function CohortsPage() {
   }
 
   async function materialize(c: Cohort) {
+    if (c.TenantID !== activeTenant.current) return;
     setMaterializing(c.ID);
     try {
-      const { members } = await api.cohorts.materialize(c.ID);
+      const { members } = await api.cohorts.materialize(c.ID,c.TenantID);
       setMemberCounts((prev) => ({ ...prev, [c.ID]: members }));
       push("success", `"${c.Name}" now has ${members} member${members === 1 ? "" : "s"}`);
     } catch (e) {
@@ -82,11 +95,11 @@ export default function CohortsPage() {
       setMaterializing(null);
     }
   }
-  async function remove(c: Cohort) { if (!globalThis.window.confirm(`Delete cohort "${c.Name}" and its membership snapshot?`)) return; setDeleting(c.ID); try { await api.cohorts.remove(c.ID); await refresh(); } catch (e) { push("error", e instanceof ApiError ? e.message : "Failed to delete cohort"); } finally { setDeleting(null); } }
+  async function remove(c: Cohort) { if (c.TenantID !== activeTenant.current) return; if (!globalThis.window.confirm(`Delete cohort "${c.Name}" and its membership snapshot?`)) return; setDeleting(c.ID); try { await api.cohorts.remove(c.ID,c.TenantID); await refresh(); } catch (e) { push("error", e instanceof ApiError ? e.message : "Failed to delete cohort"); } finally { setDeleting(null); } }
 
   const columns: Column<Cohort>[] = [
     { key: "name", header: "Name", render: (c) => <span className="font-medium text-fg">{c.Name}</span>, sortValue: (c) => c.Name },
-    { key: "rule", header: "Rule", render: (c) => <span className="text-fg-muted">{c.EventName} &ge; {c.MinCount}&times;</span> },
+    { key: "rule", header: "Rule", render: (c) => <span className="text-fg-muted">{c.RuleJSON ? t("Advanced fixed-window rule") : <>{c.EventName} &ge; {c.MinCount}&times;</>}</span> },
     {
       key: "members",
       header: "Members",
@@ -147,11 +160,11 @@ export default function CohortsPage() {
         </div>
       </Card>
 
-      <AdvancedCohortPreview tenantId={globalTenant || tenantId} />
+      <AdvancedCohortPreview tenantId={tenantId} onSaved={()=>void refresh()} />
 
       <Card className="mt-6">
-        <CardHeader title={`Cohorts (${cohorts.length})`} />
-        <DataTable columns={columns} rows={cohorts} rowKey={(c) => c.ID} emptyMessage="No cohorts yet for this tenant." loading={loading} serverSide onQueryChange={(query) => void refresh(query)} totalRows={totalCohorts} />
+        <CardHeader title={`Cohorts (${resultTenant === tenantId ? cohorts.length : 0})`} />
+        <DataTable key={tenantId} columns={columns} rows={resultTenant === tenantId ? cohorts : []} rowKey={(c) => c.ID} emptyMessage="No cohorts yet for this tenant." loading={loading} serverSide onQueryChange={(query) => void refresh(query)} totalRows={resultTenant === tenantId ? totalCohorts : 0} />
       </Card>
     </div>
   );
