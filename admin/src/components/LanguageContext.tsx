@@ -7,6 +7,11 @@ type LanguageContextValue = { language: Language; setLanguage: (language: Langua
 const LanguageContext = createContext<LanguageContextValue | null>(null);
 const STORAGE_KEY = "eye.admin.language";
 const TRANSLATIONS: Record<string, string> = {
+  "Search event content": "جست‌وجوی محتوای رویداد",
+  "Name, payload or dimensions": "نام، داده یا ابعاد",
+  "Literal text search requires a tenant and up to 31 days.": "جست‌وجوی متن به انتخاب تنانت و بازه حداکثر ۳۱ روز نیاز دارد.",
+  "Select a tenant, a range of at most 31 days and a search term of at most 256 bytes.": "یک تنانت، بازه حداکثر ۳۱ روز و عبارت جست‌وجو حداکثر ۲۵۶ بایت انتخاب کنید.",
+  "Could not search events.": "جست‌وجوی رویدادها ناموفق بود.",
   "Connecting to durable events": "در حال اتصال به جریان پایدار رویدادها",
   "Reconciling event history": "در حال همگام‌سازی تاریخچه رویدادها",
   "Durable event stream live": "جریان پایدار رویدادها فعال است",
