@@ -37,7 +37,6 @@ Use TDD and the repository rules in [AGENTS.md](AGENTS.md) and [phases.md](phase
 
 ## P2 — Analytics and product improvements (proposed)
 
-- [ ] Add richer user journey/path exploration on top of existing sessions, users and funnels, with branching paths and drop-off analysis.
 - [ ] Extend existing cohorts, segmentation and reports with reusable calculated metrics and advanced filters; avoid duplicating current funnel/retention functionality.
 - [ ] Add customizable dashboards and saved report sharing with tenant-scoped access controls where not already implemented.
 - [ ] Add scheduled reports and exports (CSV/JSON and warehouse destinations), with tenant authorization, retry handling and retention.
