@@ -21,14 +21,44 @@ if ! "${COMPOSE[@]}" run --rm --no-deps -T server test -x /app/eye-migrate >/dev
   echo "Wait for the image workflow from the migration release to finish, then rerun this script." >&2
   exit 1
 fi
-"${COMPOSE[@]}" stop server collector admin
-restore_old() {
-  if [[ "${migration_ok:-0}" != "1" ]]; then
-    echo "Migration failed; restarting the original SQLite stack. SQLite data was not removed." >&2
-    docker compose up -d --no-build server collector admin || true
+# Record the services that were running before we stop them. Before cutover,
+# start existing containers only: up can recreate them with newly pulled images.
+SOURCE_COMPOSE=(docker compose -f docker-compose.yml)
+running_services="$("${SOURCE_COMPOSE[@]}" ps --status running --services server collector admin)"
+rollback_services=()
+for service in server collector admin; do
+  if grep -Fxq "$service" <<< "$running_services"; then
+    rollback_services+=("$service")
   fi
+done
+migration_ok=0
+cutover_started=0
+restore_old() {
+  local status=$?
+  trap - EXIT
+  if [[ "$migration_ok" != "1" ]]; then
+    if [[ "$cutover_started" == "1" ]]; then
+      # New containers may have accepted PostgreSQL writes; do not silently
+      # switch back to SQLite or claim the old containers still exist.
+      echo "Cutover failed; attempting to stop the new application stack." >&2
+      if ! "${COMPOSE[@]}" stop server collector admin; then
+        echo "Could not stop every application service; isolate writers immediately." >&2
+      fi
+      echo "Preserve both databases and reconcile PostgreSQL writes before choosing a recovery path." >&2
+    else
+      echo "Migration failed before cutover; SQLite data was not removed." >&2
+      if (( ${#rollback_services[@]} > 0 )); then
+        if ! "${SOURCE_COMPOSE[@]}" start "${rollback_services[@]}"; then
+          echo "Could not restart the original containers; inspect their status." >&2
+        fi
+      fi
+      echo "The destination may contain a partial copy; reconcile it before retrying." >&2
+    fi
+  fi
+  exit "$status"
 }
 trap restore_old EXIT
+"${COMPOSE[@]}" stop server collector admin
 "${COMPOSE[@]}" up -d postgres
 for attempt in {1..30}; do
   if "${COMPOSE[@]}" exec -T postgres pg_isready -U "${POSTGRES_USER:-eye}" -d "${POSTGRES_DB:-eye}" >/dev/null 2>&1; then
@@ -38,6 +68,7 @@ for attempt in {1..30}; do
   sleep 2
 done
 "${COMPOSE[@]}" run --rm -T server /app/eye-migrate -sqlite /data/eye.db
-"${COMPOSE[@]}" up -d --no-build server collector admin
+cutover_started=1
+"${COMPOSE[@]}" up -d --no-build --wait --wait-timeout "${DEPLOY_HEALTH_TIMEOUT:-120}" server collector admin
 migration_ok=1
 echo "Migration complete. PostgreSQL is active; the original SQLite volume remains preserved."

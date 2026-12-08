@@ -20,6 +20,8 @@ Stop ingestion before migrating SQLite. Back up first and retain the original vo
 CONFIRM_MIGRATION=YES ./deploy/migrate.sh
 ```
 
+Before cutover, a migration failure attempts to restart only the previously running application containers, without recreating them with newly pulled images. The PostgreSQL destination may contain a partial copy. After cutover starts, a failed health check instead attempts to stop the new application services: preserve both databases and reconcile any PostgreSQL writes before choosing a recovery path. Do not retry blindly or switch back to SQLite automatically. Verify the stopped/running services yourself; recovery is not guaranteed.
+
 Run deploy/backup/postgres-backup.sh daily and restore-drill.sh monthly against an isolated target. Store backups and checksums independently.
 
 ## Security and verification
