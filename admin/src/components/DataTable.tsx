@@ -22,6 +22,7 @@ export function DataTable<T>({
   onQueryChange,
   totalRows,
   showActions = true,
+  showFilter = true,
   loading = false,
 }: {
   columns: Column<T>[];
@@ -34,6 +35,7 @@ export function DataTable<T>({
   onQueryChange?: (query: TableQuery) => void;
   totalRows?: number;
   showActions?: boolean;
+  showFilter?: boolean;
   loading?: boolean;
 }) {
   const [filter, setFilter] = useState("");
@@ -102,7 +104,7 @@ export function DataTable<T>({
 
   return (
     <div>
-      <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-surface px-5 py-3">
+      {showFilter && <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-surface px-5 py-3">
         <input
           value={filter}
           onChange={(event) => {
@@ -115,7 +117,7 @@ export function DataTable<T>({
           className="w-full max-w-xs rounded-md border border-border bg-surface px-3 py-1.5 text-sm text-fg outline-none placeholder:text-fg-muted focus:border-accent"
         />
         <span className="text-xs text-fg-muted">{serverSide ? totalRows ?? rows.length : filtered.length} rows</span>
-      </div>
+      </div>}
       {loading && <div className="h-1 animate-pulse bg-accent" aria-label="Refreshing table" />}
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
