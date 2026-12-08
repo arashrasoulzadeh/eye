@@ -37,6 +37,7 @@
 | `/analytics/buckets` | مدیر |
 | `/export/events` | مدیر |
 | `/cohorts` | مدیر |
+| `/cohorts/preview` | مدیر |
 | `/cohorts/` | مدیر |
 | `/aggregations` | مدیر |
 | `/aggregations/` | مدیر |
