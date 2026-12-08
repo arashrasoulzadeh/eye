@@ -7,6 +7,23 @@ type LanguageContextValue = { language: Language; setLanguage: (language: Langua
 const LanguageContext = createContext<LanguageContextValue | null>(null);
 const STORAGE_KEY = "eye.admin.language";
 const TRANSLATIONS: Record<string, string> = {
+  "Session journeys": "مسیرهای نشست",
+  "Explore branching session paths": "کاوش مسیرهای شاخه‌ای نشست",
+  "Explore the next observed event along each session path.": "رویداد مشاهده‌شده بعدی در هر مسیر نشست را کاوش کنید.",
+  "Loading journeys…": "در حال بارگذاری مسیرها…",
+  "Select a tenant to explore journeys.": "برای کاوش مسیرها یک تنانت انتخاب کنید.",
+  "Explore paths": "کاوش مسیرها",
+  "Selected path": "مسیر انتخاب‌شده",
+  "Start of observed session": "آغاز نشست مشاهده‌شده",
+  "Paths use events inside the selected time range; an ending is not proof of abandonment.": "مسیرها از رویدادهای بازه زمانی انتخاب‌شده استفاده می‌کنند؛ پایان مسیر لزوماً به معنای ترک نیست.",
+  "Select a time range of at most 31 days.": "بازه زمانی حداکثر ۳۱ روز را انتخاب کنید.",
+  "Too many events. Select a shorter time range.": "تعداد رویدادها زیاد است. بازه زمانی کوتاه‌تری انتخاب کنید.",
+  "Could not load journeys.": "بارگذاری مسیرها ناموفق بود.",
+  "Matching sessions": "نشست‌های منطبق",
+  "No later observed event": "بدون رویداد مشاهده‌شده بعدی",
+  "No matching session paths.": "مسیر نشست منطبقی پیدا نشد.",
+  "Path depth limit reached.": "به سقف عمق مسیر رسیدید.",
+  "Other next events": "سایر رویدادهای بعدی",
   "Search event content": "جست‌وجوی محتوای رویداد",
   "Name, payload or dimensions": "نام، داده یا ابعاد",
   "Literal text search requires a tenant and up to 31 days.": "جست‌وجوی متن به انتخاب تنانت و بازه حداکثر ۳۱ روز نیاز دارد.",

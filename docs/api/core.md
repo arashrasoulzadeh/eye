@@ -53,6 +53,10 @@ Tenant analytics erasure also removes attributable cohort memberships, experimen
 
 `GET /query` accepts page sizes from 1 to 1000 (default 100; fresh history still requires at most 500). Invalid limit, offset, time bounds, inverted ranges and repeated filter parameters return HTTP 400 before querying. gRPC QueryStream accepts page size 0 for the default and rejects negative values or values above 1000 with INVALID_ARGUMENT. These are row limits, not response-byte limits or query-cost guarantees.
 
+## Session journeys
+
+`GET /analytics/journeys?tenant_id=t1&from_ts=0&to_ts=1000&step=view&step=cart` requires administrator authentication and a nonempty tenant. Supply inclusive Unix millisecond bounds spanning at most 31 days; omit repeated `step` parameters to explore the root. The optional prefix has at most seven event names. The response includes `sessions`, `ended`, `other` and `branches` (event name and session count). Paths contain consecutive nonaggregated events observed within the window, ordered by client timestamp then event ID. The 20 largest branches are shown, with remaining sessions counted in `other`. An observed ending is not necessarily abandonment. HTTP 400 rejects invalid scope; HTTP 422 rejects windows with more than 20,000 matching events, without returning partial counts. Query failures return 503. The admin journey page uses the global tenant and time-range selectors. No user-level cross-session stitching is performed.
+
 
 ### Event text search
 
