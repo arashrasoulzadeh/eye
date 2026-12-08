@@ -84,3 +84,15 @@ func TestAdvancedCohortHTTPScopes(t *testing.T) {
 	if w:=request("GET","/cohorts/"+c.ID+"/members?tenant_id=t1","fixture-admin","");w.Code!=200{t.Fatal(w.Code)}
 	if w:=request("DELETE","/cohorts/"+c.ID+"?tenant_id=t1","fixture-admin","");w.Code!=204{t.Fatal(w.Code)}
 }
+
+func TestAdvancedCohortUpgradePreservesLegacyRows(t *testing.T) {
+	db:=newCohortTestDB(t)
+	if err:=db.Migrator().DropColumn(&model.Cohort{},"rule_json");err!=nil{t.Fatal(err)}
+	if err:=db.Exec("INSERT INTO cohorts (id,tenant_id,name,event_name,min_count,created_at,updated_at) VALUES (?,?,?,?,?,?,?)","legacy","t1","Legacy","view",1,1,1).Error;err!=nil{t.Fatal(err)}
+	if err:=db.AutoMigrate(&model.Cohort{});err!=nil{t.Fatal(err)}
+	svc:=&service.CohortService{DB:db}
+	list,err:=svc.List("t1")
+	if err!=nil||len(list)!=1||list[0].RuleJSON!=""||list[0].EventName!="view"{t.Fatalf("legacy migration: %+v %v",list,err)}
+	if err:=db.Create(&model.Event{EventID:"v",TenantID:"t1",SessionID:"s",EventName:"view"}).Error;err!=nil{t.Fatal(err)}
+	if n,err:=svc.Materialize("legacy");err!=nil||n!=1{t.Fatalf("legacy refresh: %d %v",n,err)}
+}
