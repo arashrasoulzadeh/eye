@@ -18,6 +18,12 @@ func (h *CohortPreviewHandler) ServeHTTP(w http.ResponseWriter,r *http.Request) 
 	if len(r.URL.RawQuery)>16384 {http.Error(w,"invalid cohort preview",400);return}
 	q,err:=url.ParseQuery(r.URL.RawQuery)
 	if err!=nil {http.Error(w,"invalid cohort preview",400);return}
+	for key:=range q {
+		switch key {
+		case "tenant_id","from_ts","to_ts","mode","event","min_count":
+		default: http.Error(w,"unsupported cohort preview filter",400);return
+		}
+	}
 	for _,k:=range []string{"tenant_id","from_ts","to_ts","mode"} {
 		if len(q[k])!=1 {http.Error(w,"invalid cohort preview scope",400);return}
 	}
