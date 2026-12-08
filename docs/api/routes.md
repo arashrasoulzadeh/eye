@@ -20,6 +20,7 @@ Extracted from server route registrations. Consult handlers for HTTP methods, re
 | `/events/` | Admin |
 | `/query` | Admin |
 | `/query-explorer` | Admin session |
+| `/analytics/journeys` | Admin |
 | `/analytics/funnel` | Admin |
 | `/analytics/funnel/pinned` | Admin |
 | `/analytics/funnel/suggested` | Admin |
