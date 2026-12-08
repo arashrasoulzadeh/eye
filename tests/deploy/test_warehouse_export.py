@@ -117,7 +117,7 @@ class WarehousePostgresIntegration(unittest.TestCase):
             self.assertEqual(inspect("SELECT event_name FROM eye_warehouse.events WHERE event_id='e1'"),"changed")
 
             # Force failure after the new row has been upserted, during retention.
-            inspect("CREATE FUNCTION eye_warehouse.reject_delete() RETURNS trigger LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'fixture failure'; END; $")
+            inspect("CREATE FUNCTION eye_warehouse.reject_delete() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''fixture failure''; END;'")
             inspect("CREATE TRIGGER reject_delete BEFORE DELETE ON eye_warehouse.events FOR EACH ROW EXECUTE FUNCTION eye_warehouse.reject_delete()")
             try:
                 valid=warehouse.warehouse_script("https://eye.example","a",[dict(row,EventID="e2",ClientTS=END)],END)
