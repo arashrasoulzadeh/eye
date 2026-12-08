@@ -29,7 +29,7 @@ export default function JourneyPage() {
   );
 }
 
-export function JourneyExplorer({ tenant, from, to }: { tenant: string; from: number; to: number }) {
+function JourneyExplorer({ tenant, from, to }: { tenant: string; from: number; to: number }) {
   const { language } = useLanguage();
   const t = (value: string) => translate(value, language);
   const [prefix, setPrefix] = useState<string[]>([]);
