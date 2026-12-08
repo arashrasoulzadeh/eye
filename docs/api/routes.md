@@ -38,6 +38,7 @@ Extracted from server route registrations. Consult handlers for HTTP methods, re
 | `/analytics/buckets` | Admin |
 | `/export/events` | Admin |
 | `/cohorts` | Admin |
+| `/cohorts/preview` | Admin |
 | `/cohorts/` | Admin |
 | `/aggregations` | Admin |
 | `/aggregations/` | Admin |

@@ -7,6 +7,20 @@ type LanguageContextValue = { language: Language; setLanguage: (language: Langua
 const LanguageContext = createContext<LanguageContextValue | null>(null);
 const STORAGE_KEY = "eye.admin.language";
 const TRANSLATIONS: Record<string, string> = {
+  "Advanced cohort preview": "پیش‌نمایش پیشرفته گروه",
+  "Combine up to five event-count conditions in the selected time range. This preview does not save or change membership.": "تا پنج شرط شمارش رویداد را در بازه انتخاب‌شده ترکیب کنید. این پیش‌نمایش عضویت را ذخیره یا تغییر نمی‌دهد.",
+  "Match conditions": "تطبیق شرط‌ها",
+  "All conditions (AND)": "همه شرط‌ها (و)",
+  "Any condition (OR)": "هر یک از شرط‌ها (یا)",
+  "Event condition": "شرط رویداد",
+  "Remove event condition": "حذف شرط رویداد",
+  "Add event condition": "افزودن شرط رویداد",
+  "Preview matching sessions": "پیش‌نمایش نشست‌های منطبق",
+  "Cohort preview requires a tenant and a time range of at most 31 days.": "پیش‌نمایش گروه به تنانت و بازه حداکثر ۳۱ روز نیاز دارد.",
+  "Calculating cohort preview…": "در حال محاسبه پیش‌نمایش گروه…",
+  "Cohort preview unavailable.": "پیش‌نمایش گروه در دسترس نیست.",
+  "Matching session count": "شمار نشست‌های منطبق",
+  "Only retained raw events with nonempty session IDs are counted. Conditions do not require a particular event order.": "فقط رویدادهای خام نگهداری‌شده با شناسه نشست غیرخالی شمارش می‌شوند. ترتیب خاصی برای رویدادها لازم نیست.",
   "SDK setup diagnostics": "عیب‌یابی راه‌اندازی SDK",
   "Choose your SDK guide and configure the endpoint, tenant ID and tenant API key in your application.": "راهنمای SDK را انتخاب کنید و نشانی سرور، شناسه تنانت و کلید API تنانت را در برنامه خود تنظیم کنید.",
   "Create or reuse an SDK session, send a permitted test event and flush the SDK queue. Use a development tenant.": "نشست SDK را ایجاد یا دوباره استفاده کنید، یک رویداد آزمایشی مجاز بفرستید و صف SDK را تخلیه کنید. از تنانت توسعه استفاده کنید.",

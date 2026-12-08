@@ -239,6 +239,7 @@ func run(ctx context.Context) error {
 	mux.Handle("/export/events", adminAuth(&handler.ExportHandler{Svc: qs}))
 	cohortSvc := &service.CohortService{DB: db}
 	mux.Handle("/cohorts", adminAuth(&handler.CohortsHandler{Svc: cohortSvc}))
+	mux.Handle("/cohorts/preview", adminAuth(&handler.CohortPreviewHandler{Svc: qs}))
 	mux.Handle("/cohorts/", adminAuth(&handler.CohortsHandler{Svc: cohortSvc}))
 	aggSvc := &service.AggregatorService{DB: db}
 	mux.Handle("/aggregations", adminAuth(&handler.AggregationsHandler{Svc: aggSvc}))

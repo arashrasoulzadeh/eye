@@ -248,6 +248,14 @@ export const api = {
   },
 
   cohorts: {
+    preview: (tenantId: string, from: number, to: number, mode: "all" | "any", conditions: { event: string; min_count: number }[], signal?: AbortSignal) => {
+      const q = new URLSearchParams({ tenant_id: tenantId, from_ts: String(from), to_ts: String(to), mode });
+      for (const condition of conditions) {
+        q.append("event", condition.event);
+        q.append("min_count", String(condition.min_count));
+      }
+      return req<{ sessions: number }>(`cohorts/preview?${q}`, { signal });
+    },
     list: (tenantId: string, params: { filter?: string; dir?: string } = {}) => req<Cohort[]>(`cohorts?tenant_id=${encodeURIComponent(tenantId)}&filter=${encodeURIComponent(params.filter ?? "")}&dir=${params.dir ?? "desc"}`),
     listPage: (tenantId: string, params: { filter?: string; dir?: string; limit?: number; offset?: number } = {}) => req<CohortPage>(`cohorts?tenant_id=${encodeURIComponent(tenantId)}&page=true&filter=${encodeURIComponent(params.filter ?? "")}&dir=${params.dir ?? "desc"}&limit=${params.limit ?? 10}&offset=${params.offset ?? 0}`),
     create: (tenantId: string, name: string, eventName: string, minCount: number) =>
