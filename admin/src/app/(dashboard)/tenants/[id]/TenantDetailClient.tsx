@@ -13,6 +13,7 @@ import { DataTable, Column, TableQuery } from "@/components/DataTable";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { LineTrend, ChartPoint } from "@/components/Chart";
 import { LiveCounter } from "@/components/LiveCounter";
+import { SDKSetupDiagnostics } from "@/components/SDKSetupDiagnostics";
 import { translate, useLanguage } from "@/components/LanguageContext";
 import { useToast } from "@/components/Toast";
 
@@ -198,6 +199,8 @@ export default function TenantDetailClient() {
         <StatCard label="Created" value={tenant.CreatedAt ? new Date(tenant.CreatedAt).toLocaleDateString() : "—"} />
         <LiveCounter tenantId={tenant.ID} />
       </div>
+
+      <SDKSetupDiagnostics tenantId={tenant.ID} />
 
       {usageUnavailable && <p className="mt-6 text-sm text-fg-muted">{translate("Tenant usage is temporarily unavailable.", language)}</p>}
       {usage && (
