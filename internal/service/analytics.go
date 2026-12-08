@@ -30,6 +30,8 @@ type analyticsSuggestedCacheEntry struct {
 }
 
 type AnalyticsService struct {
+	// SetTenantContext applies transaction-local PostgreSQL row security.
+	SetTenantContext func(*gorm.DB, string) error
 	DB             *gorm.DB
 	cacheMu        sync.Mutex
 	funnelCache    map[string]analyticsFunnelCacheEntry

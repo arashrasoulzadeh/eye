@@ -215,7 +215,7 @@ func run(ctx context.Context) error {
 	}
 	mux.Handle("/query", adminAuth(&handler.QueryHandler{Svc: qs, Intelligence: intelligenceSvc}))
 	mux.Handle("/query-explorer", adminUserAuth(&handler.QueryExplorerHandler{Svc: qs}))
-	analyticsSvc := &service.AnalyticsService{DB: db}
+	analyticsSvc := &service.AnalyticsService{DB: db, SetTenantContext: setTenantContext}
 	bucketSvc := &service.BucketService{DB: db}
 	if err := bucketSvc.Backfill(); err != nil {
 		logger.Error("event bucket backfill failed", "err", err)
