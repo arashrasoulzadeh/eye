@@ -50,7 +50,8 @@ export type DashboardCache = {
   cached_at: number;
 };
 export type RuntimeSettings = { ID: number; RetentionHours: number; RateLimitPerSecond: number; UpdatedAt: number };
-export type Cohort = { ID: string; TenantID: string; Name: string; EventName: string; MinCount: number; CreatedAt: number; UpdatedAt: number };
+export type AdvancedCohortRule = { version: 1; from_ts: number; to_ts: number; mode: "all" | "any"; conditions: { event: string; min_count: number }[] };
+export type Cohort = { RuleJSON?: string; ID: string; TenantID: string; Name: string; EventName: string; MinCount: number; CreatedAt: number; UpdatedAt: number };
 export type CohortPage = { items: Cohort[]; total: number; limit: number; offset: number };
 export type AlertRule = {
   ID: string;
@@ -263,9 +264,10 @@ export const api = {
         method: "POST",
         body: JSON.stringify({ tenant_id: tenantId, name, event_name: eventName, min_count: minCount }),
       }),
-    materialize: (id: string) => req<{ members: number }>(`cohorts/${id}/materialize`, { method: "POST" }),
-    remove: (id: string) => req<void>(`cohorts/${id}`, { method: "DELETE" }),
-    members: (id: string) => req<string[]>(`cohorts/${id}/members`),
+    createAdvanced: (tenantId: string, name: string, rule: AdvancedCohortRule) => req<Cohort>("cohorts", { method: "POST", body: JSON.stringify({ tenant_id: tenantId, name, rule }) }),
+    materialize: (id: string, tenantId?: string) => req<{ members: number }>(`cohorts/${encodeURIComponent(id)}/materialize${tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : ""}`, { method: "POST" }),
+    remove: (id: string, tenantId?: string) => req<void>(`cohorts/${encodeURIComponent(id)}${tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : ""}`, { method: "DELETE" }),
+    members: (id: string, tenantId?: string) => req<string[]>(`cohorts/${encodeURIComponent(id)}/members${tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : ""}`),
   },
 
   alerts: {
