@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/arashrasoulzadeh/eye/internal/model"
 	"github.com/arashrasoulzadeh/eye/internal/repository"
@@ -33,11 +34,12 @@ func TestMigrationCopiesFullPortableSchema(t *testing.T) {
 		return db
 	}
 	source, destination := open("source"), open("destination")
+	stamp := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	fixtures := []any{
-		&model.Tenant{ID: "tenant", Name: "fixture"},
+		&model.Tenant{ID: "tenant", Name: "fixture", CreatedAt: stamp},
 		&model.PinnedFunnel{TenantID: "tenant", Name: "funnel", Steps: []string{"view", "purchase"}},
 		&model.AnalyticsView{ID: "report", TenantID: "tenant", Name: "saved report", Query: "{}"},
-		&model.IntelligenceInference{TenantID: "tenant", Kind: "session", EntityID: "fixture", Version: "v1"},
+		&model.IntelligenceInference{TenantID: "tenant", Kind: "session", EntityID: "fixture", Version: "v1", ScoredAt: stamp},
 		&model.GlobalIntelligenceRelease{ID: 1, Bundle: "fixture"},
 		&model.LiveCacheRevision{ID: 1, Revision: "fixture"},
 	}
