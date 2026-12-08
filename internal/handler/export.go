@@ -4,9 +4,12 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"net/http"
+	"net/url"
+	"strings"
 	"strconv"
 
 	"github.com/arashrasoulzadeh/eye/internal/service"
+	"github.com/arashrasoulzadeh/eye/internal/model"
 )
 
 // ExportHandler serves GET /export/events?tenant_id=...&format=csv|json&from_ts=&to_ts=&event_name=.
@@ -20,7 +23,16 @@ func (h *ExportHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	q := r.URL.Query()
+	q, parseErr := url.ParseQuery(r.URL.RawQuery)
+	if q.Has("complete") {
+		w.Header().Set("Cache-Control", "no-store")
+		if parseErr != nil || len(q["complete"]) != 1 || q.Get("complete") != "true" {
+			http.Error(w, "invalid complete export request", http.StatusBadRequest)
+			return
+		}
+		h.complete(w, r, q)
+		return
+	}
 	tenantID := q.Get("tenant_id")
 	if tenantID == "" {
 		http.Error(w, "tenant_id is required", http.StatusBadRequest)
@@ -83,4 +95,58 @@ func (h *ExportHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	cw.Flush()
+}
+
+// complete provides a bounded all-or-error contract for scheduled export jobs.
+// Existing manual export clients retain the legacy behavior.
+func (h *ExportHandler) complete(w http.ResponseWriter, r *http.Request, q url.Values) {
+	for _, key := range []string{"tenant_id", "from_ts", "to_ts", "limit"} {
+		if len(q[key]) != 1 {
+			http.Error(w, "complete export requires tenant, bounds and limit", http.StatusBadRequest)
+			return
+		}
+	}
+	for _, key := range []string{"format", "session_id", "event_name"} {
+		if len(q[key]) > 1 {
+			http.Error(w, "ambiguous export filter", http.StatusBadRequest)
+			return
+		}
+	}
+	for key := range q {
+		switch key {
+		case "complete", "tenant_id", "from_ts", "to_ts", "limit", "format", "session_id", "event_name":
+		default:
+			http.Error(w, "unsupported complete export filter", http.StatusBadRequest)
+			return
+		}
+	}
+	tenant := q.Get("tenant_id")
+	from, fromErr := strconv.ParseInt(q.Get("from_ts"), 10, 64)
+	to, toErr := strconv.ParseInt(q.Get("to_ts"), 10, 64)
+	limit, limitErr := strconv.Atoi(q.Get("limit"))
+	if strings.TrimSpace(tenant) == "" || len(tenant) > 256 || len(q.Get("session_id")) > 256 ||
+		len(q.Get("event_name")) > 1024 || fromErr != nil || toErr != nil ||
+		from < 0 || to < from || to-from > 31*86400000 ||
+		limitErr != nil || limit < 1 || limit > 1000 ||
+		(q.Get("format") != "" && q.Get("format") != "json") {
+		http.Error(w, "invalid complete export scope or limit", http.StatusBadRequest)
+		return
+	}
+	rows, err := h.Svc.FilterFreshContext(r.Context(), service.EventFilter{
+		TenantID: tenant, SessionID: q.Get("session_id"), EventName: q.Get("event_name"),
+		FromTS: &from, ToTS: &to,
+	}, limit+1, 0)
+	if err != nil {
+		http.Error(w, "complete export unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if len(rows) > limit {
+		http.Error(w, "export exceeds requested row limit; narrow the range", http.StatusUnprocessableEntity)
+		return
+	}
+	if rows == nil { rows = []model.Event{} }
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Disposition", `attachment; filename="events.json"`)
+	w.Header().Set("X-Eye-Export-Complete", "true")
+	_ = json.NewEncoder(w).Encode(rows)
 }

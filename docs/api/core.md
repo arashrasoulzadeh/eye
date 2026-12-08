@@ -61,3 +61,8 @@ Tenant analytics erasure also removes attributable cohort memberships, experimen
 ### Event text search
 
 `GET /query` accepts an optional `search` parameter to match a literal substring in event names, stored payload JSON or dimensions JSON. Provide one nonempty tenant and inclusive Unix millisecond bounds spanning at most 31 days; the nonblank term is limited to 256 UTF-8 bytes. Wildcards are literal and matching uses database lowercase semantics (Unicode case folding varies by database). Other filters remain conjunctive. Results and totals use the same search predicate; search bypasses result caching and uses the existing read budget. Invalid search scope returns 400 and query failure returns 503. This is bounded substring search, not an indexed full-text ranking engine. Avoid entering sensitive values: request URLs may be recorded by infrastructure logs.
+
+
+## Bounded complete export
+
+The existing admin-authenticated `GET /export/events` accepts an opt-in `complete=true` mode for scheduled jobs. Supply exactly one nonempty `tenant_id`, inclusive Unix millisecond `from_ts` and `to_ts` (at most 31 days), `limit` (1–1000), and optionally an exact `event_name` or `session_id`. JSON is the only supported complete-mode wire format. A fresh query returns all rows in the bounded observed snapshot with `X-Eye-Export-Complete: true`, or 422 if the requested limit would truncate it; invalid or ambiguous filters return 400, read failures 503. It does not guarantee late-arriving events are already present. Existing manual export behavior is unchanged outside this opt-in mode. 
