@@ -7,6 +7,23 @@ type LanguageContextValue = { language: Language; setLanguage: (language: Langua
 const LanguageContext = createContext<LanguageContextValue | null>(null);
 const STORAGE_KEY = "eye.admin.language";
 const TRANSLATIONS: Record<string, string> = {
+  "SDK setup diagnostics": "عیب‌یابی راه‌اندازی SDK",
+  "Choose your SDK guide and configure the endpoint, tenant ID and tenant API key in your application.": "راهنمای SDK را انتخاب کنید و نشانی سرور، شناسه تنانت و کلید API تنانت را در برنامه خود تنظیم کنید.",
+  "Create or reuse an SDK session, send a permitted test event and flush the SDK queue. Use a development tenant.": "نشست SDK را ایجاد یا دوباره استفاده کنید، یک رویداد آزمایشی مجاز بفرستید و صف SDK را تخلیه کنید. از تنانت توسعه استفاده کنید.",
+  "Enter the SDK session ID and exact event name below to check for a stored raw event.": "شناسه نشست SDK و نام دقیق رویداد را وارد کنید تا وجود رویداد خام ذخیره‌شده بررسی شود.",
+  "Never paste an API key here. This check is read-only and does not send events.": "کلید API را اینجا وارد نکنید. این بررسی فقط خواندنی است و رویدادی ارسال نمی‌کند.",
+  "The Web and Go guides are available in Persian; other SDK guides are in English.": "راهنماهای وب و Go به فارسی موجودند؛ سایر راهنماهای SDK انگلیسی هستند.",
+  "SDK session ID": "شناسه نشست SDK",
+  "Expected event name": "نام رویداد مورد انتظار",
+  "Checks up to 20 matching events in the last hour by client timestamp, independent of the global time range.": "حداکثر ۲۰ رویداد منطبق در ساعت گذشته بر اساس زمان کلاینت، مستقل از بازه زمانی سراسری، بررسی می‌شود.",
+  "Check SDK event": "بررسی رویداد SDK",
+  "Checking SDK event…": "در حال بررسی رویداد SDK…",
+  "SDK check unavailable.": "بررسی SDK در دسترس نیست.",
+  "No matching raw event in this sample.": "رویداد خام منطبقی در این نمونه یافت نشد.",
+  "Check the session, exact event name, client clock, schema policy and flush result. Queued or older events may not appear yet.": "نشست، نام دقیق رویداد، ساعت کلاینت، سیاست طرح داده و نتیجه تخلیه صف را بررسی کنید. رویدادهای در صف یا قدیمی ممکن است هنوز دیده نشوند.",
+  "Matching raw event observed.": "رویداد خام منطبق مشاهده شد.",
+  "Client timestamp": "زمان کلاینت",
+  "This confirms one stored observation, not delivery of every event or the SDK’s identity.": "این بررسی فقط یک مشاهده ذخیره‌شده را تأیید می‌کند، نه تحویل همه رویدادها یا هویت SDK.",
   "Session journeys": "مسیرهای نشست",
   "Explore branching session paths": "کاوش مسیرهای شاخه‌ای نشست",
   "Explore the next observed event along each session path.": "رویداد مشاهده‌شده بعدی در هر مسیر نشست را کاوش کنید.",
