@@ -23,6 +23,7 @@ Extracted from server route registrations. Consult handlers for HTTP methods, re
 | `/analytics/funnel` | Admin |
 | `/analytics/funnel/pinned` | Admin |
 | `/analytics/funnel/suggested` | Admin |
+| `/analytics/calculated-metric` | Admin |
 | `/analytics/retention` | Admin |
 | `/analytics/views` | Admin |
 | `/analytics/views/` | Admin |
