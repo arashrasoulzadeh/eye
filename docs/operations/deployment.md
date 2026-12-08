@@ -194,3 +194,14 @@ python3 deploy/scheduled_export.py --endpoint https://eye.example --tenant examp
 ```
 
 Schedule the command daily with cron or a service-manager timer, allowing time for queue drain (e.g. 02:00 UTC). It exports the previous complete UTC calendar day by client timestamp; `--day YYYY-MM-DD` permits explicit backfill inside the retention window. Use `--event` for an exact event filter and `--format csv` for a spreadsheet-friendly subset of fields. Limit: 1–1,000 rows and 16 MiB per file; a larger result fails instead of producing a silently truncated file. Transient errors have up to three attempts, respecting bounded Retry-After; redirects are rejected. Private files are published atomically and an existing day is not automatically overwritten. The runner prunes old files for the same endpoint/tenant/filter/format only when that job runs; configure monitoring for job failures and separate retention if jobs are disabled. Files can contain raw payloads and identifiers; secure disk, backup and downstream storage, and remove exports containing erased data as part of your deletion procedure. Late arrivals require operator reconciliation. This is local staging for downstream ETL, not a warehouse connector or a built-in report-scheduling UI. No cron job is installed automatically.
+
+
+### Scheduled calculated-metric reports
+
+The operator-managed `deploy/scheduled_metric_report.py` runner uses the authenticated calculated-metric endpoint to produce daily aggregate snapshots without exporting raw payloads. Configure the workspace-wide `EYE_EXPORT_ADMIN_KEY` securely as for scheduled event exports, and use a separate private persistent output directory. For example:
+
+```bash
+python3 deploy/scheduled_metric_report.py --endpoint https://eye.example --tenant example --left-event purchase --right-event view --right-kind sessions --operation percent --output /var/lib/eye/reports --format json --retention-days 30
+```
+
+Schedule the command after the previous UTC day has ended and queues have drained. `--day` allows explicit backfill inside retention. Operands support events or distinct sessions, with sum, difference, ratio and percent. JSON stores the tenant, time bounds, formula and result; CSV contains the numeric counts and value, with an empty value for an undefined ratio. Each endpoint/tenant/formula/format has a distinct file identity and lock. Existing snapshots are not automatically overwritten; transient failures are retried and no file is published on a failed calculation. Late arrivals need reconciliation; a ratio is not an ordered funnel conversion rate. This does not schedule jobs inside the admin UI, render arbitrary saved dashboards or deliver to a warehouse. No timer is automatically installed.

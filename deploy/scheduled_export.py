@@ -153,19 +153,28 @@ def private_regular(info):
 def run_export(endpoint, key, tenant, event, day, today, directory, format, limit, retention_days):
     start, end = day_bounds(day)
     url = export_url(endpoint, tenant, event, start, end, limit)
+    if not key:
+        raise ExportError("missing export credential")
+    def produce():
+        rows = fetch_rows(endpoint, key, tenant, event, start, end, limit)
+        return encode_rows(validate_rows(rows, tenant, event, start, end, limit), format)
+    prefix = "eye-" + hashlib.sha256(json.dumps([url.split("?", 1)[0], tenant, event, format]).encode()).hexdigest()[:24]
+    return publish_daily(directory, prefix, day, today, format, retention_days, produce)
+
+
+def publish_daily(directory, prefix, day, today, format, retention_days, produce):
+    if not re.fullmatch(r"eye-(?:metric-)?[0-9a-f]{24}", prefix):
+        raise ExportError("invalid export identity")
     if format not in ("json", "csv") or not 1 <= retention_days <= 365:
         raise ExportError("invalid export format or retention")
     cutoff = today - dt.timedelta(days=retention_days)
     if not cutoff <= day < today:
         raise ExportError("export day must be completed and inside the retention window")
-    if not key:
-        raise ExportError("missing export credential")
     directory = Path(directory)
     directory.mkdir(mode=0o700, exist_ok=True)
     info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ExportError("output must be an owned private directory, not a symlink")
-    prefix = "eye-" + hashlib.sha256(json.dumps([url.split("?", 1)[0], tenant, event, format]).encode()).hexdigest()[:24]
     target = directory / f"{prefix}-{day.isoformat()}.{format}"
     lock_path = directory / (prefix + ".lock")
     fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -186,8 +195,7 @@ def run_export(endpoint, key, tenant, event, day, today, directory, format, limi
             if not private_regular(target.lstat()):
                 raise ExportError("unsafe existing export file")
             return target
-        rows = fetch_rows(endpoint, key, tenant, event, start, end, limit)
-        data = encode_rows(validate_rows(rows, tenant, event, start, end, limit), format)
+        data = produce()
         if len(data) > MAX_BYTES:
             raise ExportError("encoded export exceeds byte limit")
         tmp = None
