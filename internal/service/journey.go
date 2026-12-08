@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/arashrasoulzadeh/eye/internal/model"
+	"gorm.io/gorm"
 )
 
 const JourneyMaxPrefix = 7
@@ -28,14 +29,14 @@ func (a *AnalyticsService) Journey(ctx context.Context, tenant string, from, to 
 			return JourneyResult{}, ErrJourneyInput
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
 	var rows []journeyEvent
-	err := a.DB.WithContext(ctx).Model(&model.Event{}).
-		Select("session_id, event_name").
-		Where("tenant_id = ? AND client_ts >= ? AND client_ts <= ? AND is_aggregated = ? AND session_id <> ? AND event_name <> ?", tenant, from, to, false, "", "").
-		Order("session_id ASC, client_ts ASC, event_id ASC").
-		Limit(journeyMaxRows+1).Scan(&rows).Error
+	err := a.scopedAnalyticsRead(ctx, tenant, func(db *gorm.DB) error {
+		return db.Model(&model.Event{}).
+			Select("session_id, event_name").
+			Where("tenant_id = ? AND client_ts >= ? AND client_ts <= ? AND is_aggregated = ? AND session_id <> ? AND event_name <> ?", tenant, from, to, false, "", "").
+			Order("session_id ASC, client_ts ASC, event_id ASC").
+			Limit(journeyMaxRows+1).Scan(&rows).Error
+	})
 	if err != nil {
 		return JourneyResult{}, err
 	}
