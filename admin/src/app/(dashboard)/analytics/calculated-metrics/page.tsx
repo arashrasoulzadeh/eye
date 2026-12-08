@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api";
 import { Card, CardHeader, StatCard } from "@/components/Card";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { translate, useLanguage } from "@/components/LanguageContext";
 import { useTenant } from "@/components/TenantContext";
 import { formatTimeRange, useTimeRange } from "@/components/TimeRangeContext";
@@ -55,6 +56,7 @@ function MetricEditor({ tenant, from, to }: { tenant: string; from: number; to: 
   const [revision, setRevision] = useState(0);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<Saved | null>(null);
   const [saveError, setSaveError] = useState("");
   const [savedError, setSavedError] = useState(false);
   const [runRevision, setRunRevision] = useState(0);
@@ -145,9 +147,17 @@ function MetricEditor({ tenant, from, to }: { tenant: string; from: number; to: 
         {savedError && <p role="alert">{t("Could not load saved metrics.")}</p>}
         <ul className="divide-y divide-border">{saved.map(row => <li key={row.id} className="flex flex-wrap justify-between gap-2 py-2 text-sm">
           <button type="button" className="text-accent" onClick={() => { const d = decode(row.query); if (d) { setDefinition(d); setSubmitted(d); setRunRevision(n => n+1); } }}><bdi>{row.name}</bdi></button>
-          <button type="button" disabled={busy} className="text-danger disabled:opacity-50" onClick={() => { if (window.confirm(t("Delete this saved metric?"))) void remove(row.id); }}>{t("Delete")}</button>
+          <button type="button" disabled={busy} className="text-danger disabled:opacity-50" aria-label={`${t("Delete")}: ${row.name}`} onClick={() => setPendingDelete(row)}>{t("Delete")}</button>
         </li>)}</ul>
       </div>
     </Card>
+    <ConfirmDialog open={pendingDelete !== null} title="Delete this saved metric?"
+      description={pendingDelete ? `${t("Metric name")}: ${pendingDelete.name}` : undefined}
+      confirmLabel="Delete" danger onCancel={() => setPendingDelete(null)} onConfirm={() => {
+        if (!pendingDelete || busy) return;
+        const id = pendingDelete.id;
+        setPendingDelete(null);
+        void remove(id);
+      }} />
   </>;
 }
