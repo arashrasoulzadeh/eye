@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"github.com/arashrasoulzadeh/eye/internal/model"
 	"github.com/arashrasoulzadeh/eye/internal/service"
@@ -79,7 +80,9 @@ func (h *SessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if h.DisableUserAgent { s.UserAgent = "" }
 		if h.DisableDeviceInfo { s.DeviceInfo = "{}" }
-		err := h.DB.Transaction(func(tx *gorm.DB) error {
+		// Session metadata can appear in SQL and driver diagnostics. Do not
+		// expose these on a tenant-facing write path.
+		err := h.DB.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}).WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
 			if h.SetTenantContext != nil {
 				if err := h.SetTenantContext(tx, b.TenantID); err != nil {
 					return err
@@ -88,7 +91,7 @@ func (h *SessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return tx.Create(s).Error
 		})
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			http.Error(w, "session creation failed", http.StatusInternalServerError)
 			return
 		}
 		json.NewEncoder(w).Encode(s)
@@ -167,7 +170,8 @@ func (h *SessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var s model.Session
-		if err := h.DB.First(&s, "id = ?", sessionID).Error; err != nil {
+		writeDB := h.DB.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}).WithContext(r.Context())
+		if err := writeDB.First(&s, "id = ?", sessionID).Error; err != nil {
 			http.Error(w, "session not found", http.StatusNotFound)
 			return
 		}
@@ -193,11 +197,14 @@ func (h *SessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else if b.UserAgent != "" {
 			updates["UserAgent"] = b.UserAgent
 		}
-		if err := h.DB.Model(&s).Updates(updates).Error; err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+		if err := writeDB.Model(&s).Updates(updates).Error; err != nil {
+			http.Error(w, "session update failed", http.StatusInternalServerError)
 			return
 		}
-		h.DB.First(&s, "id = ?", sessionID)
+		if err := writeDB.First(&s, "id = ?", sessionID).Error; err != nil {
+			http.Error(w, "session readback failed", http.StatusInternalServerError)
+			return
+		}
 		json.NewEncoder(w).Encode(s)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)

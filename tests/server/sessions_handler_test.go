@@ -2,6 +2,7 @@ package test
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/arashrasoulzadeh/eye/internal/handler"
 	"github.com/arashrasoulzadeh/eye/internal/model"
+	"gorm.io/gorm"
 )
 
 func TestSessionsHandlerCreateAndList(t *testing.T) {
@@ -204,5 +206,48 @@ func TestSessionCanonicalIdentityRespectsConfiguredPII(t *testing.T) {
 				if created.UserID!=""||stored.UserID!=""{t.Fatal("suppressed identity retained after update")}
 			}
 		})
+	}
+}
+
+func TestSessionWriteErrorsDoNotExposeDatabaseDetails(t *testing.T) {
+	db := newEventsTestDB(t)
+	const detail = "synthetic-private-database-detail"
+	h := &handler.SessionsHandler{DB: db, SetTenantContext: func(*gorm.DB, string) error {
+		return errors.New(detail)
+	}}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/sessions", strings.NewReader(`{"tenant_id":"t1"}`)))
+	if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), detail) {
+		t.Fatalf("scope failure status=%d body=%q", w.Code, w.Body.String())
+	}
+	h.SetTenantContext = nil
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/sessions", strings.NewReader(`{"tenant_id":"t1"}`)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("create fixture: %d", w.Code)
+	}
+	var session model.Session
+	if err := json.NewDecoder(w.Body).Decode(&session); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Callback().Create().Before("gorm:create").Register("fixture:session-create-error", func(tx *gorm.DB) {
+		tx.AddError(errors.New(detail))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Callback().Update().Before("gorm:update").Register("fixture:session-update-error", func(tx *gorm.DB) {
+		tx.AddError(errors.New(detail))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, request := range []*http.Request{
+		httptest.NewRequest(http.MethodPost, "/sessions", strings.NewReader(`{"tenant_id":"t1"}`)),
+		httptest.NewRequest(http.MethodPatch, "/sessions?session_id="+session.ID, strings.NewReader(`{"user_agent":"fixture"}`)),
+	} {
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, request)
+		if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), detail) {
+			t.Fatalf("%s failure status=%d body=%q", request.Method, w.Code, w.Body.String())
+		}
 	}
 }
