@@ -99,7 +99,7 @@ Review retention hours and ingestion rate limit in events per second. Save only 
 
 ## SDK setup diagnostics
 
-Open a development tenant’s detail page. Select the SDK guide, configure your endpoint and tenant API key in your application, establish a session, send a permitted test event and flush. Enter the session ID and exact event name in the read-only diagnostic; never enter credentials. It uses a fresh, tenant- and session-scoped query for at most 20 matching rows with client timestamps in the last hour. It confirms an exact nonaggregated event only. A missing observation may indicate a queued event, client clock skew, schema rejection, retention or an incorrect scope; it is not proof of delivery failure. The check is independent of the global time range. The eight SDK guides are linked; the Web and Go guides have Persian editions.
+Open a development tenant’s detail page. Select the SDK guide, configure your endpoint and tenant API key in your application, establish a session, send a permitted test event and flush. Enter the session ID and exact event name in the read-only diagnostic; never enter credentials. It uses a fresh, tenant- and session-scoped query for at most 20 matching rows with client timestamps in the last hour. It confirms an exact nonaggregated event only. A missing observation may indicate a queued event, client clock skew, schema rejection, retention or an incorrect scope; it is not proof of delivery failure. The check is independent of the global time range. All eight SDK guides have localized entry points: Web and Go use separate Persian editions, and the six other SDKs link directly to their Persian quick-start sections. Those bilingual READMEs still contain English technical material.
 
 
 ### Advanced cohort preview
