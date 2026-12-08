@@ -9,6 +9,7 @@ import { DataTable, Column, TableQuery } from "@/components/DataTable";
 import { Badge } from "@/components/Badge";
 import { useToast } from "@/components/Toast";
 import { useTenant } from "@/components/TenantContext";
+import { AdvancedCohortPreview } from "@/components/AdvancedCohortPreview";
 
 export default function CohortsPage() {
   const { tenantId: globalTenant } = useTenant();
@@ -145,6 +146,8 @@ export default function CohortsPage() {
           </Button>
         </div>
       </Card>
+
+      <AdvancedCohortPreview tenantId={globalTenant || tenantId} />
 
       <Card className="mt-6">
         <CardHeader title={`Cohorts (${cohorts.length})`} />
