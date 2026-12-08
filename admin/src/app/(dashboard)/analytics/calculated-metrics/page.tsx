@@ -125,7 +125,7 @@ function MetricEditor({ tenant, from, to }: { tenant: string; from: number; to: 
           </select>
         </label>
         <p className="text-xs text-fg-muted">{t("Counts include retained, nonaggregated events only. A ratio is not a funnel conversion rate.")}</p>
-        {!scopeValid && <p role="alert">{t("Select a time range of at most 31 days.")}</p>}
+        {!scopeValid && <p role="alert">{t("Metrics require a time range of at most 31 days.")}</p>}
         <button type="button" disabled={!valid(definition) || !scopeValid} onClick={() => { setSubmitted({ ...definition }); setRunRevision(n => n+1); }} className="rounded bg-accent px-3 py-2 text-sm text-accent-fg disabled:opacity-50">{t("Calculate metric")}</button>
         {submitted && scopeValid && (current?.error ? <p role="alert">{t("Could not calculate metric.")}</p> : !current?.value ?
           <p role="status">{t("Loading…")}</p> : <div className="grid gap-3 sm:grid-cols-3">
