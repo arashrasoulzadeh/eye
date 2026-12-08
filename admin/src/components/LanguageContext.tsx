@@ -7,6 +7,13 @@ type LanguageContextValue = { language: Language; setLanguage: (language: Langua
 const LanguageContext = createContext<LanguageContextValue | null>(null);
 const STORAGE_KEY = "eye.admin.language";
 const TRANSLATIONS: Record<string, string> = {
+  "Combine up to five event-count conditions. Previewing does not modify membership; saving keeps the current time bounds.": "تا پنج شرط شمارش رویداد را ترکیب کنید. پیش‌نمایش عضویت را تغییر نمی‌دهد؛ ذخیره‌سازی حدود زمانی فعلی را نگه می‌دارد.",
+  "Advanced cohort name": "نام گروه پیشرفته",
+  "Save advanced cohort": "ذخیره گروه پیشرفته",
+  "Advanced cohort saved.": "گروه پیشرفته ذخیره شد.",
+  "Could not save advanced cohort.": "ذخیره گروه پیشرفته ناموفق بود.",
+  "Saved rules use a fixed time window and are recomputed by the existing cohort refresh job. They do not follow the global time range.": "قوانین ذخیره‌شده بازه زمانی ثابت دارند و با کار تازه‌سازی گروه دوباره محاسبه می‌شوند؛ از بازه زمانی سراسری پیروی نمی‌کنند.",
+  "Advanced fixed-window rule": "قانون پیشرفته با بازه ثابت",
   "Advanced cohort preview": "پیش‌نمایش پیشرفته گروه",
   "Combine up to five event-count conditions in the selected time range. This preview does not save or change membership.": "تا پنج شرط شمارش رویداد را در بازه انتخاب‌شده ترکیب کنید. این پیش‌نمایش عضویت را ذخیره یا تغییر نمی‌دهد.",
   "Match conditions": "تطبیق شرط‌ها",
