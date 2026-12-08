@@ -46,7 +46,8 @@ describe("saved metric confirmation", () => {
 
     await user.click(trigger);
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
-    await waitFor(() => expect(api.analytics.deleteView).toHaveBeenCalledExactlyOnceWith("tenant-a", "m1"));
+    await waitFor(() => expect(api.analytics.deleteView).toHaveBeenCalledWith("tenant-a", "m1"));
+    expect(api.analytics.deleteView).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
