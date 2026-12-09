@@ -17,7 +17,7 @@ import urllib.request
 
 from scheduled_export import (
     ExportError, NoRedirect, RETRY_CODES, day_bounds, export_url,
-    publish_daily, retry_delay,
+    publish_daily, read_bounded_response, retry_delay,
 )
 
 KEYS = ("left_event", "left_kind", "right_event", "right_kind", "operation")
@@ -72,9 +72,7 @@ def fetch_metric(url, key, definition):
             with opener.open(request, timeout=20) as response:
                 if response.status != 200 or response.headers.get_content_type() != "application/json":
                     raise ExportError("unexpected report response")
-                raw = response.read(65537)
-                if len(raw) > 65536:
-                    raise ExportError("oversized report response")
+                raw = read_bounded_response(response, 65536)
                 try:
                     data = json.loads(raw)
                 except (ValueError, UnicodeError):
