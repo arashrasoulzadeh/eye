@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { LanguageProvider } from "@/components/LanguageContext";
 import CalculatedMetricsPage from "./page";
@@ -61,6 +61,40 @@ describe("saved metric confirmation", () => {
       expect(within(dialog).getByRole("button", { name: "لغو" })).toHaveFocus();
       expect(within(dialog).getByRole("button", { name: "حذف" })).toBeInTheDocument();
       expect(api.analytics.deleteView).not.toHaveBeenCalled();
+    } finally { window.localStorage.removeItem("eye.admin.language"); }
+  });
+
+  it("announces loading and a genuinely empty saved list separately", async () => {
+    let finish!: (rows: typeof saved) => void;
+    vi.mocked(api.analytics.views).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    render(<CalculatedMetricsPage />);
+    expect(screen.getByRole("status")).toHaveTextContent("Loading saved metrics…");
+    expect(screen.queryByText("No saved calculated metrics.")).not.toBeInTheDocument();
+    await act(async () => finish([]));
+    expect(await screen.findByText("No saved calculated metrics.")).toHaveAttribute("role", "status");
+    expect(screen.queryByText("Loading saved metrics…")).not.toBeInTheDocument();
+  });
+
+  it("allows retrying a failed saved list without changing the tenant", async () => {
+    vi.mocked(api.analytics.views).mockRejectedValueOnce(new Error("network unavailable"));
+    const user = userEvent.setup();
+    render(<CalculatedMetricsPage />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load saved metrics.");
+    expect(screen.queryByText("No saved calculated metrics.")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry loading saved metrics" }));
+    expect(await screen.findByRole("button", { name: "Delete: Purchase rate" })).toBeInTheDocument();
+    expect(api.analytics.views).toHaveBeenNthCalledWith(1, "tenant-a");
+    expect(api.analytics.views).toHaveBeenNthCalledWith(2, "tenant-a");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("localizes saved-list failure and retry for persisted Persian", async () => {
+    window.localStorage.setItem("eye.admin.language", "fa");
+    vi.mocked(api.analytics.views).mockRejectedValueOnce(new Error("network unavailable"));
+    try {
+      render(<LanguageProvider><CalculatedMetricsPage /></LanguageProvider>);
+      expect(await screen.findByRole("alert")).toHaveTextContent("بارگذاری شاخص‌های ذخیره‌شده ناموفق بود.");
+      expect(screen.getByRole("button", { name: "تلاش دوباره برای بارگذاری شاخص‌ها" })).toBeInTheDocument();
     } finally { window.localStorage.removeItem("eye.admin.language"); }
   });
 });
