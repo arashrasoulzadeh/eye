@@ -28,6 +28,8 @@ with open(os.environ["DRILL_TEST_LOG"],"a") as out:
     out.write(json.dumps([name,*sys.argv[1:]])+"\\n")
 if name=="createdb" and os.getenv("FAIL_CREATE"):
     sys.exit(1)
+if name=="dropdb" and os.getenv("FAIL_DROP"):
+    sys.exit(1)
 if name=="pg_restore" and os.getenv("SLOW_RESTORE"):
     time.sleep(2.2)
 if name=="pg_restore" and os.getenv("FAIL_RESTORE"):
@@ -130,6 +132,16 @@ if name=="psql":
         result = self.run_drill(DRILL_MAX_RESTORE_SECONDS="3600")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("restore drill passed", result.stdout)
+
+    def test_cleanup_failure_never_reports_success(self):
+        self.checksum()
+        result = self.run_drill(FAIL_DROP="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("restore drill passed", result.stdout)
+        self.assertIn("failed to remove disposable restore database", result.stderr)
+        commands = self.commands()
+        self.assertEqual(commands[-1][0], "dropdb")
+        self.assertEqual(commands[0][-1], commands[-1][-1])
 
     def test_no_drop_if_creation_failed(self):
         self.checksum()
