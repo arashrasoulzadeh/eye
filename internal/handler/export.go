@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
-	"strings"
 	"strconv"
+	"strings"
 
 	"github.com/arashrasoulzadeh/eye/internal/service"
 	"github.com/arashrasoulzadeh/eye/internal/model"
@@ -24,14 +24,25 @@ func (h *ExportHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q, parseErr := url.ParseQuery(r.URL.RawQuery)
+	if parseErr != nil {
+		http.Error(w, "invalid export query", http.StatusBadRequest)
+		return
+	}
 	if q.Has("complete") {
 		w.Header().Set("Cache-Control", "no-store")
-		if parseErr != nil || len(q["complete"]) != 1 || q.Get("complete") != "true" {
+		if len(q["complete"]) != 1 || q.Get("complete") != "true" {
 			http.Error(w, "invalid complete export request", http.StatusBadRequest)
 			return
 		}
 		h.complete(w, r, q)
 		return
+	}
+	// Never silently select the first of multiple conflicting filters.
+	for _, key := range []string{"tenant_id", "format", "session_id", "event_name", "from_ts", "to_ts"} {
+		if len(q[key]) > 1 {
+			http.Error(w, "ambiguous export filter", http.StatusBadRequest)
+			return
+		}
 	}
 	tenantID := q.Get("tenant_id")
 	if tenantID == "" {
@@ -53,14 +64,25 @@ func (h *ExportHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		EventName: q.Get("event_name"),
 	}
 	if v := q.Get("from_ts"); v != "" {
-		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
-			f.FromTS = &n
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			http.Error(w, "invalid export timestamp", http.StatusBadRequest)
+			return
 		}
+		f.FromTS = &n
 	}
 	if v := q.Get("to_ts"); v != "" {
-		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
-			f.ToTS = &n
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			http.Error(w, "invalid export timestamp", http.StatusBadRequest)
+			return
 		}
+		f.ToTS = &n
+	}
+
+	if f.FromTS != nil && f.ToTS != nil && *f.FromTS > *f.ToTS {
+		http.Error(w, "invalid export time range", http.StatusBadRequest)
+		return
 	}
 
 	limit := 100000
