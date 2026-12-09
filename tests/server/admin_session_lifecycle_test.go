@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -204,6 +205,46 @@ func TestWorkspaceRoleMutationBoundary(t *testing.T) {
 			want:=204
 			if role=="unknown" { want=401 } else if (role=="viewer"||role=="analyst")&&!tc.read { want=403 }
 			if w.Code!=want { t.Fatalf("%s %s %s: got %d want %d",role,tc.method,tc.path,w.Code,want) }
+		}
+	}
+}
+
+func TestAdminSessionMintRejectsTrailingInputAndPreventsCaching(t *testing.T) {
+	writer, _ := adminLifecycleDB(t)
+	h := &handler.AdminSessionsHandler{DB: writer, AdminKey: "shared"}
+	call := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/admin-sessions", strings.NewReader(body))
+		req.Header.Set("x-admin-key", "shared")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+	for _, body := range []string{
+		`{}{}`, `{} trailing`, `null`, `{"unexpected":"value"}`,
+		"{}" + strings.Repeat(" ", 17<<10),
+	} {
+		w := call(body)
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("malformed request of length %d returned %d", len(body), w.Code)
+		}
+		if w.Header().Get("Cache-Control") != "no-store" {
+			t.Error("session response must not be cached")
+		}
+	}
+	var count int64
+	if err := writer.Model(&model.AdminSession{}).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("malformed requests created %d sessions (%v)", count, err)
+	}
+	for _, body := range []string{"", "{}", "{} \n\t"} {
+		w := call(body)
+		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" ||
+			w.Header().Get("Content-Type") != "application/json" {
+			t.Fatalf("valid mint status=%d headers=%v", w.Code, w.Header())
+		}
+		var response struct { Token string }
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || response.Token == "" {
+			t.Fatal("valid mint did not return a token")
 		}
 	}
 }
