@@ -106,6 +106,55 @@ class ScheduledExportTest(unittest.TestCase):
                 server.shutdown()
                 thread.join()
 
+    def test_truncated_valid_json_is_not_a_complete_export(self):
+        requests = []
+        mode = ["truncated"]
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                requests.append(self.path)
+                body = json.dumps([ROW]).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("X-Eye-Export-Complete", "true")
+                if mode[0] == "truncated" or (mode[0] == "recover" and len(requests) == 1):
+                    self.send_header("Content-Length", str(len(body) + 10))
+                elif mode[0] == "duplicate":
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Content-Length", str(len(body)))
+                else:
+                    self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                endpoint = f"http://127.0.0.1:{server.server_port}"
+                with patch.object(export.time, "sleep") as sleep, tempfile.TemporaryDirectory() as tmp:
+                    with self.assertRaises(export.ExportError):
+                        export.run_export(endpoint, "fixture", "tenant-a", "", DAY, TODAY, Path(tmp), "json", 1, 7)
+                    self.assertEqual(list(Path(tmp).glob("*.json")), [])
+                    self.assertEqual(len(requests), 3)
+                    self.assertEqual(sleep.call_count, 2)
+                    requests.clear()
+                    sleep.reset_mock()
+                    mode[0] = "recover"
+                    self.assertEqual(export.fetch_rows(endpoint, "fixture", "tenant-a", "", START, END, 1), [ROW])
+                    self.assertEqual(len(requests), 2)
+                    sleep.assert_called_once_with(1)
+                    requests.clear()
+                    mode[0] = "duplicate"
+                    with self.assertRaises(export.ExportError):
+                        export.fetch_rows(endpoint, "fixture", "tenant-a", "", START, END, 1)
+                    self.assertEqual(len(requests), 1)
+            finally:
+                server.shutdown()
+                thread.join()
+
     def test_endpoint_validation(self):
         for endpoint in ("http://eye.example","https://user:pass@eye.example","https://eye.example?x=1","file:///etc/passwd"):
             with self.assertRaises(export.ExportError):

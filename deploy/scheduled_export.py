@@ -92,6 +92,37 @@ def retry_delay(header, attempt):
     return delay
 
 
+def read_bounded_response(response, limit):
+    """Read at most limit bytes and verify any declared body length."""
+    lengths = response.headers.get_all("Content-Length", [])
+    transfers = response.headers.get_all("Transfer-Encoding", [])
+    expected = None
+    if lengths:
+        if len(lengths) != 1 or transfers:
+            raise ExportError("ambiguous response framing")
+        value = lengths[0].strip()
+        if not value.isascii() or not value.isdecimal():
+            raise ExportError("invalid response length")
+        try:
+            expected = int(value)
+        except ValueError:
+            raise ExportError("invalid response length") from None
+        if expected > limit:
+            raise ExportError("response exceeds byte limit")
+    elif transfers and (len(transfers) != 1 or transfers[0].strip().lower() != "chunked"):
+        raise ExportError("unsupported response framing")
+    data = response.read(limit + 1)
+    if len(data) > limit:
+        raise ExportError("response exceeds byte limit")
+    if expected is not None and len(data) != expected:
+        # HTTPResponse.read(size) can silently return short data on EOF.
+        # Let the caller's existing bounded connection retry handle it.
+        if len(data) < expected:
+            raise http.client.IncompleteRead(data, expected - len(data))
+        raise ExportError("response length mismatch")
+    return data
+
+
 def fetch_rows(endpoint, key, tenant, event, start, end, limit):
     url = export_url(endpoint, tenant, event, start, end, limit)
     if not key or "\r" in key or "\n" in key:
@@ -104,9 +135,7 @@ def fetch_rows(endpoint, key, tenant, event, start, end, limit):
                 if (response.status != 200 or response.headers.get("X-Eye-Export-Complete") != "true"
                         or response.headers.get_content_type() != "application/json"):
                     raise ExportError("server did not confirm a complete export")
-                data = response.read(MAX_BYTES + 1)
-                if len(data) > MAX_BYTES:
-                    raise ExportError("export exceeds response byte limit")
+                data = read_bounded_response(response, MAX_BYTES)
                 try:
                     rows = json.loads(data)
                 except (ValueError, UnicodeError):
