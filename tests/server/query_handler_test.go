@@ -2,8 +2,10 @@ package test
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"gorm.io/driver/sqlite"
@@ -170,4 +172,43 @@ func TestQueryHandlerAcceptsMaximumPage(t *testing.T) {
 	h.ServeHTTP(w,httptest.NewRequest(http.MethodGet,"/query?limit=1000&offset=0&page=true",nil))
 	var page struct{Limit int}
 	if w.Code!=200||json.Unmarshal(w.Body.Bytes(),&page)!=nil||page.Limit!=1000{t.Fatalf("status=%d body=%s",w.Code,w.Body.String())}
+}
+
+func TestQueryHandlerDoesNotExposeDatabaseDiagnostics(t *testing.T) {
+	const private = "fixture-private-database-diagnostic"
+	for _, tc := range []struct {
+		name string
+		failAt int
+		suffix string
+	}{
+		{"filter", 1, ""},
+		{"count", 2, "&page=true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newQueryTestDB(t)
+			calls := 0
+			h := &handler.QueryHandler{Svc: &service.QueryService{
+				DB: db,
+				SetTenantContext: func(_ *gorm.DB, tenant string) error {
+					if tenant != "t1" {
+						t.Fatalf("unexpected tenant scope: %s", tenant)
+					}
+					calls++
+					if calls == tc.failAt {
+						return errors.New(private)
+					}
+					return nil
+				},
+			}}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(http.MethodGet,
+				"/query?tenant_id=t1&session_id=s1&fresh=true"+tc.suffix, nil))
+			if w.Code != http.StatusInternalServerError || calls != tc.failAt {
+				t.Fatalf("status=%d scope calls=%d", w.Code, calls)
+			}
+			if strings.Contains(w.Body.String(), private) || strings.TrimSpace(w.Body.String()) != "event query unavailable" {
+				t.Fatalf("unexpected public error: %q", w.Body.String())
+			}
+		})
+	}
 }
