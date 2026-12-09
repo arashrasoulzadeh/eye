@@ -43,3 +43,56 @@ func TestCompleteEventExportFailsClosed(t *testing.T) {
 		}
 	}
 }
+
+func TestEventExportRejectsMalformedFilters(t *testing.T) {
+	db := newQueryTestDB(t)
+	for _, e := range []model.Event{
+		{EventID: "inside", TenantID: "t1", ClientTS: 10, EventName: "click"},
+		{EventID: "outside", TenantID: "t1", ClientTS: 100, EventName: "click"},
+		{EventID: "foreign", TenantID: "t2", ClientTS: 10, EventName: "click"},
+	} {
+		if err := db.Create(&e).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := &handler.ExportHandler{Svc: &service.QueryService{DB: db}}
+	for _, query := range []string{
+		"tenant_id=t1&complete=%zz",
+		"tenant_id=t1&from_ts=%zz",
+		"tenant_id=t1&event_name=click%zz",
+		"tenant_id=t1&tenant_id=t2",
+		"tenant_id=t1&from_ts=bad",
+		"tenant_id=t1&to_ts=bad",
+		"tenant_id=t1&from_ts=0&from_ts=90",
+		"tenant_id=t1&to_ts=50&to_ts=100",
+		"tenant_id=t1&event_name=click&event_name=other",
+		"tenant_id=t1&session_id=s1&session_id=s2",
+		"tenant_id=t1&format=json&format=csv",
+		"tenant_id=t1&from_ts=51&to_ts=50",
+	} {
+		t.Run(query, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/export/events?"+query, nil)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("malformed export returned %d, want 400", w.Code)
+			}
+			if w.Header().Get("Content-Disposition") != "" {
+				t.Fatal("invalid request must not produce an export")
+			}
+		})
+	}
+	for _, query := range []string{
+		"tenant_id=t1&from_ts=0&to_ts=50",
+		"tenant_id=t1&from_ts=&to_ts=50",
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/export/events?"+query, nil)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		var rows []model.Event
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &rows) != nil ||
+			len(rows) != 1 || rows[0].EventID != "inside" {
+			t.Fatal("valid legacy export must retain its scope")
+		}
+	}
+}
