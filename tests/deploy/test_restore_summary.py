@@ -1,3 +1,4 @@
+import json
 import os
 import pathlib
 import subprocess
@@ -11,11 +12,11 @@ SCRIPT = ROOT / "deploy/backup/restore-summary.py"
 
 
 class RestoreSummaryTests(unittest.TestCase):
-    def run_summary(self, text):
+    def run_summary(self, text, *args):
         with tempfile.TemporaryDirectory() as directory:
             result = pathlib.Path(directory) / "result"
             result.write_text(text)
-            return subprocess.run([sys.executable, str(SCRIPT), str(result)], capture_output=True, text=True)
+            return subprocess.run([sys.executable, str(SCRIPT), str(result), *args], capture_output=True, text=True)
 
     def test_only_allowlisted_measurements_are_emitted(self):
         result = self.run_summary('{"tenants":12345}\npostgresql://private.example\n'
@@ -27,6 +28,22 @@ class RestoreSummaryTests(unittest.TestCase):
         self.assertIn("12", result.stdout)
         self.assertNotIn("12345", result.stdout)
         self.assertNotIn("private.example", result.stdout)
+
+    def test_structured_health_record_is_allowlisted_and_requires_verification(self):
+        valid = ('{"tenants":12345}\npostgresql://private.example\n'
+                 'reconciliation_verified=true\nsnapshot_age_seconds=500\n'
+                 'restore_elapsed_seconds=12\nrestore drill passed\n')
+        result = self.run_summary(valid, "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {
+            "schema_version": 1,
+            "reconciliation_verified": True,
+            "snapshot_age_seconds": 500,
+            "restore_elapsed_seconds": 12,
+        })
+        failed = self.run_summary(valid.replace("restore drill passed", ""), "--json")
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(failed.stdout, "")
 
     def test_reject_incomplete_duplicate_and_untrusted_fields(self):
         valid = 'reconciliation_verified=true\nsnapshot_age_seconds=500\nrestore_elapsed_seconds=12\nrestore drill passed\n'
@@ -65,9 +82,15 @@ class RestoreSummaryTests(unittest.TestCase):
                 self.assertNotIn("PRIVATE_ROW_FIXTURE", output)
                 self.assertNotIn("PRIVATE_DIAGNOSTIC_FIXTURE", output)
                 self.assertFalse((root / "eye-backup/identity").exists())
+                health = root / "eye-backup" / "restore-health.json"
                 if exit_code == 0:
                     self.assertIn("Reconciliation: verified", summary.read_text())
+                    self.assertEqual(json.loads(health.read_text()), {
+                        "schema_version": 1, "reconciliation_verified": True,
+                        "snapshot_age_seconds": 500, "restore_elapsed_seconds": 12,
+                    })
                 else:
+                    self.assertFalse(health.exists())
                     self.assertFalse(summary.exists())
                     self.assertIn("Restore drill failed", result.stderr)
 
