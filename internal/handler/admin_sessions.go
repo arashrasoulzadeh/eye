@@ -144,6 +144,7 @@ func containsRole(allowed []string, role string) bool {
 }
 
 func (h *AdminSessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	if r.Method == http.MethodDelete {
 		if err := RevokeAdminSession(h.DB, r.Header.Get("x-admin-session")); err != nil {
 			http.Error(w, err.Error(), 500)
@@ -156,14 +157,18 @@ func (h *AdminSessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
-	var body struct {
+	type sessionInput struct {
 		Email  string `json:"email"`
 		UserID string `json:"user_id"`
 	}
+	body := &sessionInput{}
 	if r.Body != nil {
-		decoder:=json.NewDecoder(http.MaxBytesReader(w,r.Body,16<<10))
-		if err:=decoder.Decode(&body);err!=nil && !errors.Is(err,io.EOF) {
-			http.Error(w,"invalid session request",http.StatusBadRequest);return
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+		decoder.DisallowUnknownFields()
+		err := decoder.Decode(&body)
+		if err != io.EOF && (err != nil || body == nil || decoder.Decode(new(any)) != io.EOF) {
+			http.Error(w, "invalid session request", http.StatusBadRequest)
+			return
 		}
 	}
 	body.Email=strings.TrimSpace(body.Email)
@@ -186,5 +191,6 @@ func (h *AdminSessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		http.Error(w,"active admin user not found",http.StatusForbidden);return
 	}
 	if err!=nil { http.Error(w,"admin session unavailable",http.StatusServiceUnavailable);return }
+	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"token": token, "expires_at": session.ExpiresAt, "email": session.Email})
 }
