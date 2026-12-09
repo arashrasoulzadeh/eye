@@ -92,3 +92,11 @@ Set `EYE_DRILL_MAX_RESTORE_SECONDS` in repository variables (or `DRILL_MAX_RESTO
 ## هدف اختیاری مدت بازیابی
 
 متغیر مخزن `EYE_DRILL_MAX_RESTORE_SECONDS` (یا `DRILL_MAX_RESTORE_SECONDS` در اجرای مستقیم اسکریپت) را به عدد صحیح ۱ تا ۳۶۰۰ تنظیم کنید. مقدار خالی فقط زمان را اندازه می‌گیرد. مقدار نامعتبر پیش از دسترسی به پایگاه رد می‌شود؛ عبور زمان بازیابی و تطابق از هدف باعث شکست تمرین و پاک‌سازی پایگاه موقت می‌شود. این کنترل پس از اعتبارسنجی انجام می‌شود و مهلت اجباری فرایند نیست. دریافت فایل، بررسی اولیه، پاک‌سازی و بازیابی برنامه در زمان اندازه‌گیری‌شده نیستند. هدف را با اندازه‌گیری نماینده در staging تعیین کنید؛ این RTO کامل خدمت یا SLA تولید نیست.
+
+## Restore drill health evidence
+
+A successful scheduled or manually dispatched drill publishes the `restore-health` GitHub Actions artifact for 30 days. Its `restore-health.json` contains schema version 1, the verified reconciliation flag, snapshot age in seconds and elapsed restore/verification seconds. The success marker is emitted only after the disposable database has been removed. Failed drills do not publish a success artifact; monitor workflow failures and missing scheduled runs separately. The artifact contains no raw database records, counts, connection strings or credentials. These observations are not incident RPO, full-service RTO or evidence that production drills are configured.
+
+## شواهد سلامت تمرین بازیابی
+
+پس از موفقیت تمرین زمان‌بندی‌شده یا دستی، artifact با نام `restore-health` در GitHub Actions به مدت ۳۰ روز نگهداری می‌شود. فایل `restore-health.json` فقط نسخهٔ ساختار ۱، پرچم تأیید تطابق، سن snapshot به ثانیه و مدت بازیابی و اعتبارسنجی به ثانیه را دارد. نشان موفقیت تنها پس از حذف پایگاه موقت صادر می‌شود. تمرین ناموفق artifact موفقیت منتشر نمی‌کند؛ شکست workflow و عدم اجرای زمان‌بندی‌شده را جداگانه پایش کنید. این فایل رکورد خام، شمارش، رشتهٔ اتصال یا اعتبارنامه ندارد. این اندازه‌گیری‌ها RPO حادثه یا RTO کامل خدمت نیستند و تنظیم تمرین تولید را اثبات نمی‌کنند.
