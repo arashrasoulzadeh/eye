@@ -52,13 +52,12 @@ function MetricEditor({ tenant, from, to }: { tenant: string; from: number; to: 
   const [definition, setDefinition] = useState(initial);
   const [submitted, setSubmitted] = useState<Definition | null>(null);
   const [result, setResult] = useState<{ key: string; value?: Result; error?: boolean }>();
-  const [saved, setSaved] = useState<Saved[]>([]);
+  const [savedResult, setSavedResult] = useState<{ revision: number; rows: Saved[]; error: boolean }>();
   const [revision, setRevision] = useState(0);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<Saved | null>(null);
   const [saveError, setSaveError] = useState("");
-  const [savedError, setSavedError] = useState(false);
   const [runRevision, setRunRevision] = useState(0);
   const scopeValid = from >= 0 && to >= from && to - from <= 31 * 86400000;
   const key = JSON.stringify([tenant, from, to, submitted, runRevision]);
@@ -75,8 +74,8 @@ function MetricEditor({ tenant, from, to }: { tenant: string; from: number; to: 
   useEffect(() => {
     let active = true;
     api.analytics.views(tenant).then(
-      rows => { if (active) { setSaved(rows.filter(row => decode(row.query) !== null)); setSavedError(false); } },
-      () => { if (active) { setSaved([]); setSavedError(true); } }
+      rows => { if (active) setSavedResult({ revision, rows: rows.filter(row => decode(row.query) !== null), error: false }); },
+      () => { if (active) setSavedResult({ revision, rows: [], error: true }); }
     );
     return () => { active = false; };
   }, [tenant, revision]);
@@ -100,6 +99,8 @@ function MetricEditor({ tenant, from, to }: { tenant: string; from: number; to: 
     catch { setSaveError("Could not delete calculated metric."); }
     finally { setBusy(false); }
   }
+  const currentSaved = savedResult?.revision === revision ? savedResult : undefined;
+  const saved = currentSaved?.rows ?? [];
   const current = result?.key === key ? result : undefined;
   const format = (n: number) => n.toLocaleString(language, { maximumFractionDigits: 4 });
   return <>
@@ -144,7 +145,10 @@ function MetricEditor({ tenant, from, to }: { tenant: string; from: number; to: 
           className="mt-1 block w-full rounded border border-border bg-surface px-3 py-2" /></label>
         <button type="button" disabled={!valid(definition) || !name.trim() || busy} onClick={() => void save()} className="rounded border border-border px-3 py-2 text-sm disabled:opacity-50">{t("Save metric")}</button>
         {saveError && <p role="alert">{t(saveError)}</p>}
-        {savedError && <p role="alert">{t("Could not load saved metrics.")}</p>}
+        {!currentSaved ? <p role="status">{t("Loading saved metrics…")}</p> : currentSaved.error ? <div className="space-y-2">
+          <p role="alert">{t("Could not load saved metrics.")}</p>
+          <button type="button" className="rounded border border-border px-3 py-2 text-sm" onClick={() => setRevision(n => n + 1)}>{t("Retry loading saved metrics")}</button>
+        </div> : saved.length === 0 ? <p role="status">{t("No saved calculated metrics.")}</p> : null}
         <ul className="divide-y divide-border">{saved.map(row => <li key={row.id} className="flex flex-wrap justify-between gap-2 py-2 text-sm">
           <button type="button" className="text-accent" onClick={() => { const d = decode(row.query); if (d) { setDefinition(d); setSubmitted(d); setRunRevision(n => n+1); } }}><bdi>{row.name}</bdi></button>
           <button type="button" disabled={busy} className="text-danger disabled:opacity-50" aria-label={`${t("Delete")}: ${row.name}`} onClick={() => setPendingDelete(row)}>{t("Delete")}</button>
