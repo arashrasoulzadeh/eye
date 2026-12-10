@@ -105,18 +105,29 @@ func (h *ExportHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = cw.Write([]string{"event_id", "session_id", "tenant_id", "event_name", "client_ts", "ingest_ts", "payload", "dims", "source"})
 	for _, e := range events {
 		_ = cw.Write([]string{
-			e.EventID,
-			e.SessionID,
-			e.TenantID,
-			e.EventName,
+			csvSafeCell(e.EventID),
+			csvSafeCell(e.SessionID),
+			csvSafeCell(e.TenantID),
+			csvSafeCell(e.EventName),
 			strconv.FormatInt(e.ClientTS, 10),
 			e.IngestTS.UTC().Format("2006-01-02T15:04:05Z07:00"),
-			e.Payload,
-			e.Dims,
-			e.Source,
+			csvSafeCell(e.Payload),
+			csvSafeCell(e.Dims),
+			csvSafeCell(e.Source),
 		})
 	}
 	cw.Flush()
+}
+
+// csvSafeCell protects spreadsheet consumers without changing the raw JSON
+// export. Numeric timestamps are generated separately from trusted integers.
+func csvSafeCell(value string) string {
+	trimmed := strings.TrimSpace(value)
+	if strings.HasPrefix(value, "\t") || strings.HasPrefix(value, "\r") || strings.HasPrefix(value, "\n") ||
+		(trimmed != "" && strings.ContainsRune("=+-@", rune(trimmed[0]))) {
+		return "'" + value
+	}
+	return value
 }
 
 // complete provides a bounded all-or-error contract for scheduled export jobs.
