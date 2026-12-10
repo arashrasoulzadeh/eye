@@ -34,6 +34,11 @@ def day_bounds(day):
 
 
 def export_url(endpoint, tenant, event, start, end, limit):
+    # urlsplit removes some controls and cannot distinguish absent from
+    # empty query/fragment delimiters. Reject them before composing a URL.
+    if any(ch in "?#\\" or ch.isspace() or ord(ch) < 32 or ord(ch) == 127
+           for ch in endpoint):
+        raise ExportError("invalid endpoint")
     try:
         url = urllib.parse.urlsplit(endpoint)
         port = url.port
@@ -182,8 +187,8 @@ def private_regular(info):
 def run_export(endpoint, key, tenant, event, day, today, directory, format, limit, retention_days):
     start, end = day_bounds(day)
     url = export_url(endpoint, tenant, event, start, end, limit)
-    if not key:
-        raise ExportError("missing export credential")
+    if not key or "\r" in key or "\n" in key:
+        raise ExportError("missing or invalid export credential")
     def produce():
         rows = fetch_rows(endpoint, key, tenant, event, start, end, limit)
         return encode_rows(validate_rows(rows, tenant, event, start, end, limit), format)
