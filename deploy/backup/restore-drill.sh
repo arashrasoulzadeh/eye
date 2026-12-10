@@ -102,6 +102,9 @@ cleanup() {
     echo "failed to remove disposable restore database: $name" >&2
     exit 1
   fi
+  if [[ "$status" == 0 ]]; then
+    echo "restore drill passed"
+  fi
   exit "$status"
 }
 trap cleanup EXIT
@@ -148,4 +151,3 @@ if [[ -n "$max_restore_seconds" ]] && (( elapsed > max_restore_seconds )); then
   echo "Restore duration exceeded configured objective" >&2
   exit 1
 fi
-echo "restore drill passed"

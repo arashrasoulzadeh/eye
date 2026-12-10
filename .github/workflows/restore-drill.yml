@@ -79,7 +79,15 @@ jobs:
             echo "::error::Restore drill failed; raw database diagnostics suppressed." >&2
             exit 1
           fi
+          python3 deploy/backup/restore-summary.py "$RUNNER_TEMP/eye-backup/restore-result" --json > "$RUNNER_TEMP/eye-backup/restore-health.json"
           python3 deploy/backup/restore-summary.py "$RUNNER_TEMP/eye-backup/restore-result" >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish verified restore health record
+        uses: actions/upload-artifact@v4
+        with:
+          name: restore-health
+          path: ${{ runner.temp }}/eye-backup/restore-health.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Remove downloaded fixture and identity
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/eye-backup"
