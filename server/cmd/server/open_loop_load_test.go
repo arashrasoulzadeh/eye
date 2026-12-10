@@ -84,19 +84,33 @@ func openLoopWait(ctx context.Context, delay time.Duration) error {
 	select {case <-ctx.Done():return ctx.Err();case <-timer.C:return ctx.Err()}
 }
 
-func openLoopLookupWithBackoff(ctx context.Context, post func()(int,http.Header,error), wait func(context.Context,time.Duration)error) error {
-	// Bound reconciliation requests independently of the offered load.
-	if err:=wait(ctx,25*time.Millisecond);err!=nil{return err}
+type openLoopReceiptStats struct { requests, throttled int }
+
+func (s *openLoopReceiptStats) add(other openLoopReceiptStats) {
+	s.requests += other.requests
+	s.throttled += other.throttled
+}
+
+func openLoopRequestAmplification(initial, retries int, receipts openLoopReceiptStats) float64 {
+	if initial == 0 { return 0 }
+	return float64(initial+retries+receipts.requests)/float64(initial)
+}
+
+func openLoopLookupWithBackoff(ctx context.Context, post func()(int,http.Header,error), wait func(context.Context,time.Duration)error) (openLoopReceiptStats,error) {
+	var stats openLoopReceiptStats
+	if err:=wait(ctx,25*time.Millisecond);err!=nil{return stats,err}
 	for attempt:=0;attempt<3;attempt++{
-		if err:=ctx.Err();err!=nil{return err}
+		if err:=ctx.Err();err!=nil{return stats,err}
+		stats.requests++
 		status,headers,err:=post()
-		if err!=nil{return err}
-		if status>=200&&status<300{return nil}
-		if status!=http.StatusTooManyRequests||attempt==2{return fmt.Errorf("receipt reconciliation status=%d",status)}
+		if status==http.StatusTooManyRequests{stats.throttled++}
+		if err!=nil{return stats,err}
+		if status>=200&&status<300{return stats,nil}
+		if status!=http.StatusTooManyRequests||attempt==2{return stats,fmt.Errorf("receipt reconciliation status=%d",status)}
 		delay:=max(time.Second,time.Until(openLoopRetryAfter(headers.Get("Retry-After"),time.Now())))
-		if err:=wait(ctx,delay);err!=nil{return err}
+		if err:=wait(ctx,delay);err!=nil{return stats,err}
 	}
-	return fmt.Errorf("receipt reconciliation exhausted")
+	return stats,fmt.Errorf("receipt reconciliation exhausted")
 }
 
 func TestPostgresOpenLoopAPI(t *testing.T) {
@@ -176,7 +190,7 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 		a.retryAfter=openLoopRetryAfter(headers.Get("Retry-After"),time.Now())
 		return a
 	}
-	lookup:=func(a openLoopAttempt)map[string]bool{
+	lookup:=func(a openLoopAttempt, stats *openLoopReceiptStats)map[string]bool{
 		t.Helper()
 		items:=make([]map[string]string,len(a.events));requested:=map[string]bool{}
 		for i,e:=range a.events{items[i]=map[string]string{"session_id":e.SessionID,"event_id":e.EventID};requested[e.EventID]=true}
@@ -184,9 +198,10 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 		// Reconciliation is outside the offered-load phase. Pace it below
 		// the server's default 50-request/s receipt bucket; honor 429
 		// explicitly rather than mistaking throttling for missing receipts.
-		lookupErr:=openLoopLookupWithBackoff(ctx,func()(int,http.Header,error){
+		cost,lookupErr:=openLoopLookupWithBackoff(ctx,func()(int,http.Header,error){
 			return post("POST","/ingest/receipts","x-api-key",scopes[a.batch.tenant].key,map[string]any{"events":items},&body)
 		},openLoopWait)
+		stats.add(cost)
 		if lookupErr!=nil{t.Fatal(lookupErr)}
 		if body.IDs==nil{t.Fatal("missing receipt array")}
 		confirmed:=map[string]bool{}
@@ -257,11 +272,12 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	waitEmpty()
 	firstDrained:=time.Now()
 	initial:=map[string]bool{}
+	var initialReceiptStats,finalReceiptStats openLoopReceiptStats
 	type retryWork struct{batch openLoopBatch;events []openLoopEvent}
 	retries:=make([]retryWork,0)
 	var retryEvents,retryDeferred int
 	for _,a:=range attempts{
-		confirmed:=lookup(a)
+		confirmed:=lookup(a,&initialReceiptStats)
 		if a.status==200&&a.err==nil&&len(confirmed)<a.accepted{t.Fatal("reported admission missing receipt")}
 		for id:=range confirmed{initial[id]=true}
 		var pending []openLoopEvent
@@ -283,7 +299,7 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	peak:=<-samples
 	final:=map[string]bool{}
 	perTenant:=make([]int64,producers)
-	for _,a:=range attempts{for id:=range lookup(a){final[id]=true;perTenant[a.batch.tenant]++}}
+	for _,a:=range attempts{for id:=range lookup(a,&finalReceiptStats){final[id]=true;perTenant[a.batch.tenant]++}}
 	for id:=range initial{if !final[id]{t.Fatal("confirmed receipt disappeared")}}
 	if len(final)==0{t.Fatal("no events confirmed")}
 	// Independent database oracle: exact event and receipt sets, session
@@ -323,6 +339,12 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 		sort.Slice(values,func(i,j int)bool{return values[i]<values[j]})
 		return float64(values[(p*len(values)+99)/100-1])/float64(time.Millisecond)
 	}
+	allReceiptStats:=initialReceiptStats
+	allReceiptStats.add(finalReceiptStats)
+	t.Logf("OPEN_LOOP_REQUEST_COST initial_ingest_requests=%d retry_ingest_requests=%d initial_receipt_requests=%d final_receipt_requests=%d receipt_throttled=%d ingest_request_amplification=%.4f total_request_amplification=%.4f",
+		len(attempts),len(retries),initialReceiptStats.requests,finalReceiptStats.requests,allReceiptStats.throttled,
+		openLoopRequestAmplification(len(attempts),len(retries),openLoopReceiptStats{}),
+		openLoopRequestAmplification(len(attempts),len(retries),allReceiptStats))
 	offered:=pacing.offered*batchSize
 	attempted:=len(attempts)*batchSize
 	t.Logf("OPEN_LOOP_LOAD nominal_offered_eps=%d route=/ingest/stream offered=%d attempted=%d client_dropped=%d offer_seconds=%.3f producer_max_lag_ms=%.3f initial_request_seconds=%.3f initial_drain_seconds=%.3f initial_reported_accepted=%d initial_confirmed=%d initial_sampled=%d initial_reported_rejected=%d transient_http=%d transport_or_response_errors=%d retry_requests=%d retry_events=%d retry_deferred=%d retry_errors=%d final_confirmed=%d unconfirmed_attempted=%d total_not_confirmed=%d initial_confirmed_eps=%.2f total_seconds=%.3f completed_eps=%.2f http_p50_ms=%.3f http_p95_ms=%.3f http_p99_ms=%.3f scheduled_p95_ms=%.3f sampled_peak_pending=%d sampled_oldest_pending_ms=%d db_commits_delta=%d db_rollbacks_delta=%d db_blocks_read_delta=%d db_blocks_hit_delta=%d db_temp_bytes_delta=%d db_deadlocks_delta=%d per_tenant=%v",
