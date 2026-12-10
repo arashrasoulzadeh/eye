@@ -155,6 +155,36 @@ class ScheduledExportTest(unittest.TestCase):
                 server.shutdown()
                 thread.join()
 
+    def test_endpoint_rejects_empty_delimiters_and_normalized_controls(self):
+        for endpoint in (
+            "https://eye.example?", "https://eye.example#",
+            "https://eye.example/base?", "https://eye.example/base#",
+            " https://eye.example", "https://eye.example/space path",
+            "https://eye.example/\tbase", "https://eye.example/\nbase",
+            "https://eye.example/\rbase", "https://eye.example/\x00base",
+            "https://eye.example/\x7fbase", "https://eye.example\\base",
+        ):
+            with self.subTest(endpoint=repr(endpoint)):
+                with self.assertRaises(export.ExportError):
+                    export.export_url(endpoint, "tenant-a", "", START, END, 1)
+        self.assertTrue(export.export_url("https://eye.example/base/", "tenant-a", "", START, END, 1)
+                        .startswith("https://eye.example/base/export/events?"))
+        self.assertTrue(export.export_url("https://eye.example/base%20path", "tenant-a", "", START, END, 1)
+                        .startswith("https://eye.example/base%20path/export/events?"))
+
+    def test_invalid_key_cannot_reuse_existing_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = dict(endpoint="https://eye.example", key="fixture", tenant="tenant-a",
+                        event="", day=DAY, today=TODAY, directory=Path(tmp),
+                        format="json", limit=1, retention_days=7)
+            with patch.object(export, "fetch_rows", return_value=[ROW]) as fetch:
+                original = export.run_export(**args)
+                for key in ("", "bad\rkey", "bad\nkey"):
+                    with self.assertRaises(export.ExportError):
+                        export.run_export(**dict(args, key=key))
+                self.assertEqual(fetch.call_count, 1)
+                self.assertEqual(json.loads(original.read_text()), [ROW])
+
     def test_endpoint_validation(self):
         for endpoint in ("http://eye.example","https://user:pass@eye.example","https://eye.example?x=1","file:///etc/passwd"):
             with self.assertRaises(export.ExportError):
