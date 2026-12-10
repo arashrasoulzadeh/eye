@@ -39,3 +39,36 @@ it("binds late-configured collectors before cache reuse or admission", async () 
   expect(store.get("custom")).toBe("unverified-custom");
   expect(send).toHaveBeenCalledTimes(4);
 });
+
+it.each([true, false])("keeps opted-out sessions in memory with configured endpoint=%s", async (configured) => {
+  const endpoint = "https://eye.test";
+  const getItem = vi.fn(() => "previous-persistent-session");
+  const setItem = vi.fn();
+  const removeItem = vi.fn();
+  vi.stubGlobal("localStorage", { getItem, setItem, removeItem });
+  const send = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ID: "first" }))
+    .mockResolvedValueOnce(Response.json({ ID: "second" }))
+    .mockResolvedValueOnce(Response.json({ ID: "third" }))
+    .mockResolvedValueOnce(Response.json({ accepted: 1 }));
+  vi.stubGlobal("fetch", send);
+  const makeClient = () => new EyeClient({
+    tenantId: "t", endpoint: configured ? endpoint : undefined, apiKey: "k",
+    persistSession: false, batchSize: 0, flushIntervalMs: 0,
+  });
+  const first = makeClient();
+  expect(first.getSessionId()).toBeNull();
+  expect(await first.ensureSession(endpoint, "k")).toBe("first");
+  expect(await first.ensureSession(endpoint, "k")).toBe("first");
+  expect(await first.ensureSession(endpoint, "k", { forceNew: true })).toBe("second");
+  const next = makeClient();
+  expect(next.getSessionId()).toBeNull();
+  expect(await next.ensureSession(endpoint, "k")).toBe("third");
+  next.track("event");
+  await next.flush();
+  expect(JSON.parse(send.mock.calls[3][1].body).events[0].session_id).toBe("third");
+  expect(send).toHaveBeenCalledTimes(4);
+  expect(getItem).not.toHaveBeenCalled();
+  expect(setItem).not.toHaveBeenCalled();
+  expect(removeItem).not.toHaveBeenCalled();
+});

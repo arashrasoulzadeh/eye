@@ -27,6 +27,8 @@ export type EyeClientOptions = {
   /** Admission attempts per receipt-aware chunk; default 1, clamped to 1–5. */
   receiptMaxAttempts?: number;
   storageKey?: string;
+  /** Set false to keep session identifiers in memory only, without accessing localStorage. Default true. */
+  persistSession?: boolean;
   /** Set false to omit client-side device metadata; server request metadata is unaffected. Default true. */
   collectDeviceInfo?: boolean;
   /** Bounded ring buffer cap; oldest events are dropped once exceeded. */
@@ -109,6 +111,7 @@ export class EyeClient {
   private tenantId: string;
   private sessionId: string | null = null;
   private readonly storageNamespace: string;
+  private readonly usePersistentSession: boolean;
   private endpoint?: string;
   private apiKey?: string;
   private timer?: ReturnType<typeof setInterval>;
@@ -123,6 +126,7 @@ export class EyeClient {
   constructor(opts: EyeClientOptions) {
     this.tenantId = opts.tenantId;
     this.storageNamespace = opts.storageKey ?? DEFAULTS.storageKey;
+    this.usePersistentSession = opts.persistSession ?? true;
     this.maxBufferSize = opts.maxBufferSize ?? DEFAULTS.maxBufferSize;
     this.batchSize = opts.batchSize ?? DEFAULTS.batchSize;
     this.flushIntervalMs = opts.flushIntervalMs ?? DEFAULTS.flushIntervalMs;
@@ -133,7 +137,7 @@ export class EyeClient {
     this.receiptAwareFlush = opts.receiptAwareFlush ?? false;
     const attempts = opts.receiptMaxAttempts ?? 1;
     this.receiptMaxAttempts = Number.isFinite(attempts) ? Math.min(5, Math.max(1, Math.trunc(attempts))) : 1;
-    this.sessionId = this.endpoint ? readSession(this.sessionStorageKey(this.endpoint)) : null;
+    this.sessionId = this.endpoint && this.usePersistentSession ? readSession(this.sessionStorageKey(this.endpoint)) : null;
     if (this.debug) console.info("[eye] client created", { tenantId: this.tenantId, sessionId: this.sessionId });
 
     if (this.flushIntervalMs > 0 && typeof setInterval !== "undefined") {
@@ -172,12 +176,12 @@ export class EyeClient {
     }
     if (!this.endpoint) {
       this.endpoint = endpoint;
-      this.sessionId = readSession(this.sessionStorageKey(endpoint));
+      this.sessionId = this.usePersistentSession ? readSession(this.sessionStorageKey(endpoint)) : null;
     }
     this.apiKey ??= apiKey;
     if (opts?.forceNew) {
       this.sessionId = null;
-      persistSession(this.sessionStorageKey(endpoint), null);
+      if (this.usePersistentSession) persistSession(this.sessionStorageKey(endpoint), null);
     }
     if (this.sessionId) return this.sessionId;
     const promise = this.createSession(endpoint, apiKey);
@@ -215,7 +219,7 @@ export class EyeClient {
       throw new Error("[eye] session creation returned no id");
     }
     this.sessionId = sessionId;
-    persistSession(this.sessionStorageKey(endpoint), sessionId);
+    if (this.usePersistentSession) persistSession(this.sessionStorageKey(endpoint), sessionId);
     if (this.debug) console.info("[eye] session established", this.sessionId);
     return this.sessionId!;
   }

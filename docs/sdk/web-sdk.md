@@ -73,6 +73,7 @@ new EyeClient(options: EyeClientOptions)
 | `endpoint` | string | undefined | API base URL (required for flush) |
 | `apiKey` | string | undefined | Tenant API key (required for flush) |
 | `storageKey` | string | 'eye_session_id' | Session cache namespace, scoped by tenant and endpoint |
+| `persistSession` | boolean | true | Set false for memory-only session identifiers |
 | `maxBufferSize` | number | 1000 | Ring buffer capacity |
 | `batchSize` | number | 20 | Auto-flush when buffer reaches this |
 | `flushIntervalMs` | number | 5000 | Auto-flush interval (0 = disabled) |
@@ -81,7 +82,7 @@ new EyeClient(options: EyeClientOptions)
 ### Methods
 
 #### `ensureSession(endpoint, apiKey, { forceNew }?)`
-Creates or reuses a session via `POST /sessions`. Persists session ID in localStorage.
+Creates or reuses a session via `POST /sessions`. Persists the session ID in localStorage unless `persistSession` is false.
 
 ```typescript
 await eye.ensureSession('https://api.example.com', 'tenant-api-key');  // uses constructor endpoint/apiKey
@@ -251,3 +252,5 @@ Automatically collected page, referrer, link, error-source and video URLs now re
 Browser session caching is always scoped to the tenant and exact collector endpoint. When the endpoint is omitted from the constructor, the first `ensureSession` binds it (and supplies the default API key if none was configured). Custom `storageKey` values are now scoped namespaces; old unscoped entries are neither reused nor deleted. Existing scoped default entries remain readable. Create a new client to change collector endpoints.
 
 Automatic page views, clicks and JavaScript errors omit raw page titles, click text and error/rejection messages by default. To explicitly collect these dimensions, use `autoTrack: { pageTitle: true, clickText: true, errorMessage: true }` with the corresponding pageView, clicks and jsErrors categories enabled. Event names and counts are retained, but dashboards using title, text or message dimensions may change. URL paths, DOM IDs/classes and manually supplied identity traits can still contain sensitive information. Previously collected data is not erased.
+
+For memory-only session identifiers, set `persistSession: false` in `new EyeClient(...)` or `Eye.init(...)`. The client reuses its in-memory ID until a forced new session or a new client instance, and does not read, write or remove localStorage entries. Default persistence remains enabled. This does not erase previously stored identifiers, disable automatic tracking, prevent server-side session creation or affect the explicit durable IndexedDB client. Configure those separately as needed.
