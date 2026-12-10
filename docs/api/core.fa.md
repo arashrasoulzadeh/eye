@@ -16,7 +16,7 @@ POST /ingest یا /ingest/stream با کلید مستأجر و آرایه events
 
 ## پرس‌وجو
 
-GET /query با احراز هویت مدیر. پارامترهای tenant_id، session_id، event_name، dims_contains، sort، from_ts، to_ts، limit، offset و cursor. پیش‌فرض limit برابر ۱۰۰ است. page=true پاسخ items، total، limit، offset می‌دهد؛ در غیر این صورت آرایه و در صورت وجود هدر X-Next-Cursor.
+GET /query با احراز هویت مدیر. پارامترهای tenant_id، session_id، event_name، dims_contains، sort، from_ts، to_ts، limit، offset و cursor. پیش‌فرض limit برابر ۱۰۰ است. page=true پاسخ items، total، limit، offset می‌دهد؛ در غیر این صورت آرایه و در صورت وجود هدر X-Next-Cursor. پرچم‌های اختیاری `fresh` و `page` فقط یک مقدار `true` یا `false` می‌پذیرند؛ مقدار نامعتبر یا تکراری خطای ۴۰۰ می‌دهد. همهٔ پاسخ‌های handler پرس‌وجو هدر `Cache-Control: no-store` دارند؛ کش داخلی سرور فقط در خواندن تازه یا جست‌وجوی متن کنار گذاشته می‌شود.
 
 ## SQL
 
