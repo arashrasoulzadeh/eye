@@ -291,7 +291,7 @@ type AuditLog struct {
 
 ### Supported data protection model
 
-The current architecture uses **server-readable analytics**, not end-to-end encryption against the service operator. This resolves the implementation baseline described by the conflicting historical goals in [PLAN.md](../../PLAN.md), without claiming that the original client-only encryption proposal was implemented. Payload and dimension JSON are readable by the trusted processing service, including schema validation, segmentation, search, aggregation, intelligence and export. Encrypting those fields so that the server cannot decrypt them would break these contracts. Do not silently add an incompatible wire format or describe TLS as end-to-end payload encryption.
+The current architecture uses **server-readable analytics**, not end-to-end encryption against the service operator. This resolves the implementation baseline described by the conflicting historical goals in [PLAN.md](https://github.com/arashrasoulzadeh/eye/blob/main/PLAN.md), without claiming that the original client-only encryption proposal was implemented. Payload and dimension JSON are readable by the trusted processing service, including schema validation, segmentation, search, aggregation, intelligence and export. Encrypting those fields so that the server cannot decrypt them would break these contracts. Do not silently add an incompatible wire format or describe TLS as end-to-end payload encryption.
 
 | Boundary or threat | Required protection and remaining limitation |
 |---|---|
