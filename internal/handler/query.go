@@ -104,14 +104,14 @@ func (h *QueryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := filter(r.Context(), f, limit, offset)
 	if err != nil {
-		if f.SearchText != "" { http.Error(w, "event search unavailable", http.StatusServiceUnavailable) } else { http.Error(w, err.Error(), http.StatusInternalServerError) }
+		if f.SearchText != "" { http.Error(w, "event search unavailable", http.StatusServiceUnavailable) } else { http.Error(w, "event query unavailable", http.StatusInternalServerError) }
 		return
 	}
 	list = attachEventTags(r.Context(), h.Intelligence, list)
 	if q.Get("page") == "true" {
 		total, countErr := h.Svc.CountContext(r.Context(), f)
 		if countErr != nil {
-			if f.SearchText != "" { http.Error(w, "event search unavailable", http.StatusServiceUnavailable) } else { http.Error(w, countErr.Error(), http.StatusInternalServerError) }
+			if f.SearchText != "" { http.Error(w, "event search unavailable", http.StatusServiceUnavailable) } else { http.Error(w, "event query unavailable", http.StatusInternalServerError) }
 			return
 		}
 		json.NewEncoder(w).Encode(map[string]any{"items": list, "total": total, "limit": limit, "offset": offset})
