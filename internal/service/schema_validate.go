@@ -1,6 +1,8 @@
 package service
 
 import (
+	"bytes"
+	"io"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -150,11 +152,47 @@ func validateVersionedPayload(payload map[string]any, definition string) ([]stri
 	return validateVersionedValue(payload, def, ""), nil
 }
 
+// strictSchemaObject preserves the distinction between unique and repeated
+// decoded member names, which unmarshalling directly into a map loses.
+func strictSchemaObject(raw json.RawMessage) (map[string]json.RawMessage, error) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	token, err := decoder.Token()
+	if err != nil || token != json.Delim('{') {
+		return nil, fmt.Errorf("schema must be an object")
+	}
+	fields := make(map[string]json.RawMessage)
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, ok := token.(string)
+		if !ok {
+			return nil, fmt.Errorf("invalid schema member")
+		}
+		if _, exists := fields[key]; exists {
+			return nil, fmt.Errorf("duplicate schema member")
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return nil, err
+		}
+		fields[key] = value
+	}
+	if token, err := decoder.Token(); err != nil || token != json.Delim('}') {
+		return nil, fmt.Errorf("invalid schema object")
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return nil, fmt.Errorf("unexpected trailing schema data")
+	}
+	return fields, nil
+}
+
 func parseVersionedSchema(raw json.RawMessage) (jsonSchema, error) {
-	var fields map[string]json.RawMessage
 	var def jsonSchema
-	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
-		return def, fmt.Errorf("schema must be an object")
+	fields, err := strictSchemaObject(raw)
+	if err != nil {
+		return def, err
 	}
 	for key, value := range fields {
 		switch key {
@@ -165,9 +203,9 @@ func parseVersionedSchema(raw json.RawMessage) (jsonSchema, error) {
 			default: return def, fmt.Errorf("unsupported schema type")
 			}
 		case "properties":
-			var properties map[string]json.RawMessage
-			if err := json.Unmarshal(value, &properties); err != nil || properties == nil {
-				return def, fmt.Errorf("properties must be an object")
+			properties, err := strictSchemaObject(value)
+			if err != nil {
+				return def, fmt.Errorf("invalid properties object: %w", err)
 			}
 			def.Properties = make(map[string]jsonSchema, len(properties))
 			for name, child := range properties {
@@ -176,8 +214,18 @@ func parseVersionedSchema(raw json.RawMessage) (jsonSchema, error) {
 				def.Properties[name] = parsed
 			}
 		case "required":
-			if err := json.Unmarshal(value, &def.Required); err != nil || def.Required == nil {
+			var required []*string
+			if err := json.Unmarshal(value, &required); err != nil || required == nil {
 				return def, fmt.Errorf("required must be an array of strings")
+			}
+			def.Required = make([]string, 0, len(required))
+			seen := make(map[string]bool, len(required))
+			for _, name := range required {
+				if name == nil || seen[*name] {
+					return def, fmt.Errorf("required names must be distinct strings")
+				}
+				seen[*name] = true
+				def.Required = append(def.Required, *name)
 			}
 		default:
 			return def, fmt.Errorf("unsupported schema keyword")

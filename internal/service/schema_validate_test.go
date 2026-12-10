@@ -122,3 +122,27 @@ func TestVersionedSchemaSubset(t *testing.T) {
 	// The legacy validator retains its documented permissive behavior.
 	if !matchesPrimitiveType(float64(2.5),"integer"){t.Fatal("legacy behavior changed")}
 }
+
+func TestVersionedSchemaRejectsAmbiguousDefinitions(t *testing.T) {
+	for _, definition := range []string{
+		`{"type":"object","type":"object"}`,
+		`{"required":["x"],"required":[]}`,
+		`{"properties":{"x":{"type":"number"},"x":{"type":"string"}}}`,
+		`{"properties":{"x":{"type":"number"},"\u0078":{"type":"string"}}}`,
+		`{"properties":{"outer":{"properties":{"inner":{"type":"integer","type":"number"}}}}}`,
+		`{"required":["x","x"]}`,
+		`{"required":[null]}`,
+		`{"type":null}`,
+	} {
+		t.Run(definition, func(t *testing.T) {
+			if _, err := validateVersionedPayload(map[string]any{}, definition); err == nil {
+				t.Fatal("strict schema must reject ambiguous or invalid definition")
+			}
+		})
+	}
+	// Distinct properties and an explicitly empty property name are legal.
+	definition := `{"type":"object","properties":{"":{"type":"string"},"x":{"type":"number"}},"required":["","x"]}`
+	if errs, err := validateVersionedPayload(map[string]any{"":"ok","x":float64(1)}, definition); err != nil || len(errs) != 0 {
+		t.Fatalf("valid definition rejected: %v %v", err, errs)
+	}
+}
