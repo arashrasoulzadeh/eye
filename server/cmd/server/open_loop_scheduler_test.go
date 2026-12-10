@@ -27,12 +27,12 @@ func TestOpenLoopSchedulerCancelsBeforeOffering(t *testing.T) {
 func TestOpenLoopSchedulerReceiptBackoff(t *testing.T) {
 	var waits []time.Duration
 	calls:=0
-	err:=openLoopLookupWithBackoff(context.Background(),func()(int,http.Header,error){
+	stats,err:=openLoopLookupWithBackoff(context.Background(),func()(int,http.Header,error){
 		calls++
 		if calls==1{return 429,http.Header{"Retry-After":[]string{"2"}},nil}
 		return 200,nil,nil
 	},func(_ context.Context,d time.Duration)error{waits=append(waits,d);return nil})
-	if err!=nil||calls!=2||len(waits)!=2||waits[0]!=25*time.Millisecond||waits[1]<1900*time.Millisecond{t.Fatalf("receipt backoff calls=%d waits=%v err=%v",calls,waits,err)}
+	if err!=nil||stats.requests!=2||stats.throttled!=1||calls!=2||len(waits)!=2||waits[0]!=25*time.Millisecond||waits[1]<1900*time.Millisecond{t.Fatalf("receipt backoff calls=%d waits=%v err=%v",calls,waits,err)}
 }
 
 func TestOpenLoopSchedulerReceiptBackoffBounded(t *testing.T) {
@@ -40,11 +40,30 @@ func TestOpenLoopSchedulerReceiptBackoffBounded(t *testing.T) {
 	err:=openLoopLookupWithBackoff(context.Background(),func()(int,http.Header,error){
 		calls++;return 429,nil,nil
 	},func(context.Context,time.Duration)error{return nil})
-	if err==nil||calls!=3{t.Fatalf("receipt limit calls=%d err=%v",calls,err)}
+	if err==nil||stats.requests!=3||stats.throttled!=3||calls!=3{t.Fatalf("receipt limit calls=%d err=%v",calls,err)}
 	ctx,cancel:=context.WithCancel(context.Background());cancel()
 	calls=0
-	err=openLoopLookupWithBackoff(ctx,func()(int,http.Header,error){
+	stats,err=openLoopLookupWithBackoff(ctx,func()(int,http.Header,error){
 		calls++;return 200,nil,nil
 	},openLoopWait)
-	if err==nil||calls!=0{t.Fatalf("receipt cancellation calls=%d err=%v",calls,err)}
+	if err==nil||stats.requests!=0||stats.throttled!=0||calls!=0{t.Fatalf("receipt cancellation calls=%d err=%v",calls,err)}
+}
+
+func TestOpenLoopSchedulerReceiptCostCountsTerminalFailure(t *testing.T) {
+	stats, err := openLoopLookupWithBackoff(context.Background(), func() (int, http.Header, error) {
+		return 503, nil, nil
+	}, func(context.Context, time.Duration) error { return nil })
+	if err == nil || stats.requests != 1 || stats.throttled != 0 {
+		t.Fatalf("receipt cost: %+v error=%v", stats, err)
+	}
+}
+
+func TestOpenLoopSchedulerRequestAmplification(t *testing.T) {
+	stats := openLoopReceiptStats{requests: 8, throttled: 2}
+	if got := openLoopRequestAmplification(4, 2, stats); got != 3.5 {
+		t.Fatalf("request amplification=%v, want 3.5", got)
+	}
+	if got := openLoopRequestAmplification(4, 0, openLoopReceiptStats{}); got != 1 {
+		t.Fatalf("no retry amplification=%v, want 1", got)
+	}
 }
