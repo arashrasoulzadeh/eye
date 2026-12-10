@@ -80,6 +80,7 @@ jobs:
           curl -fsS http://127.0.0.1:18082/readyz | jq -e '.status == "ready"' >/dev/null
           go test ./server/cmd/server -run '^TestPostgresOpenLoopAPI$' -v -count=1 -timeout=3m | tee postgres-open-loop.txt
           grep 'OPEN_LOOP_LOAD nominal_offered_eps=' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
+          grep 'OPEN_LOOP_REQUEST_COST initial_ingest_requests=' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
