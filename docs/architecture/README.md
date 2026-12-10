@@ -289,9 +289,22 @@ type AuditLog struct {
 
 ## Security
 
-- Admin key never exposed to browser (tenant keys only)
-- `TenantOrAdminAuth` for session creation (public SDK access)
-- `AdminAuth` for all other admin endpoints
-- Audit middleware inside auth (unauthed requests not logged)
-- Single shared admin key (no per-user identity)
-- SQL injection prevented via GORM parameterized queries
+### Supported data protection model
+
+The current architecture uses **server-readable analytics**, not end-to-end encryption against the service operator. This resolves the implementation baseline described by the conflicting historical goals in [PLAN.md](https://github.com/arashrasoulzadeh/eye/blob/main/PLAN.md), without claiming that the original client-only encryption proposal was implemented. Payload and dimension JSON are readable by the trusted processing service, including schema validation, segmentation, search, aggregation, intelligence and export. Encrypting those fields so that the server cannot decrypt them would break these contracts. Do not silently add an incompatible wire format or describe TLS as end-to-end payload encryption.
+
+| Boundary or threat | Required protection and remaining limitation |
+|---|---|
+| Untrusted network, including public clients and collector links | Use authenticated TLS with certificate verification on every untrusted HTTP/gRPC link; protect internal service and database traffic too. Configure and verify ingress and database TLS at deployment. A referenced Helm TLS Secret does not prove enforcement. |
+| Another tenant or untrusted SDK | Tenant ingest keys are not general read credentials. Verify tenant scope and session ownership; use scoped administrative access and PostgreSQL RLS with the documented runtime roles. Privileged shared admin credentials remain highly sensitive. |
+| Compromised application process, database owner, privileged operator | These are inside the confidentiality trust boundary. Server-readable data is exposed to a sufficiently privileged compromise. RLS and disk encryption do not defend against an authorized plaintext read. Limit privileges and access, monitor changes, and use isolated credentials. |
+| Lost disk, backup or exported file | Require deployment-managed encryption at rest for database volumes, snapshots and other sensitive stores. Production backup publication uses age encryption with independent key custody; scheduled local exports are private files, not application-encrypted archives. Verify warehouse and export destination protections separately. |
+| Sensitive identifiers or excessive collection | Minimize collection at source; configure `PII_FIELDS`, `PII_DETECTION` and the three `SESSION_DISABLE_*` switches. Defaults retain legacy behavior. Key-name redaction is not anonymization and cannot detect arbitrary sensitive values. |
+| Erasure and restoration | Use the supported deletion workflows and durable cache invalidation; verify pending rows, receipts, derived state and external copies. Historical backups and exported files require separate lifecycle and restore-time reconciliation. No per-user cryptographic key shredding is implemented. |
+
+### Deployment and change control
+
+- Follow [deployment](../operations/deployment.md) and [configuration](../operations/configuration.md) for role separation, credential provisioning, transport security and redaction controls. Use the existing encrypted backup workflow and isolated restore drills; do not infer production compliance from fixture tests.
+- Browser SDKs receive tenant ingestion keys; administrative credentials stay in trusted server-side code. Admin session roles and authenticated gRPC reads supplement the shared administrative key. Rotate credentials under the documented compatibility constraints, and review infrastructure logs and exported artifacts for sensitive data.
+- Before claiming protection against the service operator, define a separate approved data class or protocol with an explicit query capability matrix, client key custody, rotation/revocation, loss recovery, deletion semantics, SDK compatibility, migration/rollback and independent security review. No such protocol or production deployment verification is part of this decision.
+- The operator must verify TLS, access boundaries, storage encryption, recovery and retention in the actual deployment. This baseline does not certify GDPR compliance or complete the remaining production security work.
