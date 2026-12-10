@@ -2,6 +2,10 @@
 
 > Historical design intent, not the current implementation checklist. See [todo.md](todo.md) for all remaining work and proposed enhancements. Where this plan contains conflicting or superseded goals, resolve them explicitly before implementation.
 
+## Current security baseline
+
+The supported implementation is server-readable analytics with deployment-managed transport and storage encryption, as documented in [Architecture — Security](docs/architecture/README.md#security) and its [Persian counterpart](docs/architecture/README.fa.md). The historical client-only encryption and per-user key-shredding proposals below are not current implementation commitments. A distinct encrypted-data protocol requires separate approval, a compatible query contract and security review. This decision does not certify production configuration or resolve the remaining operational privacy and security tasks.
+
 ## Goal
 Multiplatform, E2E-encrypted, live, high-throughput (>100k events/s) analytics with segmentation, low/zero memory footprint, API-only (no UI) for now.
 
