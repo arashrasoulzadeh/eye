@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 
@@ -18,12 +19,18 @@ type SchemasHandler struct {
 }
 
 func (h *SchemasHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	path := strings.TrimPrefix(r.URL.Path, "/schemas")
 	path = strings.Trim(path, "/")
 
 	if r.Method == http.MethodPost && strings.HasSuffix(path, "/validate") {
 		schemaID := strings.TrimSuffix(path, "/validate")
-		mode := r.URL.Query().Get("mode")
+		q, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil || len(q["mode"]) > 1 {
+			http.Error(w, "invalid preview parameters", http.StatusBadRequest)
+			return
+		}
+		mode := q.Get("mode")
 		if mode != "" && mode != "reject_versioned" {
 			http.Error(w, "unsupported preview mode", http.StatusBadRequest)
 			return
@@ -34,7 +41,7 @@ func (h *SchemasHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		decoder := json.NewDecoder(r.Body)
 		if mode == "reject_versioned" { decoder.UseNumber() }
-		err := decoder.Decode(&b)
+		err = decoder.Decode(&b)
 		if err == nil {
 			var trailing any
 			if nextErr := decoder.Decode(&trailing); nextErr != io.EOF {
@@ -77,13 +84,24 @@ func (h *SchemasHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case http.MethodGet:
-		tenantID := r.URL.Query().Get("tenant_id")
-		list, err := h.Svc.ListSchemas(tenantID)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+		q, parseErr := url.ParseQuery(r.URL.RawQuery)
+		if parseErr != nil {
+			http.Error(w, "invalid schema list parameters", http.StatusBadRequest)
 			return
 		}
-		filter := strings.ToLower(r.URL.Query().Get("filter"))
+		for _, key := range []string{"tenant_id", "filter", "dir", "page", "limit", "offset"} {
+			if len(q[key]) > 1 {
+				http.Error(w, "ambiguous schema list parameter", http.StatusBadRequest)
+				return
+			}
+		}
+		tenantID := q.Get("tenant_id")
+		list, err := h.Svc.ListSchemas(tenantID)
+		if err != nil {
+			http.Error(w, "schema list unavailable", http.StatusInternalServerError)
+			return
+		}
+		filter := strings.ToLower(q.Get("filter"))
 		if filter != "" {
 			filtered := list[:0]
 			for _, item := range list {
@@ -94,12 +112,12 @@ func (h *SchemasHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			list = filtered
 		}
 		sort.SliceStable(list, func(i, j int) bool {
-			if r.URL.Query().Get("dir") == "asc" {
+			if q.Get("dir") == "asc" {
 				return list[i].Version < list[j].Version
 			}
 			return list[i].Version > list[j].Version
 		})
-		if r.URL.Query().Get("page") == "true" {
+		if q.Get("page") == "true" {
 			total := len(list)
 			limit := queryInt(r, "limit", 10)
 			offset := queryInt(r, "offset", 0)
@@ -109,25 +127,40 @@ func (h *SchemasHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if offset < 0 {
 				offset = 0
 			}
-			end := offset + limit
 			if offset > total {
 				offset = total
 			}
-			if end > total {
-				end = total
+			// Clamp the offset before addition to avoid integer overflow.
+			end := total
+			if limit < total-offset {
+				end = offset + limit
 			}
 			json.NewEncoder(w).Encode(map[string]any{"items": list[offset:end], "total": total, "limit": limit, "offset": offset})
 			return
 		}
 		json.NewEncoder(w).Encode(list)
 	case http.MethodPost:
-		var b struct {
+		var b *struct {
 			TenantID   string `json:"tenant_id"`
 			Name       string `json:"name"`
 			Definition string `json:"definition"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxIngestRequestBytes))
+		err := decoder.Decode(&b)
+		if err == nil {
+			var trailing any
+			if nextErr := decoder.Decode(&trailing); nextErr != io.EOF {
+				err = nextErr
+				if err == nil { err = errors.New("multiple JSON values") }
+			}
+		}
+		if err != nil || b == nil {
+			var oversized *http.MaxBytesError
+			if errors.As(err, &oversized) {
+				http.Error(w, "schema registration body too large", http.StatusRequestEntityTooLarge)
+			} else {
+				http.Error(w, "invalid schema registration JSON", http.StatusBadRequest)
+			}
 			return
 		}
 		s, err := h.Svc.RegisterSchema(b.TenantID, b.Name, b.Definition)

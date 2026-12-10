@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"strconv"
 	"testing"
 
 	"github.com/arashrasoulzadeh/eye/internal/handler"
@@ -44,4 +45,70 @@ func TestStrictSchemaPreviewMatchesAdmissionPayloadPolicy(t *testing.T) {
 	if w.Code!=400{t.Fatalf("unsupported schema status=%d",w.Code)}
 	var count int64
 	if err:=repo.DB.Model(&model.Event{}).Count(&count).Error;err!=nil||count!=0{t.Fatal("preview persisted events")}
+}
+
+func TestSchemaRequestBoundaries(t *testing.T) {
+	repo := newTierTestRepo(t)
+	svc := &service.AdminService{Repo: repo}
+	tenant, err := svc.CreateTenant("schema-boundaries", "fixture-key")
+	if err != nil { t.Fatal(err) }
+	h := &handler.SchemasHandler{Svc: svc}
+	call := func(method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+		if w.Header().Get("Cache-Control") != "no-store" {
+			t.Error("schema handler response must not be cached")
+		}
+		return w
+	}
+	bodyBytes, err := json.Marshal(map[string]string{
+		"tenant_id": tenant.ID, "name": "click", "definition": `{"type":"object"}`,
+	})
+	if err != nil { t.Fatal(err) }
+	body := string(bodyBytes)
+	for _, tc := range []struct{body string; status int}{
+		{body+" {}", 400}, {body+" trailing", 400},
+		{body+strings.Repeat(" ", 4<<20), 413},
+		{"null", 400},
+	} {
+		if w := call(http.MethodPost, "/schemas", tc.body); w.Code != tc.status {
+			t.Errorf("registration length=%d status=%d want=%d", len(tc.body), w.Code, tc.status)
+		}
+	}
+	var count int64
+	if err := repo.DB.Model(&model.Schema{}).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("invalid requests created %d schemas: %v", count, err)
+	}
+	for i := 0; i < 3; i++ {
+		if w := call(http.MethodPost, "/schemas", body+" "); w.Code != 200 {
+			t.Fatalf("valid registration status=%d", w.Code)
+		}
+	}
+	scope := "/schemas?tenant_id="+tenant.ID
+	maxInt := strconv.Itoa(int(^uint(0)>>1))
+	for _, tc := range []struct{query string; expected int}{
+		{"&page=true&offset=1&limit="+maxInt, 2},
+		{"&page=true&offset="+maxInt+"&limit="+maxInt, 0},
+		{"&page=true&offset=1&limit=1", 1},
+	} {
+		w := call(http.MethodGet, scope+tc.query, "")
+		var page struct { Items []model.Schema; Total int }
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &page) != nil ||
+			page.Total != 3 || len(page.Items) != tc.expected {
+			t.Fatalf("invalid page for %s: %d", tc.query, w.Code)
+		}
+	}
+	for _, query := range []string{"&tenant_id=other", "&filter=%zz", "&page=true&page=false"} {
+		if w := call(http.MethodGet, scope+query, ""); w.Code != 400 {
+			t.Errorf("ambiguous list query status=%d", w.Code)
+		}
+	}
+	rows, err := svc.ListSchemas(tenant.ID)
+	if err != nil || len(rows) == 0 { t.Fatal("missing schema fixture") }
+	for _, query := range []string{"?mode=reject_versioned&mode=", "?mode=%zz"} {
+		if w := call(http.MethodPost, "/schemas/"+rows[0].ID+"/validate"+query, `{"payload":{}}`); w.Code != 400 {
+			t.Errorf("ambiguous preview status=%d", w.Code)
+		}
+	}
 }
