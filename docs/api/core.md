@@ -16,7 +16,7 @@ On the API server, append `?sampling_details=1` to either ingestion route to req
 
 ## Query
 
-GET /query uses admin authentication. Parameters: tenant_id, session_id, event_name, dims_contains, sort, from_ts, to_ts, limit, offset and cursor. Default limit is 100. page=true returns items, total, limit and offset; otherwise an array, with X-Next-Cursor when available.
+GET /query uses admin authentication. Parameters: tenant_id, session_id, event_name, dims_contains, sort, from_ts, to_ts, limit, offset and cursor. Default limit is 100. page=true returns items, total, limit and offset; otherwise an array, with X-Next-Cursor when available. Both `fresh` and `page` are optional single-valued flags accepting only `true` or `false`. Invalid or repeated values return HTTP 400. All query handler responses use `Cache-Control: no-store`; this does not disable the server-side result cache unless fresh history or text search is requested.
 
 ## SQL
 

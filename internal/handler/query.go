@@ -20,6 +20,7 @@ type queryCursor struct {
 }
 
 func (h *QueryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	q, parseErr := url.ParseQuery(r.URL.RawQuery)
 	if parseErr != nil {
 		http.Error(w, "invalid query parameters", http.StatusBadRequest)
@@ -27,9 +28,15 @@ func (h *QueryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Reject ambiguous or malformed filters instead of widening the read.
-	for _, key := range []string{"limit", "offset", "from_ts", "to_ts", "cursor", "tenant_id", "session_id", "event_name", "dims_contains", "sort", "search"} {
+	for _, key := range []string{"limit", "offset", "from_ts", "to_ts", "cursor", "tenant_id", "session_id", "event_name", "dims_contains", "sort", "search", "fresh", "page"} {
 		if len(q[key]) > 1 {
 			http.Error(w, "duplicate query parameter", http.StatusBadRequest)
+			return
+		}
+	}
+	for _, key := range []string{"fresh", "page"} {
+		if q.Has(key) && q.Get(key) != "true" && q.Get(key) != "false" {
+			http.Error(w, "invalid query mode", http.StatusBadRequest)
 			return
 		}
 	}
@@ -88,7 +95,6 @@ func (h *QueryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if q.Has("search") {
-		w.Header().Set("Cache-Control", "no-store")
 		if f.SearchText == "" || service.ValidateEventTextSearch(f) != nil {
 			http.Error(w, "invalid event text search scope or term", http.StatusBadRequest)
 			return
