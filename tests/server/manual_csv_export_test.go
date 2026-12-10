@@ -1,6 +1,8 @@
 package test
 
 import (
+	"context"
+	"errors"
 	"encoding/csv"
 	"encoding/json"
 	"net/http"
@@ -11,6 +13,7 @@ import (
 	"github.com/arashrasoulzadeh/eye/internal/handler"
 	"github.com/arashrasoulzadeh/eye/internal/model"
 	"github.com/arashrasoulzadeh/eye/internal/service"
+	"gorm.io/gorm"
 )
 
 func TestManualCSVExportNeutralizesFormulaCells(t *testing.T) {
@@ -29,6 +32,9 @@ func TestManualCSVExportNeutralizesFormulaCells(t *testing.T) {
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/export/events?tenant_id=t1&format="+format, nil))
 		if w.Code != http.StatusOK {
 			t.Fatalf("status=%d", w.Code)
+		}
+		if w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("raw event export must not be cached")
 		}
 		return w
 	}
@@ -49,5 +55,64 @@ func TestManualCSVExportNeutralizesFormulaCells(t *testing.T) {
 	if raw[0].SessionID != input.SessionID || raw[0].EventName != input.EventName ||
 		raw[0].Payload != input.Payload || raw[0].Dims != input.Dims || raw[0].Source != input.Source {
 		t.Fatal("JSON export must preserve original values")
+	}
+}
+
+func TestManualExportDoesNotExposePrivateDiagnostics(t *testing.T) {
+	db := newQueryTestDB(t)
+	const private = "fixture-private-database-diagnostic"
+	h := &handler.ExportHandler{Svc: &service.QueryService{
+		DB: db,
+		SetTenantContext: func(_ *gorm.DB, tenant string) error {
+			if tenant != "t1" {
+				t.Fatalf("unexpected tenant: %s", tenant)
+			}
+			return errors.New(private)
+		},
+	}}
+	for _, format := range []string{"json", "csv"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/export/events?tenant_id=t1&format="+format, nil))
+		if w.Code != http.StatusInternalServerError ||
+			strings.TrimSpace(w.Body.String()) != "event export unavailable" ||
+			w.Header().Get("Cache-Control") != "no-store" ||
+			w.Header().Get("Content-Disposition") != "" {
+			t.Fatalf("unexpected %s export failure: status=%d", format, w.Code)
+		}
+	}
+}
+
+func TestManualExportBypassesCachedEventsAndHonorsCancellation(t *testing.T) {
+	db := newQueryTestDB(t)
+	row := model.Event{EventID: "erased", TenantID: "t1", ClientTS: 42}
+	if err := db.Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	svc := &service.QueryService{DB: db}
+	h := &handler.ExportHandler{Svc: svc}
+	f := service.EventFilter{TenantID: "t1"}
+	if rows, err := svc.Filter(f, 100000, 0); err != nil || len(rows) != 1 {
+		t.Fatalf("warm cache: %v, %d rows", err, len(rows))
+	}
+	if err := db.Delete(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/export/events?tenant_id=t1", nil))
+	var rows []model.Event
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &rows) != nil || len(rows) != 0 {
+		t.Fatal("manual export returned stale data after deletion")
+	}
+	calls := 0
+	svc.SetTenantContext = func(_ *gorm.DB, _ string) error {
+		calls++
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/export/events?tenant_id=t1", nil).WithContext(ctx))
+	if w.Code != http.StatusInternalServerError || calls != 0 || w.Header().Get("Content-Disposition") != "" {
+		t.Fatalf("cancelled request returned status=%d with %d DB scope calls", w.Code, calls)
 	}
 }
