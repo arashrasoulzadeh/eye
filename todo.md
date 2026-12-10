@@ -28,7 +28,6 @@ Use TDD and the repository rules in [AGENTS.md](AGENTS.md) and [phases.md](phase
 
 ## P1 — Historical design goals requiring verification or a decision
 
-- [ ] Reconcile PLAN.md's conflicting E2E-encryption versus TLS/plaintext analytics goals; choose and document a threat model and query-compatible encryption policy before implementing any missing cryptographic features.
 - [ ] Review existing schema enforcement against proposed strict schema registry/version compatibility; add missing contract tests and migration policies rather than imposing incompatible defaults.
 - [ ] Evaluate per-tenant retention, compression, cold archival to S3-compatible storage, retrieval and deletion guarantees; implement or validate missing lifecycle capabilities.
 - [ ] Evaluate proposed tenant/time partitioning and high-cardinality dimension controls using real workload measurements; preserve accurate segmentation semantics.
