@@ -19,6 +19,7 @@ import (
 type ExportHandler struct{ Svc *service.QueryService }
 
 func (h *ExportHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodGet {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
@@ -29,7 +30,6 @@ func (h *ExportHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if q.Has("complete") {
-		w.Header().Set("Cache-Control", "no-store")
 		if len(q["complete"]) != 1 || q.Get("complete") != "true" {
 			http.Error(w, "invalid complete export request", http.StatusBadRequest)
 			return
@@ -86,9 +86,10 @@ func (h *ExportHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	limit := 100000
-	events, err := h.Svc.Filter(f, limit, 0)
+	// Export raw events from a fresh read rather than a cached query result.
+	events, err := h.Svc.FilterFreshContext(r.Context(), f, limit, 0)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, "event export unavailable", http.StatusInternalServerError)
 		return
 	}
 
