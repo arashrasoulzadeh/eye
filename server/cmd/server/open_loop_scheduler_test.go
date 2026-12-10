@@ -37,7 +37,7 @@ func TestOpenLoopSchedulerReceiptBackoff(t *testing.T) {
 
 func TestOpenLoopSchedulerReceiptBackoffBounded(t *testing.T) {
 	calls:=0
-	err:=openLoopLookupWithBackoff(context.Background(),func()(int,http.Header,error){
+	stats,err:=openLoopLookupWithBackoff(context.Background(),func()(int,http.Header,error){
 		calls++;return 429,nil,nil
 	},func(context.Context,time.Duration)error{return nil})
 	if err==nil||stats.requests!=3||stats.throttled!=3||calls!=3{t.Fatalf("receipt limit calls=%d err=%v",calls,err)}
