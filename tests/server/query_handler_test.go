@@ -212,3 +212,49 @@ func TestQueryHandlerDoesNotExposeDatabaseDiagnostics(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryHandlerRejectsAmbiguousModesAndPreventsCaching(t *testing.T) {
+	invalid := &handler.QueryHandler{} // reject before accessing the service
+	for _, query := range []string{
+		"fresh=true&fresh=false", "page=false&page=true",
+		"fresh=TRUE", "page=1", "fresh=", "page=",
+		"fresh=typo", "page=typo",
+	} {
+		t.Run(query, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			invalid.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/query?"+query, nil))
+			if w.Code != http.StatusBadRequest || w.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("status=%d cache=%q", w.Code, w.Header().Get("Cache-Control"))
+			}
+		})
+	}
+	db := newQueryTestDB(t)
+	if err := db.Create(&model.Event{EventID:"fixture", TenantID:"t1", SessionID:"s1"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	h := &handler.QueryHandler{Svc:&service.QueryService{DB:db}}
+	for _, tc := range []struct{ query string; page bool }{
+		{"", false}, {"&fresh=false&page=false", false},
+		{"&fresh=true&page=false", false}, {"&fresh=false&page=true", true},
+		{"&fresh=true&page=true", true},
+	} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/query?tenant_id=t1&session_id=s1"+tc.query, nil))
+		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("mode %q: status=%d cache=%q", tc.query, w.Code, w.Header().Get("Cache-Control"))
+		}
+		var rows []model.Event
+		if tc.page {
+			var page struct { Items []model.Event; Total int64 }
+			if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || page.Total != 1 {
+				t.Fatalf("invalid page for %q: %v", tc.query, err)
+			}
+			rows = page.Items
+		} else if err := json.Unmarshal(w.Body.Bytes(), &rows); err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 || rows[0].EventID != "fixture" {
+			t.Fatalf("unexpected rows for %q", tc.query)
+		}
+	}
+}
