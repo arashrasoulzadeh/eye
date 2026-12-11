@@ -4,7 +4,8 @@ import { fieldChangeMetadata } from "../../web-sdk/src/field-change-privacy";
 function field(tagName: string, type: string, autocomplete = "", formAutocomplete = "") {
   return {
     tagName, type, autocomplete, name: "fixture-name", id: "fixture-id",
-    form: { autocomplete: formAutocomplete },
+    getAttribute: (name: string) => name === "autocomplete" ? autocomplete : null,
+    form: { autocomplete: formAutocomplete, getAttribute: (name: string) => name === "autocomplete" ? formAutocomplete : null },
     get value(): never { throw new Error("field values must never be read"); },
     get files(): never { throw new Error("files must never be read"); },
   } as unknown as HTMLElement;
@@ -29,6 +30,15 @@ describe("automatic field change metadata", () => {
       expect(fieldChangeMetadata(field("TEXTAREA", "textarea", "", purpose))).toBeUndefined();
       expect(fieldChangeMetadata(field("SELECT", "select-one", purpose))).toBeUndefined();
     }
+  });
+
+  it("does not rely on normalized autocomplete DOM properties", () => {
+    const input = field("INPUT", "text", "unknown-purpose") as HTMLInputElement;
+    input.autocomplete = "";
+    expect(fieldChangeMetadata(input)).toBeUndefined();
+    const child = field("TEXTAREA", "textarea", "", "unknown-purpose") as HTMLTextAreaElement;
+    child.form!.autocomplete = "on";
+    expect(fieldChangeMetadata(child)).toBeUndefined();
   });
 
   it("ignores non-fields and null targets and permits ordinary autocomplete toggles", () => {
