@@ -54,6 +54,8 @@ func TestSessionRequestBoundaries(t *testing.T) {
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &session) != nil || session.ID == "" {
 		t.Fatal("valid session creation failed")
 	}
+	var before model.Session
+	if err := repo.DB.First(&before, "id = ?", session.ID).Error; err != nil { t.Fatal(err) }
 	path := "/sessions?session_id="+session.ID
 	for _, method := range []string{http.MethodPut, http.MethodPatch} {
 		for _, tc := range []struct{body string; status int}{
@@ -68,7 +70,7 @@ func TestSessionRequestBoundaries(t *testing.T) {
 		}
 	}
 	var stored model.Session
-	if err := repo.DB.First(&stored,"id = ?",session.ID).Error; err != nil || stored.UserAgent != session.UserAgent || !stored.LastSeen.Equal(session.LastSeen) {
+	if err := repo.DB.First(&stored,"id = ?",session.ID).Error; err != nil || stored.UserAgent != before.UserAgent || !stored.LastSeen.Equal(before.LastSeen) {
 		t.Fatal("invalid updates changed the session")
 	}
 	if w := call(http.MethodPatch,path,`{"user_agent":"updated-fixture"} `); w.Code != 200 {
