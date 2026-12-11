@@ -126,6 +126,19 @@ func openLoopDrainProfile(floor, cap string) (string, error) {
 	return "", fmt.Errorf("unsupported open-loop drain profile")
 }
 
+// Keep the total offered workload fixed while concentrating three producers
+// on a single tenant. Producer identity still determines unique event IDs.
+func openLoopTenantWorkload(name string) ([4]int, int, error) {
+	switch name {
+	case "balanced":
+		return [4]int{0, 1, 2, 3}, 4, nil
+	case "skewed":
+		return [4]int{0, 0, 0, 1}, 2, nil
+	default:
+		return [4]int{}, 0, fmt.Errorf("unsupported open-loop tenant workload")
+	}
+}
+
 func TestPostgresOpenLoopAPI(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS")!="true"||os.Getenv("EYE_TEST_OPEN_LOOP")!="1"||os.Getenv("EYE_TEST_MATERIALIZED_QUOTA")!="1"{t.Skip("isolated Actions open-loop fixture only")}
 	profile, profileErr := openLoopDrainProfile(os.Getenv("INGEST_DRAIN_MIN_EVENTS"), os.Getenv("INGEST_DRAIN_ADAPTIVE_MAX_EVENTS"))
@@ -138,7 +151,14 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	const endpoint="http://127.0.0.1:18082"
 	admin:=os.Getenv("ADMIN_KEY")
 	if !strings.HasPrefix(admin,"ci-open-loop-"){t.Fatal("disposable administrator credential required")}
-	const producers,rounds,batchSize,workerCount,queueSize=4,100,30,8,16
+	workload := os.Getenv("EYE_TEST_OPEN_LOOP_WORKLOAD")
+	tenantMapping, tenantCount, workloadErr := openLoopTenantWorkload(workload)
+	if workloadErr != nil { t.Fatal(workloadErr) }
+	t.Logf("OPEN_LOOP_WORKLOAD workload=%s tenants=%d producers=%d", workload, tenantCount, len(tenantMapping))
+	const rounds,batchSize,workerCount,queueSize=100,30,8,16
+	producers := len(tenantMapping)
+	tenantOffered := make([]int, tenantCount)
+	for _, tenant := range tenantMapping { tenantOffered[tenant] += rounds*batchSize }
 	const interval=100*time.Millisecond
 	ctx,cancel:=context.WithTimeout(context.Background(),150*time.Second)
 	defer cancel()
@@ -166,7 +186,7 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 		if err!=nil||status<200||status>=300{t.Fatalf("fixture %s %s status=%d err=%v",method,path,status,err)}
 	}
 	type scope struct{id,session,key string}
-	scopes:=make([]scope,producers)
+	scopes:=make([]scope,tenantCount)
 	prefix:=uuid.NewString()
 	for i:=range scopes{
 		key:="ci-open-loop-tenant-"+uuid.NewString()
@@ -174,7 +194,7 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 		must("POST","/tenants","x-admin-key",admin,map[string]string{"Name":fmt.Sprintf("open-loop-%d",i),"APIKey":key},&tenant)
 		if tenant.ID==""{t.Fatal("missing tenant")}
 		must("PUT","/tenants/"+tenant.ID+"/tier","x-admin-key",admin,map[string]string{"tier":"enterprise"},nil)
-		must("PUT","/tenants/"+tenant.ID+"/quota","x-admin-key",admin,map[string]int{"event_limit":rounds*batchSize,"storage_limit":rounds*batchSize*2048},nil)
+		must("PUT","/tenants/"+tenant.ID+"/quota","x-admin-key",admin,map[string]int{"event_limit":tenantOffered[i],"storage_limit":tenantOffered[i]*2048},nil)
 		must("POST","/sessions","x-api-key",key,map[string]string{"tenant_id":tenant.ID},&session)
 		if session.ID==""{t.Fatal("missing session")}
 		scopes[i]=scope{tenant.ID,session.ID,key}
@@ -185,10 +205,10 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	makeEvents:=func(b openLoopBatch)[]openLoopEvent{
 		events:=make([]openLoopEvent,batchSize)
 		for j:=range events{
-			events[j]=openLoopEvent{EventID:fmt.Sprintf("%s-%d-%d-%d",prefix,b.tenant,b.round,j),SessionID:scopes[b.tenant].session,
+			events[j]=openLoopEvent{EventID:fmt.Sprintf("%s-%d-%d-%d",prefix,b.tenant,b.round,j),SessionID:scopes[tenantMapping[b.tenant]].session,
 				EventName:[]string{"pageview","click","search"}[j%3],ClientTS:b.due.UnixMilli()+int64(j),
 				Payload:map[string]any{"synthetic":true,"text":strings.Repeat("x界",48),"step":j},
-				Dims:map[string]any{"platform":[]string{"web","mobile"}[j%2],"region":fmt.Sprintf("r%d",b.tenant)}}
+				Dims:map[string]any{"platform":[]string{"web","mobile"}[j%2],"region":fmt.Sprintf("r%d",tenantMapping[b.tenant])}}
 		}
 		return events
 	}
@@ -196,7 +216,7 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 		a:=openLoopAttempt{batch:b,events:events}
 		var counts struct{Accepted,Rejected,Sampled *int}
 		start:=time.Now()
-		status,headers,err:=post("POST","/ingest/stream?sampling_details=1","x-api-key",scopes[b.tenant].key,map[string]any{"events":events},&counts)
+		status,headers,err:=post("POST","/ingest/stream?sampling_details=1","x-api-key",scopes[tenantMapping[b.tenant]].key,map[string]any{"events":events},&counts)
 		a.latency=time.Since(start);a.scheduledLatency=time.Since(b.due);a.status=status;a.err=err
 		if status==200&&err==nil{
 			if counts.Accepted==nil||counts.Rejected==nil||counts.Sampled==nil||*counts.Accepted<0||*counts.Rejected<0||*counts.Sampled<0||*counts.Sampled>*counts.Rejected||*counts.Accepted+*counts.Rejected!=len(events){
@@ -215,7 +235,7 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 		// the server's default 50-request/s receipt bucket; honor 429
 		// explicitly rather than mistaking throttling for missing receipts.
 		cost,lookupErr:=openLoopLookupWithBackoff(ctx,func()(int,http.Header,error){
-			return post("POST","/ingest/receipts","x-api-key",scopes[a.batch.tenant].key,map[string]any{"events":items},&body)
+			return post("POST","/ingest/receipts","x-api-key",scopes[tenantMapping[a.batch.tenant]].key,map[string]any{"events":items},&body)
 		},openLoopWait)
 		stats.add(cost)
 		if lookupErr!=nil{t.Fatal(lookupErr)}
@@ -314,8 +334,11 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	stopSample()
 	peak:=<-samples
 	final:=map[string]bool{}
-	perTenant:=make([]int64,producers)
-	for _,a:=range attempts{for id:=range lookup(a,&finalReceiptStats){final[id]=true;perTenant[a.batch.tenant]++}}
+	perTenant:=make([]int64,tenantCount)
+	tenantAttempted:=make([]int,tenantCount)
+	tenantInitial:=make([]int,tenantCount)
+	for _,a:=range attempts { tenant:=tenantMapping[a.batch.tenant]; tenantAttempted[tenant]+=len(a.events); for _,e:=range a.events { if initial[e.EventID] { tenantInitial[tenant]++ } } }
+	for _,a:=range attempts{for id:=range lookup(a,&finalReceiptStats){final[id]=true;perTenant[tenantMapping[a.batch.tenant]]++}}
 	for id:=range initial{if !final[id]{t.Fatal("confirmed receipt disappeared")}}
 	if len(final)==0{t.Fatal("no events confirmed")}
 	// Independent database oracle: exact event and receipt sets, session
@@ -323,7 +346,7 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	var rows []struct{EventID,TenantID,SessionID string}
 	if err:=db.Model(&model.Event{}).Select("event_id,tenant_id,session_id").Find(&rows).Error;err!=nil{t.Fatal(err)}
 	expectedScope:=map[string]scope{}
-	for _,a:=range attempts{for _,e:=range a.events{expectedScope[e.EventID]=scopes[a.batch.tenant]}}
+	for _,a:=range attempts{for _,e:=range a.events{expectedScope[e.EventID]=scopes[tenantMapping[a.batch.tenant]]}}
 	seen:=map[string]bool{}
 	for _,r:=range rows{
 		s,ok:=expectedScope[r.EventID]
@@ -337,6 +360,7 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	for _,r:=range receipts{s:=expectedScope[r.EventID];if !final[r.EventID]||r.TenantID!=s.id||r.SessionID!=s.session{t.Fatal("receipt identity mismatch")}}
 	for i,s:=range scopes{
 		n:=perTenant[i]
+		if n == 0 { t.Fatalf("no confirmed events for tenant=%d",i) }
 		var session model.Session
 		if err:=db.First(&session,"id = ?",s.session).Error;err!=nil||session.EventCount!=n{t.Fatalf("session count mismatch tenant=%d",i)}
 		for _,table:=range []any{&model.AggregateCount{},&model.EventBucket{}}{
@@ -349,6 +373,9 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 		if err:=db.Raw("SELECT COALESCE(SUM(event_count),0) AS event_count,COALESCE(SUM(storage_bytes),0) AS storage_bytes FROM public.eye_monthly_event_usage WHERE tenant_id = ?",s.id).Scan(&usage).Error;err!=nil{t.Fatal(err)}
 		var rawBytes int64
 		if err:=db.Model(&model.Event{}).Where("tenant_id = ?",s.id).Select("COALESCE(SUM(octet_length(payload)::bigint+octet_length(dims)::bigint),0)").Scan(&rawBytes).Error;err!=nil||usage.EventCount!=n||usage.StorageBytes!=rawBytes{t.Fatalf("quota mismatch tenant=%d",i)}
+	}
+	for i,n := range perTenant {
+		t.Logf("OPEN_LOOP_TENANT tenant=%d offered=%d attempted=%d initial_confirmed=%d final_confirmed=%d client_dropped=%d unconfirmed=%d",i,tenantOffered[i],tenantAttempted[i],tenantInitial[i],n,tenantOffered[i]-tenantAttempted[i],int64(tenantOffered[i])-n)
 	}
 	after:=databaseStats()
 	pct:=func(values []time.Duration,p int)float64{
