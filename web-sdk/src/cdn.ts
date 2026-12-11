@@ -1,4 +1,5 @@
 import { searchQuery } from "./search-privacy";
+import { fieldChangeMetadata } from "./field-change-privacy";
 import { automaticURL } from "./auto-url-privacy";
 import { EyeClient, type EyeClientOptions } from "./index";
 
@@ -36,7 +37,7 @@ export type AutoTrackOptions = {
   video?: boolean;
   /** Fires "file_download" when a link to a downloadable file (pdf/zip/csv/doc/...) is clicked. Default: true. */
   fileDownloads?: boolean;
-  /** Fires "field_change" when a text/select input is blurred after changing, with the field's name/id (never its value). Default: true. */
+  /** Fires "field_change" for ordinary input/select/textarea changes, with field identifiers (never values); excludes sensitive types and explicit autocomplete purposes. Default: true. */
   fieldChanges?: boolean;
   /** Fires "tab_focus"/"tab_blur" when the browser tab gains/loses focus. Default: true. */
   tabFocus?: boolean;
@@ -366,11 +367,8 @@ class EyeGlobal {
 
     if (auto.fieldChanges) {
       const onChange = (e: Event) => {
-        const el = e.target as HTMLElement;
-        if (!/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) return;
-        const type = (el as HTMLInputElement).type;
-        if (type === "password") return; // never touch sensitive fields
-        safeTrack("field_change", { name: (el as HTMLInputElement).name || undefined, id: el.id || undefined, type });
+        const metadata = fieldChangeMetadata(e.target as HTMLElement | null);
+        if (metadata) safeTrack("field_change", metadata);
       };
       document.addEventListener("change", onChange, true);
       this.teardown.push(() => document.removeEventListener("change", onChange, true));

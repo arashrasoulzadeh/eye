@@ -222,7 +222,7 @@ All event categories below default to true except copyText and search. Set autoT
 | `copyText` | Copied text |
 | `video` | Video activity |
 | `fileDownloads` | File downloads |
-| `fieldChanges` | Field identifiers, not values |
+| `fieldChanges` | Ordinary field identifiers, not values; excludes password, hidden, email, telephone and file inputs, and explicit autocomplete purposes |
 | `tabFocus` | Tab focus |
 | `print` | Print |
 | `deadClicks` | Non-interactive clicks |
