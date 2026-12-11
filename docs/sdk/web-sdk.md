@@ -226,7 +226,7 @@ All event categories below default to true except copyText and search. Set autoT
 | `tabFocus` | Tab focus |
 | `print` | Print |
 | `deadClicks` | Non-interactive clicks |
-| `search` | Search query |
+| `search` | Opt-in search text (up to 200 characters); excludes explicit autocomplete purposes on the input or its associated form |
 | `elementVisibility` | Tagged element visibility |
 | `idle` | Inactivity |
 | `connectivity` | Network connectivity |
