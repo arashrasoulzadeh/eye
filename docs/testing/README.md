@@ -193,6 +193,26 @@ HTTP p50/p95/p99 were 7.132/21.508/27.091 ms. Sampled peak pending depth was 2,9
 
 The observed sample/rejection count and queue pressure justify a controlled comparison of sampling and drain policies, not changing production defaults. Both #176 and #270 are short disposable CI runs, not evidence of sustained 1,000 confirmed events/s or an established SLO.
 
+### Verified #273 matched comparison
+
+Both jobs in the [successful open-loop workflow](https://github.com/arashrasoulzadeh/eye/actions/runs/48761550014) on December 11, 2026 tested commit `320564f0d410939997354842bc5c819eacc604d8`. Each attempted 12,000 events at a nominal 1,200 events/s without client drops; exact durable reconciliation passed in both disposable databases.
+
+| Measurement | Fixed (cap 0) | Adaptive (cap 1000) |
+|---|---:|---:|
+| Initial confirmed / sampled | 3747 / 8253 | 3895 / 8105 |
+| Final confirmed / unconfirmed | 4974 / 7026 | 7027 / 4973 |
+| Initial confirmed events/s | 375.06 | 390.22 |
+| Overall confirmed events/s | 135.32 | 194.16 |
+| HTTP p50/p95/p99 (ms) | 14.987/54.229/73.247 | 10.432/46.154/133.062 |
+| Scheduled-to-response p95 (ms) | 54.849 | 47.142 |
+| Sampled peak queue / oldest (ms) | 1140 / 2081 | 2917 / 2736 |
+| Initial drain (s) | 1.008 | 0.503 |
+| Retry requests / non-200 or errors | 359 / 187 | 390 / 230 |
+| Ingest-only / total request amplification | 1.8975 / 3.8975 | 1.9750 / 3.9750 |
+| Total elapsed (s) | 36.757 | 36.191 |
+
+Both jobs made 400 initial ingest requests and 800 receipt requests without a receipt 429. Adaptive confirmed 41.3% more events in this pair, but its sampled peak queue, oldest age, p99 latency and request amplification were higher. Unconfirmed offers are not loss of acknowledged writes. These jobs ran independently on CI runners, not on identical controlled hardware. Repeat the matched profiles and measure staging resource usage and durability before tuning production defaults. No SLO or sustained throughput target is established by this pair.
+
 ## Production performance verification
 
 Run authenticated ingestion and representative analytics queries against an isolated staging deployment with the same PostgreSQL/TimescaleDB version, indexes and configuration as production. Use synthetic or approved sanitized events; never load-test the production database without an approved plan.
