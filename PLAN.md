@@ -64,6 +64,8 @@ Multiplatform, E2E-encrypted, live, high-throughput (>100k events/s) analytics w
 ## Schema
 - Strict: events must conform to registered Protobuf schemas in a schema registry; unknown event types rejected at ingestion.
 
+**Current implementation:** the historical Protobuf-registry proposal above is not the deployed contract. The database-backed server uses registered JSON payload definitions and optional `reject_versioned` admission, with exact version selection, strict supported-subset validation, payload and directional definition compatibility previews, and documented activation/rollback guidance. See [configuration and migration policy](docs/operations/configuration.md). This review does not introduce a new Protobuf registry, change defaults, guarantee compatibility across mixed-version writers, or extend strict admission to the standalone collector. Actual upgrade/rollback verification remains in `todo.md`.
+
 ## Retention
 - Default 90d–1y TTL per tenant (configurable); cold archive to S3 before expiry.
 
