@@ -108,6 +108,8 @@ jobs:
           grep -F "OPEN_LOOP_WORKLOAD workload=$EYE_TEST_OPEN_LOOP_WORKLOAD tenants=$EYE_EXPECTED_TENANTS producers=4" postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
           test "$(grep -c 'OPEN_LOOP_TENANT tenant=' postgres-open-loop.txt)" -eq "$EYE_EXPECTED_TENANTS"
           grep 'OPEN_LOOP_TENANT tenant=' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
+          test "$(grep -c 'OPEN_LOOP_TENANT_REQUESTS tenant=' postgres-open-loop.txt)" -eq "$EYE_EXPECTED_TENANTS"
+          grep 'OPEN_LOOP_TENANT_REQUESTS tenant=' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
           grep 'OPEN_LOOP_LOAD nominal_offered_eps=' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
           grep 'OPEN_LOOP_REQUEST_COST initial_ingest_requests=' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4

@@ -121,3 +121,43 @@ func TestOpenLoopSchedulerTenantWorkloads(t *testing.T) {
 		if _,_,err := openLoopTenantWorkload(name); err == nil { t.Fatalf("unsupported workload %q accepted",name) }
 	}
 }
+
+func TestOpenLoopSchedulerTenantRequestStats(t *testing.T) {
+	mapping := [4]int{0,0,0,1}
+	stats := make([]openLoopTenantRequestStats, 2)
+	for _, a := range []openLoopAttempt{
+		{batch: openLoopBatch{tenant:0}, status:200, latency:2*time.Millisecond, scheduledLatency:4*time.Millisecond},
+		{batch: openLoopBatch{tenant:2}, status:429, latency:10*time.Millisecond, scheduledLatency:15*time.Millisecond},
+		{batch: openLoopBatch{tenant:3}, status:200, latency:3*time.Millisecond, scheduledLatency:6*time.Millisecond},
+	} {
+		stats[mapping[a.batch.tenant]].recordInitial(a)
+	}
+	for _, a := range []openLoopAttempt{
+		{batch:openLoopBatch{tenant:1},status:503},
+		{batch:openLoopBatch{tenant:3},status:200},
+	} {
+		stats[mapping[a.batch.tenant]].recordRetry(a)
+	}
+	hot, quiet := stats[0], stats[1]
+	if len(hot.latencies)!=2 || hot.initialErrors!=1 || hot.retryRequests!=1 || hot.retryErrors!=1 ||
+		openLoopPercentileMS(hot.latencies,95)!=10 || openLoopPercentileMS(hot.scheduledLatencies,95)!=15 {
+		t.Fatalf("hot stats=%+v",hot)
+	}
+	if len(quiet.latencies)!=1 || quiet.initialErrors!=0 || quiet.retryRequests!=1 || quiet.retryErrors!=0 ||
+		openLoopPercentileMS(quiet.latencies,99)!=3 || openLoopPercentileMS(quiet.scheduledLatencies,95)!=6 {
+		t.Fatalf("quiet stats=%+v",quiet)
+	}
+}
+
+func TestOpenLoopSchedulerPercentileBoundaries(t *testing.T) {
+	values:=[]time.Duration{5*time.Millisecond, time.Millisecond, 3*time.Millisecond, 2*time.Millisecond, 4*time.Millisecond}
+	if openLoopPercentileMS(values,50)!=3 || openLoopPercentileMS(values,95)!=5 || openLoopPercentileMS(values,99)!=5 {
+		t.Fatal("nearest rank percentile mismatch")
+	}
+	if values[0]!=5*time.Millisecond || values[1]!=time.Millisecond {
+		t.Fatal("percentile calculation mutated input")
+	}
+	if openLoopPercentileMS(nil,95)!=0 {
+		t.Fatal("empty percentile must be zero with zero sample count")
+	}
+}
