@@ -114,7 +114,7 @@ eye.identify('user-123', { email: 'user@example.com', plan: 'pro' });
 Sends all buffered events to `/ingest`. Clears buffer on success.
 
 #### `destroy()`
-Stops the auto-flush timer.
+Stops the auto-flush timer and invalidates outstanding session creation. A late successful response from a superseded request rejects instead of assigning or persisting its identifier, including after CDN reinitialization. Existing established sessions and explicit later `ensureSession()` calls remain usable. This is not a network cancellation or server-side session erasure, and does not clear an already persisted identifier or cancel an in-flight flush.
 
 #### `BufferLen(): number`
 Returns current buffer length (for debugging).
