@@ -248,3 +248,63 @@ func TestAdminSessionMintRejectsTrailingInputAndPreventsCaching(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminSessionCredentialBoundaries(t *testing.T) {
+	writer, _ := adminLifecycleDB(t)
+	h := &handler.AdminSessionsHandler{DB: writer, AdminKey: "shared"}
+	token := makeAdminSession(t, writer, "revoke-fixture", "", "", time.Now().Add(time.Hour).Unix())
+	call := func(method string, keys, tokens []string, ctx context.Context) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, "/admin-sessions", nil).WithContext(ctx)
+		for _, key := range keys { req.Header.Add("x-admin-key", key) }
+		for _, value := range tokens { req.Header.Add("x-admin-session", value) }
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Header().Get("Cache-Control") != "no-store" { t.Error("admin session response must not be cached") }
+		return w
+	}
+	ctx := context.Background()
+	for _, tc := range []struct {
+		method string
+		keys, tokens []string
+	}{
+		{http.MethodPost, []string{"shared","wrong"}, nil},
+		{http.MethodPost, []string{"shared","shared"}, nil},
+		{http.MethodPost, []string{"shared"}, []string{"a","b"}},
+		{http.MethodDelete, nil, []string{token,"different"}},
+		{http.MethodDelete, nil, []string{token,token}},
+		{http.MethodDelete, []string{"shared","wrong"}, []string{token}},
+	} {
+		if w := call(tc.method, tc.keys, tc.tokens, ctx); w.Code != http.StatusUnauthorized {
+			t.Errorf("ambiguous %s credentials returned %d", tc.method, w.Code)
+		}
+	}
+	var rows []model.AdminSession
+	if err := writer.Find(&rows).Error; err != nil || len(rows) != 1 || rows[0].RevokedAt != 0 {
+		t.Fatalf("ambiguous credentials modified session state: %v", err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if w := call(http.MethodDelete,nil,[]string{token},cancelled); w.Code != 500 || w.Body.String() != "admin session revocation unavailable\n" {
+		t.Fatalf("cancelled revocation: %d %q",w.Code,w.Body.String())
+	}
+	var stored model.AdminSession
+	if err := writer.First(&stored,"id = ?","revoke-fixture").Error; err != nil || stored.RevokedAt != 0 {
+		t.Fatalf("cancelled revocation changed state: %v",err)
+	}
+	for _, values := range [][]string{{token},{token},{"unknown"},nil} {
+		if w := call(http.MethodDelete,nil,values,ctx); w.Code != http.StatusNoContent {
+			t.Fatalf("idempotent revocation returned %d",w.Code)
+		}
+	}
+	if err := writer.First(&stored,"id = ?","revoke-fixture").Error; err != nil || stored.RevokedAt == 0 {
+		t.Fatal("valid token was not revoked")
+	}
+	if w := call(http.MethodPost,[]string{"shared"},nil,ctx); w.Code != 200 {
+		t.Fatal("valid single-key mint failed")
+	}
+	if err := writer.Migrator().DropTable(&model.AdminSession{}); err != nil { t.Fatal(err) }
+	if w := call(http.MethodDelete,nil,[]string{token},ctx); w.Code != 500 || w.Body.String() != "admin session revocation unavailable\n" {
+		t.Fatalf("database error disclosed: %d %q",w.Code,w.Body.String())
+	}
+}

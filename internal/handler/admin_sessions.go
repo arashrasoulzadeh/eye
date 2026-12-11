@@ -15,6 +15,7 @@ import (
 	"github.com/arashrasoulzadeh/eye/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/logger"
 )
 
 func adminSessionToken() (string, string) {
@@ -86,7 +87,7 @@ func AdminSessionAuth(db *gorm.DB, legacyKey string, next http.Handler) http.Han
 
 func RevokeAdminSession(db *gorm.DB, token string) error {
 	hash := sha256.Sum256([]byte(strings.TrimSpace(token)))
-	return db.Model(&model.AdminSession{}).Where("token_hash = ? AND revoked_at = 0", hex.EncodeToString(hash[:])).Update("revoked_at", time.Now().Unix()).Error
+	return db.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}).Model(&model.AdminSession{}).Where("token_hash = ? AND revoked_at = 0", hex.EncodeToString(hash[:])).Update("revoked_at", time.Now().Unix()).Error
 }
 
 type AdminSessionsHandler struct {
@@ -145,9 +146,13 @@ func containsRole(allowed []string, role string) bool {
 
 func (h *AdminSessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if len(r.Header.Values("x-admin-key")) > 1 || len(r.Header.Values("x-admin-session")) > 1 {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
 	if r.Method == http.MethodDelete {
-		if err := RevokeAdminSession(h.DB, r.Header.Get("x-admin-session")); err != nil {
-			http.Error(w, err.Error(), 500)
+		if err := RevokeAdminSession(h.DB.WithContext(r.Context()), r.Header.Get("x-admin-session")); err != nil {
+			http.Error(w, "admin session revocation unavailable", http.StatusInternalServerError)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
