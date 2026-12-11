@@ -1,6 +1,9 @@
 package handler
 
 import (
+	"bytes"
+	"errors"
+	"io"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -47,7 +50,29 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
+// readSessionMutation enforces the same bounded single-object contract for
+// tenant creation, admin creation and admin metadata updates.
+func readSessionMutation(w http.ResponseWriter, r *http.Request, target any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxSessionRequestBytes)
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		var oversized *http.MaxBytesError
+		if errors.As(err, &oversized) {
+			http.Error(w, "session body too large", http.StatusRequestEntityTooLarge)
+		} else {
+			http.Error(w, "invalid session request", http.StatusBadRequest)
+		}
+		return false
+	}
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || json.Unmarshal(raw, target) != nil {
+		http.Error(w, "invalid session request", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
 func (h *SessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	switch r.Method {
 	case http.MethodPost:
 		var b struct {
@@ -55,7 +80,8 @@ func (h *SessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			UserID   string         `json:"user_id"`
 			Device   map[string]any `json:"device"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&b); err != nil || b.TenantID == "" {
+		if !readSessionMutation(w, r, &b) { return }
+		if b.TenantID == "" {
 			http.Error(w, "tenant_id required", http.StatusBadRequest)
 			return
 		}
@@ -96,9 +122,10 @@ func (h *SessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		json.NewEncoder(w).Encode(s)
 	case http.MethodGet:
+		readDB := h.DB.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}).WithContext(r.Context())
 		if sessionID := r.URL.Query().Get("session_id"); sessionID != "" {
 			var session model.Session
-			query := h.DB.WithContext(r.Context())
+			query := readDB
 			if tenant := strings.TrimSpace(r.URL.Query().Get("tenant_id")); tenant != "" {
 				query = query.Where("tenant_id = ?", tenant)
 			}
@@ -124,7 +151,7 @@ func (h *SessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				offset = parsed
 			}
 		}
-		query := h.DB.Model(&model.Session{})
+		query := readDB.Model(&model.Session{})
 		if raw := r.URL.Query().Get("from_ts"); raw != "" {
 			if value, err := strconv.ParseInt(raw, 10, 64); err == nil {
 				query = query.Where("last_seen >= ?", time.UnixMilli(value))
@@ -143,7 +170,10 @@ func (h *SessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			query = query.Where("id LIKE ? OR tenant_id LIKE ? OR user_agent LIKE ? OR ip LIKE ?", like, like, like, like)
 		}
 		var total int64
-		query.Count(&total)
+		if err := query.Count(&total).Error; err != nil {
+			http.Error(w, "session list unavailable", http.StatusInternalServerError)
+			return
+		}
 		order := "last_seen desc"
 		if r.URL.Query().Get("sort") == "started" {
 			order = "started_at desc"
@@ -151,7 +181,10 @@ func (h *SessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("dir") == "asc" {
 			order = strings.Replace(order, " desc", " asc", 1)
 		}
-		query.Order(order).Offset(offset).Limit(limit).Find(&list)
+		if err := query.Order(order).Offset(offset).Limit(limit).Find(&list).Error; err != nil {
+			http.Error(w, "session list unavailable", http.StatusInternalServerError)
+			return
+		}
 		attachSessionTags(r.Context(), h.Intelligence, list, r.URL.Query().Get("include_user_tags") == "true")
 		json.NewEncoder(w).Encode(map[string]any{"items": list, "total": total, "limit": limit, "offset": offset})
 	case http.MethodPut, http.MethodPatch:
@@ -165,10 +198,7 @@ func (h *SessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			IP        string         `json:"ip"`
 			UserAgent string         `json:"user_agent"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
-			http.Error(w, "invalid JSON", http.StatusBadRequest)
-			return
-		}
+		if !readSessionMutation(w, r, &b) { return }
 		var s model.Session
 		writeDB := h.DB.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}).WithContext(r.Context())
 		if err := writeDB.First(&s, "id = ?", sessionID).Error; err != nil {

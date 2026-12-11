@@ -8,6 +8,8 @@
 
 POST /sessions uses tenant credentials and accepts required tenant_id plus optional user_id and device. Returns the session model with ID. Admin-authenticated GET with session_id returns details; otherwise returns a paginated list. Parameters: tenant_id, from_ts, to_ts, filter, limit, offset, sort, dir, include_user_tags. Time bounds are Unix milliseconds. PUT/PATCH with session_id accepts device, ip and user_agent to update metadata.
 
+Session creation and metadata updates accept one JSON object with a maximum body size of 64 KiB, including trailing whitespace. Invalid JSON, null and trailing values on the session handler return HTTP 400; oversized bodies return 413. The tenant authentication path may reject malformed requests earlier with 401. Session handler responses carry `Cache-Control: no-store`; list count or read failures return a generic 500 rather than an apparently successful empty page. Existing credentials, metadata fields and pagination behavior are unchanged.
+
 ## Ingestion
 
 POST /ingest or /ingest/stream uses tenant credentials and an events array. Response contains accepted and rejected counts; rejected includes sampled-out events. HTTP 429 indicates rate limiting.
