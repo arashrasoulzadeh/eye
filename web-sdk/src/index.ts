@@ -138,7 +138,7 @@ export class EyeClient {
     const attempts = opts.receiptMaxAttempts ?? 1;
     this.receiptMaxAttempts = Number.isFinite(attempts) ? Math.min(5, Math.max(1, Math.trunc(attempts))) : 1;
     this.sessionId = this.endpoint && this.usePersistentSession ? readSession(this.sessionStorageKey(this.endpoint)) : null;
-    if (this.debug) console.info("[eye] client created", { tenantId: this.tenantId, sessionId: this.sessionId });
+    if (this.debug) console.info("[eye] client created", { sessionPresent: this.sessionId !== null });
 
     if (this.flushIntervalMs > 0 && typeof setInterval !== "undefined") {
       this.timer = setInterval(() => {
@@ -220,7 +220,7 @@ export class EyeClient {
     }
     this.sessionId = sessionId;
     if (this.usePersistentSession) persistSession(this.sessionStorageKey(endpoint), sessionId);
-    if (this.debug) console.info("[eye] session established", this.sessionId);
+    if (this.debug) console.info("[eye] session established");
     return this.sessionId!;
   }
 
@@ -247,10 +247,10 @@ export class EyeClient {
     if (this.debug) {
       const problems = this.validateEvent(name, payload);
       if (problems.length) {
-        console.warn("[eye] invalid event", { name, problems });
+        console.warn("[eye] invalid event", { problems });
         throw new Error("[eye] invalid event: " + problems.join("; "));
       }
-      console.info("[eye] track", { name, props, payload });
+      console.info("[eye] track");
     }
     const ev: Event = {
       eventId: crypto.randomUUID(),
@@ -287,7 +287,7 @@ export class EyeClient {
       throw new Error("[eye] flush targets a different collector");
     }
     if (!endpoint || !this.buffer.length) {
-      if (this.debug) console.info("[eye] flush skipped", { endpoint, bufferLength: this.buffer.length });
+      if (this.debug) console.info("[eye] flush skipped", { endpointConfigured: !!endpoint, bufferLength: this.buffer.length });
       return;
     }
     if (this.receiptAwareFlush && Date.now() < this.receiptNotBefore) {
