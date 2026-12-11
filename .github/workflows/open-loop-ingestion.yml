@@ -13,15 +13,26 @@ permissions:
 
 jobs:
   open-loop:
-    name: Open-loop (${{ matrix.profile }})
+    name: Open-loop (${{ matrix.label }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - profile: fixed
+          - label: fixed
+            profile: fixed
             adaptive_cap: "0"
-          - profile: adaptive
+            workload: balanced
+            tenants: 4
+          - label: adaptive
+            profile: adaptive
             adaptive_cap: "1000"
+            workload: balanced
+            tenants: 4
+          - label: adaptive-skewed
+            profile: adaptive
+            adaptive_cap: "1000"
+            workload: skewed
+            tenants: 2
     runs-on: ubuntu-latest
     timeout-minutes: 12
     services:
@@ -51,6 +62,8 @@ jobs:
         env:
           INGEST_DRAIN_ADAPTIVE_MAX_EVENTS: ${{ matrix.adaptive_cap }}
           EYE_EXPECTED_DRAIN_PROFILE: ${{ matrix.profile }}
+          EYE_TEST_OPEN_LOOP_WORKLOAD: ${{ matrix.workload }}
+          EYE_EXPECTED_TENANTS: ${{ matrix.tenants }}
         run: |
           set -euo pipefail
           work="$(mktemp -d "$RUNNER_TEMP/eye-open-loop.XXXXXX")"
@@ -92,11 +105,14 @@ jobs:
           curl -fsS http://127.0.0.1:18082/readyz | jq -e '.status == "ready"' >/dev/null
           go test ./server/cmd/server -run '^TestPostgresOpenLoopAPI$' -v -count=1 -timeout=3m | tee postgres-open-loop.txt
           grep -F "OPEN_LOOP_PROFILE profile=$EYE_EXPECTED_DRAIN_PROFILE drain_floor=500 adaptive_cap=$INGEST_DRAIN_ADAPTIVE_MAX_EVENTS" postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
+          grep -F "OPEN_LOOP_WORKLOAD workload=$EYE_TEST_OPEN_LOOP_WORKLOAD tenants=$EYE_EXPECTED_TENANTS producers=4" postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
+          test "$(grep -c 'OPEN_LOOP_TENANT tenant=' postgres-open-loop.txt)" -eq "$EYE_EXPECTED_TENANTS"
+          grep 'OPEN_LOOP_TENANT tenant=' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
           grep 'OPEN_LOOP_LOAD nominal_offered_eps=' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
           grep 'OPEN_LOOP_REQUEST_COST initial_ingest_requests=' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: postgres-open-loop-${{ matrix.profile }}
+          name: postgres-open-loop-${{ matrix.label }}
           path: postgres-open-loop.txt
           if-no-files-found: ignore
