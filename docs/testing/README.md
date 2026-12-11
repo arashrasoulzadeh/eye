@@ -213,6 +213,25 @@ Both jobs in the [successful open-loop workflow](https://github.com/arashrasoulz
 
 Both jobs made 400 initial ingest requests and 800 receipt requests without a receipt 429. Adaptive confirmed 41.3% more events in this pair, but its sampled peak queue, oldest age, p99 latency and request amplification were higher. Unconfirmed offers are not loss of acknowledged writes. These jobs ran independently on CI runners, not on identical controlled hardware. Repeat the matched profiles and measure staging resource usage and durability before tuning production defaults. No SLO or sustained throughput target is established by this pair.
 
+### Verified #283 tenant-distribution comparison
+
+All three jobs in the [successful workflow](https://github.com/arashrasoulzadeh/eye/actions/runs/48801889318) on December 11, 2026 tested commit `9beaf83887cd34a72ecbb0fe87a0ec815303cb43`. Each ran on an independent disposable CI runner/database, with nominal 1,200 offered events/s, four producers, no client drops, no initial transport/response errors, and exact durable reconciliation.
+
+| Profile | Offered / attempted | Initial confirmed / sampled | Final confirmed / unconfirmed | Confirmed/s overall | HTTP p50/p95/p99 (ms) | Peak pending / oldest (ms) | Total request amplification |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Fixed balanced | 12000/12000 | 3738/8262 | 4547/7453 | 129.62 | 20.856/42.875/86.123 | 624/1325 | 3.9775 |
+| Adaptive balanced | 12000/12000 | 4069/7931 | 5672/6328 | 160.28 | 15.250/28.133/61.081 | 1341/1116 | 3.9275 |
+| Adaptive skewed | 12000/12000 | 3777/8223 | 6096/5904 | 173.96 | 10.594/30.741/208.101 | 2264/2206 | 3.9750 |
+
+| Skewed tenant | Offered / attempted | Initial confirmed | Final confirmed | Unconfirmed | Final confirmation rate |
+|---|---:|---:|---:|---:|---:|
+| Hot | 9000/9000 | 2851 | 4350 | 4650 | 48.33% |
+| Quiet | 3000/3000 | 926 | 1746 | 1254 | 58.20% |
+
+Balanced fixed final counts were 1142, 1128, 1109 and 1168 (36.97–38.93% of each tenant's offers). Balanced adaptive final counts were 1426, 1426, 1399 and 1421 (46.63–47.53%). Each job made 400 initial ingest requests and 800 receipt requests with no receipt throttling; retry requests/non-200 or error results were respectively 391/234, 371/218 and 390/238. Total elapsed seconds were 35.080, 35.389 and 35.043. Database rollbacks, temporary bytes and deadlocks deltas were zero in all three jobs.
+
+The quiet tenant retained admissions, while the skewed profile had a larger sampled queue and markedly higher global p99 than balanced adaptive. These are aggregate HTTP latencies, not per-tenant latency measurements. Different tenant counts and independent runner resources are confounders; the result does not prove a causal improvement, fairness, query/intelligence isolation or a production SLO. Unconfirmed offers are not loss of acknowledged writes. Continue repeated comparisons and concurrent-reader staging tests before changing production settings.
+
 ## Production performance verification
 
 Run authenticated ingestion and representative analytics queries against an isolated staging deployment with the same PostgreSQL/TimescaleDB version, indexes and configuration as production. Use synthetic or approved sanitized events; never load-test the production database without an approved plan.
