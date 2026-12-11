@@ -187,8 +187,37 @@ describe("EyeClient", () => {
       c.track("page_view", { page: "/home" });
       await c.flush();
 
-      expect(infoSpy).toHaveBeenCalledWith("[eye] track", expect.objectContaining({ name: "page_view" }));
+      expect(infoSpy).toHaveBeenCalledWith("[eye] track");
       expect(infoSpy).toHaveBeenCalledWith("[eye] flushing", 1, "events");
+    });
+
+    it("keeps raw identifiers, endpoints and event content out of debug logs", async () => {
+      const session = "private-session-fixture";
+      const endpoint = "https://private-collector.example";
+      const info = vi.spyOn(console, "info").mockImplementation(() => {});
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ session_id: session }) });
+      (globalThis as any).fetch = fetchMock;
+      const c = new EyeClient({ tenantId: "private-tenant-fixture", endpoint, apiKey: "private-key-fixture", flushIntervalMs: 0, debug: true });
+      expect(await c.ensureSession(endpoint, "private-key-fixture")).toBe(session);
+      c.track("private-event-fixture", { privateDimension: "private-dimension-fixture" }, { privatePayload: "private-payload-fixture" });
+      await c.flush();
+      await c.flush();
+      const invalid = { value: "private-invalid-payload" } as Record<string, any>;
+      invalid.self = invalid;
+      expect(() => c.track("private-invalid-name", undefined, invalid)).toThrow(/payload is not JSON-serializable/);
+      const logs = JSON.stringify([info.mock.calls, warn.mock.calls]);
+      expect(logs).not.toContain("private-");
+      expect(info).toHaveBeenCalledWith("[eye] session established");
+      expect(info).toHaveBeenCalledWith("[eye] flush complete");
+      expect(warn).toHaveBeenCalledWith("[eye] invalid event", { problems: ["payload is not JSON-serializable"] });
+      const sent = JSON.parse(fetchMock.mock.calls[1][1].body);
+      expect(sent.events[0]).toMatchObject({
+        session_id: session,
+        event_name: "private-event-fixture",
+        dims: { privateDimension: "private-dimension-fixture" },
+        payload: { privatePayload: "private-payload-fixture" },
+      });
     });
 
     it("does not log when debug is false (default)", async () => {
