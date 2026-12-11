@@ -55,7 +55,7 @@ eye.destroy();
 | `copyText` | متن کپی‌شده |
 | `video` | فعالیت ویدیو |
 | `fileDownloads` | دانلود فایل |
-| `fieldChanges` | شناسه فیلد بدون مقدار |
+| `fieldChanges` | شناسهٔ فیلد معمولی بدون مقدار؛ فیلدهای رمز عبور، مخفی، ایمیل، تلفن، فایل و هدف‌های صریح autocomplete مستثنی‌اند |
 | `tabFocus` | تمرکز زبانه |
 | `print` | چاپ |
 | `deadClicks` | کلیک بدون تعامل |
