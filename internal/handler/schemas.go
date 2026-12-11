@@ -23,6 +23,37 @@ func (h *SchemasHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/schemas")
 	path = strings.Trim(path, "/")
 
+	if r.Method == http.MethodPost && strings.HasSuffix(path, "/compatibility") {
+		schemaID := strings.TrimSuffix(path, "/compatibility")
+		if schemaID == "" || strings.Contains(schemaID, "/") || r.URL.RawQuery != "" {
+			http.Error(w, "invalid compatibility parameters", http.StatusBadRequest)
+			return
+		}
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, service.MaxSchemaCompatibilityBytes))
+		if err != nil {
+			var oversized *http.MaxBytesError
+			if errors.As(err, &oversized) {
+				http.Error(w, "compatibility body too large", http.StatusRequestEntityTooLarge)
+			} else {
+				http.Error(w, "invalid compatibility body", http.StatusBadRequest)
+			}
+			return
+		}
+		schema, err := h.Svc.GetSchema(schemaID)
+		if err != nil {
+			http.Error(w, "schema not found", http.StatusNotFound)
+			return
+		}
+		result, err := service.CheckVersionedSchemaCompatibility(schema.Definition, string(raw))
+		if err != nil {
+			http.Error(w, "invalid or unsupported compatibility definition", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(result)
+		return
+	}
+
 	if r.Method == http.MethodPost && strings.HasSuffix(path, "/validate") {
 		schemaID := strings.TrimSuffix(path, "/validate")
 		q, err := url.ParseQuery(r.URL.RawQuery)

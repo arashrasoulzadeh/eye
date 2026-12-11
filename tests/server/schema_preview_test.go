@@ -112,3 +112,42 @@ func TestSchemaRequestBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestSchemaCompatibilityPreviewDoesNotPersist(t *testing.T) {
+    repo := newTierTestRepo(t)
+    svc := &service.AdminService{Repo: repo}
+    tenant, err := svc.CreateTenant("compatibility-fixture", "fixture-key")
+    if err != nil { t.Fatal(err) }
+    schema, err := svc.RegisterSchema(tenant.ID, "click", `{"properties":{"x":{"type":"integer"}}}`)
+    if err != nil { t.Fatal(err) }
+    h := &handler.SchemasHandler{Svc: svc}
+    path := "/schemas/" + schema.ID + "/compatibility"
+    for _, tc := range []struct { path, body string; status int; compatible bool; reason string }{
+        {path, `{"properties":{"x":{"type":"number"}}}`, 200, true, ""},
+        {path, `{"required":["x"]}`, 200, false, "required_added"},
+        {path, `{"type":"array"}`, 400, false, ""},
+        {path, `{"type":"object","type":"object"}`, 400, false, ""},
+        {path, `{} {}`, 400, false, ""},
+        {path, strings.Repeat(" ", 65537), 413, false, ""},
+        {path+"?mode=unknown", `{}`, 400, false, ""},
+        {"/schemas/missing/compatibility", `{}`, 404, false, ""},
+    } {
+        w := httptest.NewRecorder()
+        h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body)))
+        if w.Code != tc.status || w.Header().Get("Cache-Control") != "no-store" {
+            t.Fatalf("status=%d want=%d cache=%q", w.Code, tc.status, w.Header().Get("Cache-Control"))
+        }
+        if tc.status == 200 {
+            var result struct { Compatible bool; Reason string }
+            if json.Unmarshal(w.Body.Bytes(), &result) != nil || result.Compatible != tc.compatible || result.Reason != tc.reason {
+                t.Fatalf("unexpected result: %s", w.Body.String())
+            }
+        }
+    }
+    rows, err := svc.ListSchemas(tenant.ID)
+    if err != nil || len(rows) != 1 || rows[0].ID != schema.ID || rows[0].Definition != schema.Definition {
+        t.Fatal("preview modified registry")
+    }
+    var count int64
+    if err := repo.DB.Model(&model.Event{}).Count(&count).Error; err != nil || count != 0 { t.Fatal("preview wrote events") }
+}
