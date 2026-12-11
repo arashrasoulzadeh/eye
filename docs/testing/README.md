@@ -179,6 +179,16 @@ The [successful CI run](https://github.com/arashrasoulzadeh/eye/actions/runs/475
 
 Initial request p50/p95/p99 were 10.659/66.948/119.966 ms and scheduled-to-response p95 was 67.382 ms. Sampled peak queue depth was 2,071; sampled oldest age was 3,806 ms and initial drain took 1.005 s. Total elapsed time was 38.274 s (145.45 confirmed events/s including reconciliation and recovery). Database counter deltas were 6,553 commits, zero rollbacks and deadlocks, 122 blocks read, 719,310 cache hits and zero temporary bytes. This is one short CI run with drain floor 500, not sustained production capacity or CPU/RSS profiling. Production defaults and staging backlog remain unchanged.
 
+### Verified #270 request-cost run
+
+The [successful open-loop workflow](https://github.com/arashrasoulzadeh/eye/actions/runs/48517834749) on December 10, 2026 tested commit `7bc2dbc8c03814eecb8914a2fe71e8b26fb58f29` with the same nominal 1,200 events/s offer profile. It attempted all 12,000 offers in 9.975 s without client drops. Initial confirmation was 3,327 (333.28 events/s); 8,673 were sampled and rejected. The selective recovery pass attempted 8,673 events in 357 requests, of which 206 returned a non-200 status or error. Final confirmation was 6,467, with 5,533 unconfirmed offers, not loss of acknowledged writes. Exact durable reconciliation passed.
+
+The fixture counted 400 initial ingest, 357 retry ingest, 400 initial receipt and 400 final receipt requests. None of the 800 receipt requests returned 429. Ingest-only request amplification was 1.8925×, and ingest plus receipt request amplification was 3.8925× relative to initial ingest requests. These ratios exclude setup and other non-ingestion fixture calls.
+
+HTTP p50/p95/p99 were 7.132/21.508/27.091 ms. Sampled peak pending depth was 2,924 and oldest age 5,896 ms; initial drain took 0.252 s. Total elapsed time was 39.077 s, or 165.49 confirmed events/s including reconciliation and recovery. Database deltas included 6,329 commits, zero rollbacks and deadlocks, 36 blocks read, 1,052,034 cache hits and zero temporary bytes. Per-tenant confirmed counts were 1,638, 1,645, 1,593 and 1,591.
+
+The observed sample/rejection count and queue pressure justify a controlled comparison of sampling and drain policies, not changing production defaults. Both #176 and #270 are short disposable CI runs, not evidence of sustained 1,000 confirmed events/s or an established SLO.
+
 ## Production performance verification
 
 Run authenticated ingestion and representative analytics queries against an isolated staging deployment with the same PostgreSQL/TimescaleDB version, indexes and configuration as production. Use synthetic or approved sanitized events; never load-test the production database without an approved plan.
