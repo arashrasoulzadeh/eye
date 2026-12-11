@@ -48,6 +48,8 @@ spec:
             - { name: BROKER_URL, value: redis://eye-redis:6379 }
             - { name: INGEST_DRAIN_MIN_EVENTS, value: "0" }
             - { name: INGEST_DRAIN_ADAPTIVE_MAX_EVENTS, value: "0" }
+            - { name: INGEST_SAMPLING_LOW_DEPTH, value: "50" }
+            - { name: INGEST_SAMPLING_HIGH_DEPTH, value: "200" }
             - { name: INGEST_RECEIPT_RETENTION_HOURS, value: "720" }
             - { name: SCHEMA_MODE, value: "off" }
             - { name: PII_FIELDS, value: "" }
