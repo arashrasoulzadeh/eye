@@ -86,6 +86,66 @@ describe("EyeClient", () => {
     }
   });
 
+  it("does not restore a superseded session after client teardown", async () => {
+    let finishOld!: (response: Response) => void;
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { finishOld = resolve; }))
+      .mockResolvedValueOnce(Response.json({ ID: "replacement-session" }));
+    (globalThis as any).fetch = fetchMock;
+    const opts = { tenantId: "t1", endpoint: "http://api", flushIntervalMs: 0 };
+    const old = new EyeClient(opts);
+    const pending = old.ensureSession("http://api", "key");
+    const rejected = expect(pending).rejects.toThrow(/session creation superseded/);
+    old.destroy();
+    const replacement = new EyeClient(opts);
+    expect(await replacement.ensureSession("http://api", "key", { forceNew: true })).toBe("replacement-session");
+    finishOld(Response.json({ ID: "old-session" }));
+    await rejected;
+    expect(old.getSessionId()).toBeNull();
+    expect(replacement.getSessionId()).toBe("replacement-session");
+    expect(localStorage.getItem('eye_session_id:v2:["t1","http://api"]')).toBe("replacement-session");
+  });
+
+  it("allows explicit session creation after teardown without stale cleanup clearing the new request", async () => {
+    const finish: Array<(response: Response) => void> = [];
+    const fetchMock = vi.fn().mockImplementation(() => new Promise<Response>(resolve => { finish.push(resolve); }));
+    (globalThis as any).fetch = fetchMock;
+    const client = new EyeClient({ tenantId: "t1", flushIntervalMs: 0 });
+    const old = client.ensureSession("http://api", "key");
+    const rejected = expect(old).rejects.toThrow(/session creation superseded/);
+    client.destroy();
+    const current = client.ensureSession("http://api", "key");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    finish[0](Response.json({ ID: "old-session" }));
+    await rejected;
+    const joined = client.ensureSession("http://api", "key");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    finish[1](Response.json({ ID: "new-session" }));
+    expect(await current).toBe("new-session");
+    expect(await joined).toBe("new-session");
+    expect(localStorage.getItem('eye_session_id:v2:["t1","http://api"]')).toBe("new-session");
+    client.destroy();
+    expect(await client.ensureSession("http://api", "key")).toBe("new-session");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("invalidates session responses still decoding their body at teardown", async () => {
+    let finishBody!: (body: { ID: string }) => void;
+    const body = new Promise<{ ID: string }>(resolve => { finishBody = resolve; });
+    const json = vi.fn(() => body);
+    (globalThis as any).fetch = vi.fn().mockResolvedValue({ ok: true, json });
+    const client = new EyeClient({ tenantId: "t1", flushIntervalMs: 0, persistSession: false });
+    const pending = client.ensureSession("http://api", "key");
+    const rejected = expect(pending).rejects.toThrow(/session creation superseded/);
+    await Promise.resolve();
+    expect(json).toHaveBeenCalledTimes(1);
+    client.destroy();
+    finishBody({ ID: "late-body" });
+    await rejected;
+    expect(client.getSessionId()).toBeNull();
+    expect(localStorage.getItem('eye_session_id:v2:["t1","http://api"]')).toBeNull();
+  });
+
   it("sends a device object in the session-creation body", async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ session_id: "s1" }) });
     (globalThis as any).fetch = fetchMock;
