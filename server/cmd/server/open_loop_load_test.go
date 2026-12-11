@@ -70,6 +70,32 @@ type openLoopAttempt struct {
 	err error
 }
 
+// Request measurements are grouped by tenant rather than producer.
+// Initial latencies include failed attempts; retry errors count non-200
+// responses or transport/response errors, not sampled events.
+type openLoopTenantRequestStats struct {
+	latencies, scheduledLatencies []time.Duration
+	initialErrors, retryRequests, retryErrors int
+}
+
+func (s *openLoopTenantRequestStats) recordInitial(a openLoopAttempt) {
+	s.latencies = append(s.latencies, a.latency)
+	s.scheduledLatencies = append(s.scheduledLatencies, a.scheduledLatency)
+	if a.err != nil || a.status != http.StatusOK { s.initialErrors++ }
+}
+
+func (s *openLoopTenantRequestStats) recordRetry(a openLoopAttempt) {
+	s.retryRequests++
+	if a.err != nil || a.status != http.StatusOK { s.retryErrors++ }
+}
+
+func openLoopPercentileMS(values []time.Duration, p int) float64 {
+	if len(values) == 0 { return 0 }
+	sorted := append([]time.Duration(nil), values...)
+	sort.Slice(sorted, func(i,j int) bool { return sorted[i] < sorted[j] })
+	return float64(sorted[(p*len(sorted)+99)/100-1])/float64(time.Millisecond)
+}
+
 func openLoopRetryAfter(value string,now time.Time)time.Time{
 	if seconds,err:=strconv.ParseUint(strings.TrimSpace(value),10,64);err==nil {
 		return now.Add(time.Duration(min(seconds,86400))*time.Second)
@@ -283,7 +309,9 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	attempts:=make([]openLoopAttempt,0,pacing.offered)
 	var initialSampled,initialRejected,initialReportedAccepted,transient,transportErrors int
 	var latencies,scheduledLatencies []time.Duration
+	tenantRequestStats := make([]openLoopTenantRequestStats, tenantCount)
 	for a:=range results{
+		tenantRequestStats[tenantMapping[a.batch.tenant]].recordInitial(a)
 		attempts=append(attempts,a)
 		latencies=append(latencies,a.latency);scheduledLatencies=append(scheduledLatencies,a.scheduledLatency)
 		initialSampled+=a.sampled;initialRejected+=a.rejected;initialReportedAccepted+=a.accepted
@@ -329,7 +357,10 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	for i:=0;i<workerCount;i++{wg.Add(1);go func(){defer wg.Done();for r:=range recovery{recoveryResults<-admit(r.batch,r.events)}}()}
 	wg.Wait();close(recoveryResults)
 	var retryErrors int
-	for r:=range recoveryResults{if r.err!=nil||r.status!=200{retryErrors++}}
+	for r:=range recoveryResults{
+		tenantRequestStats[tenantMapping[r.batch.tenant]].recordRetry(r)
+		if r.err!=nil||r.status!=200{retryErrors++}
+	}
 	waitEmpty()
 	stopSample()
 	peak:=<-samples
@@ -374,14 +405,24 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 		var rawBytes int64
 		if err:=db.Model(&model.Event{}).Where("tenant_id = ?",s.id).Select("COALESCE(SUM(octet_length(payload)::bigint+octet_length(dims)::bigint),0)").Scan(&rawBytes).Error;err!=nil||usage.EventCount!=n||usage.StorageBytes!=rawBytes{t.Fatalf("quota mismatch tenant=%d",i)}
 	}
+	var measuredInitial, measuredRetries, measuredRetryErrors int
+	for i, stats := range tenantRequestStats {
+		if len(stats.latencies)*batchSize != tenantAttempted[i] || len(stats.scheduledLatencies) != len(stats.latencies) {
+			t.Fatalf("tenant request accounting mismatch tenant=%d", i)
+		}
+		measuredInitial += len(stats.latencies)
+		measuredRetries += stats.retryRequests
+		measuredRetryErrors += stats.retryErrors
+		t.Logf("OPEN_LOOP_TENANT_REQUESTS tenant=%d initial_requests=%d initial_errors=%d http_p50_ms=%.3f http_p95_ms=%.3f http_p99_ms=%.3f scheduled_p95_ms=%.3f retry_requests=%d retry_errors=%d",
+			i,len(stats.latencies),stats.initialErrors,openLoopPercentileMS(stats.latencies,50),openLoopPercentileMS(stats.latencies,95),openLoopPercentileMS(stats.latencies,99),openLoopPercentileMS(stats.scheduledLatencies,95),stats.retryRequests,stats.retryErrors)
+	}
+	if measuredInitial != len(attempts) || measuredRetries != len(retries) || measuredRetryErrors != retryErrors {
+		t.Fatal("tenant request totals disagree with workload totals")
+	}
 	for i,n := range perTenant {
 		t.Logf("OPEN_LOOP_TENANT tenant=%d offered=%d attempted=%d initial_confirmed=%d final_confirmed=%d client_dropped=%d unconfirmed=%d",i,tenantOffered[i],tenantAttempted[i],tenantInitial[i],n,tenantOffered[i]-tenantAttempted[i],int64(tenantOffered[i])-n)
 	}
 	after:=databaseStats()
-	pct:=func(values []time.Duration,p int)float64{
-		sort.Slice(values,func(i,j int)bool{return values[i]<values[j]})
-		return float64(values[(p*len(values)+99)/100-1])/float64(time.Millisecond)
-	}
 	allReceiptStats:=initialReceiptStats
 	allReceiptStats.add(finalReceiptStats)
 	t.Logf("OPEN_LOOP_REQUEST_COST initial_ingest_requests=%d retry_ingest_requests=%d initial_receipt_requests=%d final_receipt_requests=%d receipt_throttled=%d ingest_request_amplification=%.4f total_request_amplification=%.4f",
@@ -391,5 +432,5 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	offered:=pacing.offered*batchSize
 	attempted:=len(attempts)*batchSize
 	t.Logf("OPEN_LOOP_LOAD nominal_offered_eps=%d route=/ingest/stream offered=%d attempted=%d client_dropped=%d offer_seconds=%.3f producer_max_lag_ms=%.3f initial_request_seconds=%.3f initial_drain_seconds=%.3f initial_reported_accepted=%d initial_confirmed=%d initial_sampled=%d initial_reported_rejected=%d transient_http=%d transport_or_response_errors=%d retry_requests=%d retry_events=%d retry_deferred=%d retry_errors=%d final_confirmed=%d unconfirmed_attempted=%d total_not_confirmed=%d initial_confirmed_eps=%.2f total_seconds=%.3f completed_eps=%.2f http_p50_ms=%.3f http_p95_ms=%.3f http_p99_ms=%.3f scheduled_p95_ms=%.3f sampled_peak_pending=%d sampled_oldest_pending_ms=%d db_commits_delta=%d db_rollbacks_delta=%d db_blocks_read_delta=%d db_blocks_hit_delta=%d db_temp_bytes_delta=%d db_deadlocks_delta=%d per_tenant=%v",
-		producers*batchSize*int(time.Second/interval),offered,attempted,pacing.dropped*batchSize,offerElapsed.Seconds(),float64(pacing.maxLag)/float64(time.Millisecond),firstDone.Sub(start).Seconds(),firstDrained.Sub(firstDone).Seconds(),initialReportedAccepted,len(initial),initialSampled,initialRejected,transient,transportErrors,len(retries),retryEvents,retryDeferred,retryErrors,len(final),attempted-len(final),offered-len(final),float64(len(initial))/firstDone.Sub(start).Seconds(),time.Since(start).Seconds(),float64(len(final))/time.Since(start).Seconds(),pct(latencies,50),pct(latencies,95),pct(latencies,99),pct(scheduledLatencies,95),peak.Depth,peak.OldestMS,after.Commits-before.Commits,after.Rollbacks-before.Rollbacks,after.BlocksRead-before.BlocksRead,after.BlocksHit-before.BlocksHit,after.TempBytes-before.TempBytes,after.Deadlocks-before.Deadlocks,perTenant)
+		producers*batchSize*int(time.Second/interval),offered,attempted,pacing.dropped*batchSize,offerElapsed.Seconds(),float64(pacing.maxLag)/float64(time.Millisecond),firstDone.Sub(start).Seconds(),firstDrained.Sub(firstDone).Seconds(),initialReportedAccepted,len(initial),initialSampled,initialRejected,transient,transportErrors,len(retries),retryEvents,retryDeferred,retryErrors,len(final),attempted-len(final),offered-len(final),float64(len(initial))/firstDone.Sub(start).Seconds(),time.Since(start).Seconds(),float64(len(final))/time.Since(start).Seconds(),openLoopPercentileMS(latencies,50),openLoopPercentileMS(latencies,95),openLoopPercentileMS(latencies,99),openLoopPercentileMS(scheduledLatencies,95),peak.Depth,peak.OldestMS,after.Commits-before.Commits,after.Rollbacks-before.Rollbacks,after.BlocksRead-before.BlocksRead,after.BlocksHit-before.BlocksHit,after.TempBytes-before.TempBytes,after.Deadlocks-before.Deadlocks,perTenant)
 }
