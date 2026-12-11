@@ -67,3 +67,30 @@ func TestOpenLoopSchedulerRequestAmplification(t *testing.T) {
 		t.Fatalf("no retry amplification=%v, want 1", got)
 	}
 }
+
+func TestOpenLoopSchedulerDrainProfiles(t *testing.T) {
+	for _, tc := range []struct {
+		floor, cap, want string
+	}{
+		{"500", "0", "fixed"},
+		{"500", "1000", "adaptive"},
+		{"", "0", ""},
+		{"0", "1000", ""},
+		{"50", "0", ""},
+		{"500", "", ""},
+		{"500", "2000", ""},
+		{"500", "-1", ""},
+		{"500", "invalid", ""},
+	} {
+		t.Run(tc.floor+"/"+tc.cap, func(t *testing.T) {
+			profile, err := openLoopDrainProfile(tc.floor, tc.cap)
+			if tc.want == "" {
+				if err == nil { t.Fatal("uncontrolled drain profile accepted") }
+				return
+			}
+			if err != nil || profile != tc.want {
+				t.Fatalf("profile=%q err=%v want=%q", profile, err, tc.want)
+			}
+		})
+	}
+}

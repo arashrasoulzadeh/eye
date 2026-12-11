@@ -113,8 +113,24 @@ func openLoopLookupWithBackoff(ctx context.Context, post func()(int,http.Header,
 	return stats,fmt.Errorf("receipt reconciliation exhausted")
 }
 
+// Only compare the two predeclared drain profiles in an isolated CI fixture.
+func openLoopDrainProfile(floor, cap string) (string, error) {
+	if floor == "500" {
+		switch cap {
+		case "0":
+			return "fixed", nil
+		case "1000":
+			return "adaptive", nil
+		}
+	}
+	return "", fmt.Errorf("unsupported open-loop drain profile")
+}
+
 func TestPostgresOpenLoopAPI(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS")!="true"||os.Getenv("EYE_TEST_OPEN_LOOP")!="1"||os.Getenv("EYE_TEST_MATERIALIZED_QUOTA")!="1"{t.Skip("isolated Actions open-loop fixture only")}
+	profile, profileErr := openLoopDrainProfile(os.Getenv("INGEST_DRAIN_MIN_EVENTS"), os.Getenv("INGEST_DRAIN_ADAPTIVE_MAX_EVENTS"))
+	if profileErr != nil { t.Fatal(profileErr) }
+	t.Logf("OPEN_LOOP_PROFILE profile=%s drain_floor=500 adaptive_cap=%s", profile, os.Getenv("INGEST_DRAIN_ADAPTIVE_MAX_EVENTS"))
 	for env,user:=range map[string]string{"RUNTIME_DATABASE_URL":"eye_runtime","INGEST_DATABASE_URL":"eye_ingest"} {
 		u,err:=url.Parse(os.Getenv(env))
 		if err!=nil||u.Host!="127.0.0.1:5432"||u.Path!="/eye_open_loop"||u.User==nil||u.User.Username()!=user {t.Fatal("unexpected disposable database configuration")}
