@@ -1,6 +1,6 @@
 type FieldChangeMetadata = { name?: string; id?: string; type: string };
 
-function ordinaryAutocomplete(value: string | undefined): boolean {
+function ordinaryAutocomplete(value: string | null | undefined): boolean {
   const purpose = (value || "").trim().toLowerCase();
   return purpose === "" || purpose === "on" || purpose === "off";
 }
@@ -11,6 +11,6 @@ export function fieldChangeMetadata(target: HTMLElement | null): FieldChangeMeta
   const field = target as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
   const type = field.type;
   if (target.tagName === "INPUT" && ["password", "hidden", "email", "tel", "file"].includes(type)) return undefined;
-  if (!ordinaryAutocomplete(field.autocomplete) || !ordinaryAutocomplete(field.form?.autocomplete)) return undefined;
+  if (!ordinaryAutocomplete(field.getAttribute("autocomplete")) || !ordinaryAutocomplete(field.form?.getAttribute("autocomplete"))) return undefined;
   return { name: field.name || undefined, id: field.id || undefined, type };
 }
