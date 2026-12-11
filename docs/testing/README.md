@@ -232,6 +232,25 @@ Balanced fixed final counts were 1142, 1128, 1109 and 1168 (36.97–38.93% of ea
 
 The quiet tenant retained admissions, while the skewed profile had a larger sampled queue and markedly higher global p99 than balanced adaptive. These are aggregate HTTP latencies, not per-tenant latency measurements. Different tenant counts and independent runner resources are confounders; the result does not prove a causal improvement, fairness, query/intelligence isolation or a production SLO. Unconfirmed offers are not loss of acknowledged writes. Continue repeated comparisons and concurrent-reader staging tests before changing production settings.
 
+### Verified #285 per-tenant latency repeat
+
+The [successful workflow](https://github.com/arashrasoulzadeh/eye/actions/runs/48807772273) tested commit `07d6e0ab5e1c775238ef3bfed80b6c0ac0d5fc6c` on December 11, 2026. All three profiles attempted 12000 events without client drops, initial request errors or receipt throttling; exact durability reconciliation passed.
+
+| Profile | Tenant | Initial requests | Final confirmed events | HTTP p50/p95/p99 (ms) | Scheduled p95 (ms) | Retry requests/errors |
+|---|---:|---:|---:|---:|---:|---:|
+| fixed | 0 | 100 | 1421 | 9.374/31.303/76.213 | 31.364 | 97/61 |
+| fixed | 1 | 100 | 1424 | 9.310/41.569/152.862 | 41.858 | 98/60 |
+| fixed | 2 | 100 | 1480 | 9.253/35.285/115.759 | 35.688 | 98/60 |
+| fixed | 3 | 100 | 1417 | 9.677/27.672/102.851 | 28.661 | 98/59 |
+| adaptive | 0 | 100 | 1219 | 22.404/45.353/74.406 | 46.293 | 98/58 |
+| adaptive | 1 | 100 | 1195 | 18.519/43.774/116.654 | 44.740 | 98/57 |
+| adaptive | 2 | 100 | 1166 | 20.833/42.101/117.600 | 42.885 | 98/63 |
+| adaptive | 3 | 100 | 1211 | 20.128/39.581/59.392 | 40.489 | 99/56 |
+| adaptive-skewed | 0 | 300 | 4552 | 17.839/93.240/130.917 | 93.601 | 271/131 |
+| adaptive-skewed | 1 | 100 | 1507 | 16.470/82.737/144.684 | 83.819 | 91/42 |
+
+All latency percentiles describe initial requests (including failed attempts if present), not event-level confirmation latency. Each initial request offers 30 events. Fixed balanced confirmed 5742 (152.83/s overall), adaptive balanced 4791 (137.32/s), and adaptive skewed 6059 (170.19/s). Unlike #273 and #283, fixed exceeded adaptive balanced final confirmation in this run. Quiet-tenant p99 was 144.684 ms despite its lower offered rate; hot-tenant p99 was 130.917 ms. These independent runner observations are not controlled hardware comparisons, causal estimates, or production SLOs. No production tuning is justified by this repeat alone.
+
 ## Production performance verification
 
 Run authenticated ingestion and representative analytics queries against an isolated staging deployment with the same PostgreSQL/TimescaleDB version, indexes and configuration as production. Use synthetic or approved sanitized events; never load-test the production database without an approved plan.
