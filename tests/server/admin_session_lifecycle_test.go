@@ -308,3 +308,59 @@ func TestAdminSessionCredentialBoundaries(t *testing.T) {
 		t.Fatalf("database error disclosed: %d %q",w.Code,w.Body.String())
 	}
 }
+
+func TestAdminAccountRequestBoundaries(t *testing.T) {
+	writer, _ := adminLifecycleDB(t)
+	user := model.AdminUser{ID:"boundary-user",Email:"boundary@example.test",Name:"Original",Role:"viewer",Status:"active"}
+	if err:=writer.Create(&user).Error;err!=nil { t.Fatal(err) }
+	makeAdminSession(t,writer,"boundary-session",user.ID,user.Email,time.Now().Add(time.Hour).Unix())
+	h:= &handler.AdminUsersHandler{DB:writer}
+	call:=func(method,path,body string,ctx context.Context)*httptest.ResponseRecorder {
+		t.Helper()
+		w:=httptest.NewRecorder()
+		h.ServeHTTP(w,httptest.NewRequest(method,path,strings.NewReader(body)).WithContext(ctx))
+		if w.Header().Get("Cache-Control")!="no-store" { t.Errorf("%s %s response cacheable",method,path) }
+		return w
+	}
+	ctx:=context.Background()
+	valid:=`{"email":"new@example.test","name":"Changed","role":"admin","status":"suspended"}`
+	for _,method:=range []string{http.MethodPost,http.MethodPut} {
+		path:="/admin-users"
+		if method==http.MethodPut { path+="/"+user.ID }
+		for _,tc:=range []struct{body string;status int}{
+			{valid+" {}",400},{valid+" trailing",400},{"null",400},{"[]",400},{"",400},
+			{valid+strings.Repeat(" ",16<<10),413},
+		} {
+			if w:=call(method,path,tc.body,ctx);w.Code!=tc.status {
+				t.Errorf("%s body length %d status=%d want=%d",method,len(tc.body),w.Code,tc.status)
+			}
+		}
+	}
+	var users []model.AdminUser
+	if err:=writer.Find(&users).Error;err!=nil || len(users)!=1 || users[0].Email!=user.Email || users[0].Name!=user.Name || users[0].Role!=user.Role || users[0].Status!=user.Status {
+		t.Fatalf("rejected mutations changed accounts: %v",err)
+	}
+	var session model.AdminSession
+	if err:=writer.First(&session,"id = ?","boundary-session").Error;err!=nil || session.RevokedAt!=0 {
+		t.Fatal("rejected mutations revoked an existing session")
+	}
+	if w:=call(http.MethodGet,"/admin-users?page=true","",ctx);w.Code!=200 { t.Fatalf("valid list status=%d",w.Code) }
+	if w:=call(http.MethodPost,"/admin-users",`{"email":"invite@example.test"} `,ctx);w.Code!=201 || !strings.Contains(w.Body.String(),"invitation_token") {
+		t.Fatalf("valid invitation status=%d",w.Code)
+	}
+	if w:=call(http.MethodPut,"/admin-users/"+user.ID,valid+" ",ctx);w.Code!=200 { t.Fatalf("valid update status=%d",w.Code) }
+	if err:=writer.First(&session,"id = ?","boundary-session").Error;err!=nil || session.RevokedAt==0 { t.Fatal("valid status change did not revoke session") }
+	cancelled,cancel:=context.WithCancel(ctx)
+	cancel()
+	for _,tc:=range []struct{method,path,body,message string;status int}{
+		{http.MethodGet,"/admin-users","", "admin account list unavailable\n",500},
+		{http.MethodGet,"/admin-users?page=true","", "admin account list unavailable\n",500},
+		{http.MethodPost,"/admin-users",`{"email":"cancelled@example.test"}`,"admin account creation failed\n",400},
+		{http.MethodPut,"/admin-users/"+user.ID,valid,"admin account update failed\n",400},
+		{http.MethodDelete,"/admin-users/"+user.ID,"","admin account deletion failed\n",500},
+	} {
+		w:=call(tc.method,tc.path,tc.body,cancelled)
+		if w.Code!=tc.status || w.Body.String()!=tc.message { t.Errorf("cancelled %s returned %d %q",tc.method,w.Code,w.Body.String()) }
+	}
+	if w:=call(http.MethodDelete,"/admin-users/"+user.ID,"",ctx);w.Code!=204 { t.Fatalf("valid delete status=%d",w.Code) }
+}
