@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/pflag"
@@ -33,6 +34,8 @@ type Config struct {
 	IngestReceiptRetentionHours int `mapstructure:"ingest_receipt_retention_hours"`
 	IngestDrainMinEvents int `mapstructure:"ingest_drain_min_events"`
 	IngestDrainAdaptiveMaxEvents int `mapstructure:"ingest_drain_adaptive_max_events"`
+	IngestSamplingLowDepth int `mapstructure:"ingest_sampling_low_depth"`
+	IngestSamplingHighDepth int `mapstructure:"ingest_sampling_high_depth"`
 	SnapshotDir         string `mapstructure:"snapshot_dir"`
 	PIIFields           string `mapstructure:"pii_fields"`
 	PIIDetection        bool   `mapstructure:"pii_detection"`
@@ -92,6 +95,8 @@ func Load() (*Config, error) {
 		"ingest_receipt_retention_hours",
 		"ingest_drain_min_events",
 		"ingest_drain_adaptive_max_events",
+		"ingest_sampling_low_depth",
+		"ingest_sampling_high_depth",
 		"snapshot_dir",
 		"pii_fields",
 		"pii_detection",
@@ -125,6 +130,8 @@ func Load() (*Config, error) {
 	viper.SetDefault("ingest_receipt_retention_hours", 24*30)
 	viper.SetDefault("ingest_drain_min_events", 0)
 	viper.SetDefault("ingest_drain_adaptive_max_events", 0)
+	viper.SetDefault("ingest_sampling_low_depth", 50)
+	viper.SetDefault("ingest_sampling_high_depth", 200)
 	viper.SetDefault("snapshot_dir", "./snapshots")
 	viper.SetDefault("session_disable_ip", false)
 	viper.SetDefault("session_disable_user_agent", false)
@@ -166,6 +173,14 @@ func Load() (*Config, error) {
 	if c.IngestDrainMinEvents < 0 || c.IngestDrainMinEvents > 500 {
 		return nil, fmt.Errorf("ingest_drain_min_events must be between 0 and 500")
 	}
+	// Parse the raw values as integers so weak configuration decoding cannot
+	// silently truncate a fractional depth.
+	low, lowErr := strconv.Atoi(viper.GetString("ingest_sampling_low_depth"))
+	high, highErr := strconv.Atoi(viper.GetString("ingest_sampling_high_depth"))
+	if lowErr != nil || highErr != nil || low < 1 || high <= low || high > 2000 {
+		return nil, fmt.Errorf("sampling thresholds must be integers with 1 <= ingest_sampling_low_depth < ingest_sampling_high_depth <= 2000")
+	}
+	c.IngestSamplingLowDepth, c.IngestSamplingHighDepth = low, high
 	// An explicitly configured secret file must not silently fall back to an
 	// environment value or development default when the mount is broken.
 	for _, secret := range []struct {
