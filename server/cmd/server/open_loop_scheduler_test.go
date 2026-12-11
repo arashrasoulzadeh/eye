@@ -94,3 +94,30 @@ func TestOpenLoopSchedulerDrainProfiles(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenLoopSchedulerTenantWorkloads(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want [4]int
+		tenants int
+		offered []int
+	}{
+		{"balanced", [4]int{0,1,2,3}, 4, []int{3000,3000,3000,3000}},
+		{"skewed", [4]int{0,0,0,1}, 2, []int{9000,3000}},
+	} {
+		t.Run(tc.name,func(t *testing.T){
+			mapping, tenants, err := openLoopTenantWorkload(tc.name)
+			if err != nil || mapping != tc.want || tenants != tc.tenants {
+				t.Fatalf("mapping=%v tenants=%d err=%v",mapping,tenants,err)
+			}
+			offered := make([]int, tenants)
+			for _, tenant := range mapping { offered[tenant] += 100*30 }
+			for i, want := range tc.offered {
+				if offered[i] != want { t.Fatalf("tenant=%d offered=%d want=%d",i,offered[i],want) }
+			}
+		})
+	}
+	for _, name := range []string{"", "unknown", "SKEWED"} {
+		if _,_,err := openLoopTenantWorkload(name); err == nil { t.Fatalf("unsupported workload %q accepted",name) }
+	}
+}
