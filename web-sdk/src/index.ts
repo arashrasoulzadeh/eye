@@ -120,6 +120,7 @@ export class EyeClient {
   private readonly receiptAwareFlush: boolean;
   private readonly receiptMaxAttempts: number;
   private receiptNotBefore = 0;
+  private sessionGeneration = 0;
   private activeSession?: { endpoint: string; apiKey: string; promise: Promise<string> };
   private activeFlush?: { endpoint: string; apiKey: string; signal?: AbortSignal; promise: Promise<void> };
 
@@ -149,9 +150,11 @@ export class EyeClient {
     }
   }
 
-  /** Stops the time-based auto-flush timer. */
+  /** Stops the auto-flush timer and invalidates outstanding session creation. */
   destroy() {
     if (this.timer) clearInterval(this.timer);
+    this.sessionGeneration++;
+    this.activeSession = undefined;
   }
 
   /** The current session id, or null before ensureSession() has resolved. */
@@ -184,12 +187,13 @@ export class EyeClient {
       if (this.usePersistentSession) persistSession(this.sessionStorageKey(endpoint), null);
     }
     if (this.sessionId) return this.sessionId;
-    const promise = this.createSession(endpoint, apiKey);
+    const promise = this.createSession(endpoint, apiKey, this.sessionGeneration);
     this.activeSession = {endpoint, apiKey, promise};
     try {
       return await promise;
     } finally {
-      this.activeSession = undefined;
+      // A superseded request must not clear a newer explicit request.
+      if (this.activeSession?.promise === promise) this.activeSession = undefined;
     }
   }
 
@@ -201,7 +205,7 @@ export class EyeClient {
       : DEFAULTS.storageKey + ":v3:" + JSON.stringify([this.storageNamespace, this.tenantId, endpoint]);
   }
 
-  private async createSession(endpoint: string, apiKey: string): Promise<string> {
+  private async createSession(endpoint: string, apiKey: string, generation: number): Promise<string> {
     const res = await fetch(endpoint + "/sessions", {
       method: "POST",
       redirect: "manual",
@@ -217,6 +221,10 @@ export class EyeClient {
     const sessionId = data?.session_id ?? data?.ID ?? data?.id;
     if (typeof sessionId !== "string" || !sessionId.trim()) {
       throw new Error("[eye] session creation returned no id");
+    }
+    // Teardown may occur while fetch or response decoding is pending.
+    if (generation !== this.sessionGeneration) {
+      throw new Error("[eye] session creation superseded");
     }
     this.sessionId = sessionId;
     if (this.usePersistentSession) persistSession(this.sessionStorageKey(endpoint), sessionId);
