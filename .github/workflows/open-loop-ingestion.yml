@@ -13,6 +13,15 @@ permissions:
 
 jobs:
   open-loop:
+    name: Open-loop (${{ matrix.profile }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: fixed
+            adaptive_cap: "0"
+          - profile: adaptive
+            adaptive_cap: "1000"
     runs-on: ubuntu-latest
     timeout-minutes: 12
     services:
@@ -39,6 +48,9 @@ jobs:
         run: go build -o "$RUNNER_TEMP/eye-open-loop-server" ./server/cmd/server
       - name: Measure independently paced offered load
         shell: bash
+        env:
+          INGEST_DRAIN_ADAPTIVE_MAX_EVENTS: ${{ matrix.adaptive_cap }}
+          EYE_EXPECTED_DRAIN_PROFILE: ${{ matrix.profile }}
         run: |
           set -euo pipefail
           work="$(mktemp -d "$RUNNER_TEMP/eye-open-loop.XXXXXX")"
@@ -79,11 +91,12 @@ jobs:
           done
           curl -fsS http://127.0.0.1:18082/readyz | jq -e '.status == "ready"' >/dev/null
           go test ./server/cmd/server -run '^TestPostgresOpenLoopAPI$' -v -count=1 -timeout=3m | tee postgres-open-loop.txt
+          grep -F "OPEN_LOOP_PROFILE profile=$EYE_EXPECTED_DRAIN_PROFILE drain_floor=500 adaptive_cap=$INGEST_DRAIN_ADAPTIVE_MAX_EVENTS" postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
           grep 'OPEN_LOOP_LOAD nominal_offered_eps=' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
           grep 'OPEN_LOOP_REQUEST_COST initial_ingest_requests=' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: postgres-open-loop
+          name: postgres-open-loop-${{ matrix.profile }}
           path: postgres-open-loop.txt
           if-no-files-found: ignore
