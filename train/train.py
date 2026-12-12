@@ -112,10 +112,18 @@ def outcome_metrics(bundle, rows):
     return {key: sum(values) / len(values) for key, values in errors.items() if values}
 
 
+def regression_metrics(previous_accuracy, previous_outcomes, accuracy, outcomes):
+    regressions = {}
+    if accuracy < previous_accuracy:
+        regressions["next_event_accuracy"] = {"previous": previous_accuracy, "candidate": accuracy}
+    for key, value in outcomes.items():
+        if value > previous_outcomes[key]:
+            regressions[key + "_brier"] = {"previous": previous_outcomes[key], "candidate": value}
+    return regressions
+
+
 def candidate_improved(previous_accuracy, previous_outcomes, accuracy, outcomes):
-    if accuracy < previous_accuracy or any(
-        value > previous_outcomes[key] for key, value in outcomes.items()
-    ):
+    if regression_metrics(previous_accuracy, previous_outcomes, accuracy, outcomes):
         return False
     return accuracy != previous_accuracy or outcomes != previous_outcomes
 
@@ -147,8 +155,9 @@ def main():
         previous = json.loads(args.previous.read_text())
         previous_accuracy = evaluate(previous, holdout)
         previous_outcomes = outcome_metrics(previous, holdout)
-        if accuracy < previous_accuracy or any(value > previous_outcomes[key] for key, value in outcomes.items()):
-            raise ValueError("Candidate regressed on held-out predictions")
+        regressions = regression_metrics(previous_accuracy, previous_outcomes, accuracy, outcomes)
+        if regressions:
+            raise ValueError("Candidate regressed on held-out predictions: " + json.dumps(regressions, sort_keys=True))
         if previous.get("schema") == 2 and not candidate_improved(previous_accuracy, previous_outcomes, accuracy, outcomes):
             print("Candidate did not improve held-out predictions; no release will be created.")
             return

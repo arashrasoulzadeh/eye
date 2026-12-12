@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from train.train import candidate_improved, load_batches
+from train.train import candidate_improved, load_batches, regression_metrics
 
 
 class LoadBatchesTest(unittest.TestCase):
@@ -30,6 +30,15 @@ class LoadBatchesTest(unittest.TestCase):
 
 
 class CandidateImprovementTest(unittest.TestCase):
+    def test_regression_diagnostics_report_all_worse_metrics(self):
+        self.assertEqual(regression_metrics(0.8, {"conversion": 0.1, "return": 0.3}, 0.7,
+                                            {"conversion": 0.2, "return": 0.2}),
+                         {"next_event_accuracy": {"previous": 0.8, "candidate": 0.7},
+                          "conversion_brier": {"previous": 0.1, "candidate": 0.2}})
+
+    def test_equal_or_improved_metrics_have_no_regressions(self):
+        self.assertEqual(regression_metrics(0.5, {"return": 0.2}, 0.6, {"return": 0.2}), {})
+
     def test_identical_candidate_is_not_an_improvement(self):
         self.assertFalse(candidate_improved(0.5, {"conversion": 0.2}, 0.5, {"conversion": 0.2}))
 
