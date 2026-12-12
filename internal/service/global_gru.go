@@ -64,7 +64,15 @@ func gruSigmoid(x float64) float64 {return 1/(1+math.Exp(-x))}
 // Predict returns the most likely next normalized event and its softmax probability.
 // The caller validates weights once at installation/scoring boundaries.
 func (g *GlobalGRU) Predict(events,gaps []string) (string,float64) {
-    if len(events)==0 {return "",0}
+    probs := g.distribution(events,gaps)
+    if len(probs)==0 {return "",0}
+    best:=0
+    for i,p:=range probs {if p>probs[best] {best=i}}
+    return g.Vocab[best],probs[best]
+}
+
+func (g *GlobalGRU) distribution(events,gaps []string) []float64 {
+    if len(events)==0 {return nil}
     ids:=make(map[string]int,len(g.Vocab))
     for i,v:=range g.Vocab {ids[v]=i}
     h,e:=g.HiddenSize,g.EmbeddingSize
@@ -102,6 +110,8 @@ func (g *GlobalGRU) Predict(events,gaps []string) (string,float64) {
         if logits[i]>logits[best] {best=i}
     }
     var sum float64
-    for _,v:=range logits {sum+=math.Exp(v-logits[best])}
-    return g.Vocab[best],1/sum
+    maximum:=logits[best]
+    for i,v:=range logits {logits[i]=math.Exp(v-maximum);sum+=logits[i]}
+    for i:=range logits {logits[i]/=sum}
+    return logits
 }

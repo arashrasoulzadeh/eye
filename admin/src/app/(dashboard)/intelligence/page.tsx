@@ -3,6 +3,7 @@
 import { useTimeRange } from "@/components/TimeRangeContext";
 import { useEffect, useState } from "react";
 import { useTenant } from "@/components/TenantContext";
+import { JourneyGeneration } from "@/components/JourneyGeneration";
 import { Button } from "@/components/Button";
 import { Card, CardHeader } from "@/components/Card";
 import { translate, useLanguage } from "@/components/LanguageContext";
@@ -131,6 +132,7 @@ export default function IntelligencePage() {
           {modelError && <p role="alert" className="text-danger">{t(modelError)}</p>}
         </div>
       </Card>
+      <JourneyGeneration />
       <Card>
         <CardHeader title={t("Last successful model")} />
         <p className="px-5 pb-5 text-sm">{version || t("No successful inference yet.")}</p>

@@ -2,6 +2,8 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
+	"net/url"
 	"io"
 	"net/http"
 	"os"
@@ -25,6 +27,10 @@ func (h *IntelligenceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	from, fromErr := strconv.ParseInt(r.URL.Query().Get("from_ts"), 10, 64)
 	to, toErr := strconv.ParseInt(r.URL.Query().Get("to_ts"), 10, 64)
 	action := r.URL.Query().Get("action")
+	if action == "generate" {
+		h.generateJourney(w, r)
+		return
+	}
 	if h.Updates != nil && ((action == "model-status" && r.Method == http.MethodGet) ||
 		(action == "download-model" && r.Method == http.MethodPost)) {
 		update := h.Updates.Status
@@ -406,4 +412,45 @@ func (h *IntelligenceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	json.NewEncoder(w).Encode(rows)
+}
+
+func (h *IntelligenceHandler) generateJourney(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(q) != 1 || len(q["action"]) != 1 || q.Get("action") != "generate" {
+		http.Error(w, "invalid generation query", http.StatusBadRequest)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	var body *service.GlobalGenerationRequest
+	err = decoder.Decode(&body)
+	if err == nil && body != nil {
+		var extra any
+		if err = decoder.Decode(&extra); err == io.EOF { err = nil } else if err == nil { err = errors.New("trailing data") }
+	}
+	if err != nil || body == nil {
+		var limit *http.MaxBytesError
+		if errors.As(err, &limit) { http.Error(w, "generation request too large", http.StatusRequestEntityTooLarge) } else { http.Error(w, "invalid generation request", http.StatusBadRequest) }
+		return
+	}
+	result, err := h.Svc.GenerateGlobalJourney(r.Context(), *body)
+	switch {
+	case errors.Is(err, service.ErrInvalidGeneration):
+		http.Error(w, "invalid normalized events or generation options", http.StatusBadRequest)
+	case errors.Is(err, service.ErrGenerationBusy):
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "generation busy", http.StatusTooManyRequests)
+	case err != nil:
+		http.Error(w, "installed GRU unavailable", http.StatusServiceUnavailable)
+	default:
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(result)
+	}
 }
