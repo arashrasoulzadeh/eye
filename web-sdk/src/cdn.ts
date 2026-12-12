@@ -15,6 +15,8 @@ export type AutoTrackOptions = {
   clicks?: boolean;
   /** Include document title in automatic page views. Explicit opt-in; default: false. */
   pageTitle?: boolean;
+  /** Include paths in automatic HTTP(S) URL dimensions. Default: true; false retains origins only. */
+  urlPath?: boolean;
   /** Include element text in automatic clicks. Explicit opt-in; default: false. */
   clickText?: boolean;
   /** Include raw exception messages and rejection reasons. Explicit opt-in; default: false. */
@@ -59,6 +61,7 @@ const AUTO_TRACK_DEFAULTS: Required<AutoTrackOptions> = {
   pageView: true,
   clicks: true,
   pageTitle: false,
+  urlPath: true,
   clickText: false,
   errorMessage: false,
   pageExit: true,
@@ -220,9 +223,9 @@ class EyeGlobal {
 
     if (auto.pageView) {
       safeTrack("page_view", {
-        url: automaticURL(window.location.href),
-        path: window.location.pathname,
-        referrer: automaticURL(document.referrer),
+        url: automaticURL(window.location.href, undefined, auto.urlPath),
+        ...(auto.urlPath ? { path: window.location.pathname } : {}),
+        referrer: automaticURL(document.referrer, undefined, auto.urlPath),
         ...(auto.pageTitle ? { title: document.title } : {}),
       });
     }
@@ -249,7 +252,8 @@ class EyeGlobal {
         }
         if (!el) return;
 
-        const href = el.tagName === "A" ? automaticURL((el as HTMLAnchorElement).href, window.location.href) : undefined;
+        const fullHref = el.tagName === "A" ? automaticURL((el as HTMLAnchorElement).href, window.location.href) : undefined;
+        const href = automaticURL(fullHref, undefined, auto.urlPath);
         const isOutbound = !!href && (() => {
           try {
             return new URL(href, window.location.href).hostname !== window.location.hostname;
@@ -257,7 +261,7 @@ class EyeGlobal {
             return false;
           }
         })();
-        const isDownload = !!href && DOWNLOAD_EXTENSIONS.test(new URL(href).pathname);
+        const isDownload = !!fullHref && DOWNLOAD_EXTENSIONS.test(new URL(fullHref).pathname);
 
         if (auto.clicks) {
           safeTrack("click", {
@@ -316,7 +320,7 @@ class EyeGlobal {
 
     if (auto.jsErrors) {
       const onError = (e: ErrorEvent) => {
-        safeTrack("js_error", { ...(auto.errorMessage ? { message: e.message } : {}), source: automaticURL(e.filename, window.location.href), line: e.lineno, col: e.colno });
+        safeTrack("js_error", { ...(auto.errorMessage ? { message: e.message } : {}), source: automaticURL(e.filename, window.location.href, auto.urlPath), line: e.lineno, col: e.colno });
       };
       const onRejection = (e: PromiseRejectionEvent) => {
         safeTrack("js_error", { ...(auto.errorMessage ? { message: String(e.reason) } : {}), kind: "unhandled_rejection" });
@@ -340,9 +344,9 @@ class EyeGlobal {
 
     if (auto.video) {
       const bind = (video: HTMLVideoElement) => {
-        const onPlay = () => safeTrack("video_play", { src: automaticURL(video.currentSrc, window.location.href), time: video.currentTime });
-        const onPause = () => safeTrack("video_pause", { src: automaticURL(video.currentSrc, window.location.href), time: video.currentTime });
-        const onEnded = () => safeTrack("video_ended", { src: automaticURL(video.currentSrc, window.location.href) });
+        const onPlay = () => safeTrack("video_play", { src: automaticURL(video.currentSrc, window.location.href, auto.urlPath), time: video.currentTime });
+        const onPause = () => safeTrack("video_pause", { src: automaticURL(video.currentSrc, window.location.href, auto.urlPath), time: video.currentTime });
+        const onEnded = () => safeTrack("video_ended", { src: automaticURL(video.currentSrc, window.location.href, auto.urlPath) });
         video.addEventListener("play", onPlay);
         video.addEventListener("pause", onPause);
         video.addEventListener("ended", onEnded);
