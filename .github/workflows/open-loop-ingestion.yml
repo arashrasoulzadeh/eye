@@ -23,16 +23,33 @@ jobs:
             adaptive_cap: "0"
             workload: balanced
             tenants: 4
+            sampling: baseline
+            low_depth: "50"
+            high_depth: "200"
           - label: adaptive
             profile: adaptive
             adaptive_cap: "1000"
             workload: balanced
             tenants: 4
+            sampling: baseline
+            low_depth: "50"
+            high_depth: "200"
           - label: adaptive-skewed
             profile: adaptive
             adaptive_cap: "1000"
             workload: skewed
             tenants: 2
+            sampling: baseline
+            low_depth: "50"
+            high_depth: "200"
+          - label: adaptive-raised-sampling
+            profile: adaptive
+            adaptive_cap: "1000"
+            workload: balanced
+            tenants: 4
+            sampling: raised
+            low_depth: "100"
+            high_depth: "500"
     runs-on: ubuntu-latest
     timeout-minutes: 12
     services:
@@ -64,6 +81,9 @@ jobs:
           EYE_EXPECTED_DRAIN_PROFILE: ${{ matrix.profile }}
           EYE_TEST_OPEN_LOOP_WORKLOAD: ${{ matrix.workload }}
           EYE_EXPECTED_TENANTS: ${{ matrix.tenants }}
+          INGEST_SAMPLING_LOW_DEPTH: ${{ matrix.low_depth }}
+          INGEST_SAMPLING_HIGH_DEPTH: ${{ matrix.high_depth }}
+          EYE_EXPECTED_SAMPLING_PROFILE: ${{ matrix.sampling }}
         run: |
           set -euo pipefail
           work="$(mktemp -d "$RUNNER_TEMP/eye-open-loop.XXXXXX")"
@@ -106,6 +126,7 @@ jobs:
           go test ./server/cmd/server -run '^TestPostgresOpenLoopAPI$' -v -count=1 -timeout=3m | tee postgres-open-loop.txt
           grep -F "OPEN_LOOP_PROFILE profile=$EYE_EXPECTED_DRAIN_PROFILE drain_floor=500 adaptive_cap=$INGEST_DRAIN_ADAPTIVE_MAX_EVENTS" postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
           grep -F "OPEN_LOOP_WORKLOAD workload=$EYE_TEST_OPEN_LOOP_WORKLOAD tenants=$EYE_EXPECTED_TENANTS producers=4" postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
+          grep -F "OPEN_LOOP_SAMPLING profile=$EYE_EXPECTED_SAMPLING_PROFILE low_depth=$INGEST_SAMPLING_LOW_DEPTH high_depth=$INGEST_SAMPLING_HIGH_DEPTH" postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
           test "$(grep -c 'OPEN_LOOP_TENANT tenant=' postgres-open-loop.txt)" -eq "$EYE_EXPECTED_TENANTS"
           grep 'OPEN_LOOP_TENANT tenant=' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
           test "$(grep -c 'OPEN_LOOP_TENANT_REQUESTS tenant=' postgres-open-loop.txt)" -eq "$EYE_EXPECTED_TENANTS"
