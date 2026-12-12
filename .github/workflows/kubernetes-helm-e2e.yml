@@ -33,6 +33,29 @@ jobs:
       - uses: azure/setup-kubectl@v4
         with:
           version: v1.33.1
+      - name: Validate sampling threshold chart configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(template fixture deploy/helm/eye
+            --set server.replicas=2
+            --set server.existingAuthSecret=auth
+            --set server.existingDatabaseSecret=database
+            --set server.databaseMigrationMode=external
+            --set server.enablePostgresRLS=true)
+          helm "${args[@]}" > "$RUNNER_TEMP/sampling-default.yaml"
+          grep -A1 'name: INGEST_SAMPLING_LOW_DEPTH$' "$RUNNER_TEMP/sampling-default.yaml" | grep -F 'value: "50"'
+          grep -A1 'name: INGEST_SAMPLING_HIGH_DEPTH$' "$RUNNER_TEMP/sampling-default.yaml" | grep -F 'value: "200"'
+          helm "${args[@]}" --set server.ingestSamplingLowDepth=100 --set server.ingestSamplingHighDepth=500 > "$RUNNER_TEMP/sampling-custom.yaml"
+          grep -A1 'name: INGEST_SAMPLING_LOW_DEPTH$' "$RUNNER_TEMP/sampling-custom.yaml" | grep -F 'value: "100"'
+          grep -A1 'name: INGEST_SAMPLING_HIGH_DEPTH$' "$RUNNER_TEMP/sampling-custom.yaml" | grep -F 'value: "500"'
+          for pair in 0:200 200:200 201:200 50:2001 1.5:200 50:invalid; do
+            if helm "${args[@]}" --set-string "server.ingestSamplingLowDepth=${pair%:*}" --set-string "server.ingestSamplingHighDepth=${pair#*:}" > "$RUNNER_TEMP/sampling-invalid.log" 2>&1; then
+              echo "invalid sampling threshold pair accepted: $pair" >&2
+              exit 1
+            fi
+            grep -F 'sampling thresholds must be integers' "$RUNNER_TEMP/sampling-invalid.log"
+          done
       - name: Build current commit images and in-cluster probe
         run: |
           set -euo pipefail

@@ -254,7 +254,7 @@ func run(ctx context.Context) error {
 	flagSvc := &service.FeatureFlagService{DB: db}
 	mux.Handle("/feature-flags", adminAuth(&handler.FeatureFlagsHandler{Svc: flagSvc}))
 	// Both ingest handlers use the durable queue depth for adaptive sampling.
-	sampler := service.NewSamplingController()
+	sampler := service.NewSamplingControllerWithThresholds(cfg.IngestSamplingLowDepth, cfg.IngestSamplingHighDepth)
 
 	// Phase 12: retention + the ingest rate limit become genuinely
 	// DB-backed and live-updatable via PUT /settings (see settings.go) —

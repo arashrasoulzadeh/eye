@@ -79,3 +79,14 @@ func TestSamplingController(t *testing.T) {
 		t.Errorf("Accept() accepted %d/1000 at rate 0.1, want ~100", accepted)
 	}
 }
+
+func TestSamplingControllerConfiguredThresholds(t *testing.T) {
+	sc:=NewSamplingControllerWithThresholds(100,500)
+	for _,tc:=range []struct{ depth int; rate float64 }{
+		{0,1},{99,1},{100,0.5},{499,0.5},{500,0.1},{2000,0.1},{499,0.5},{99,1},
+	}{
+		if got:=sc.UpdateRate(tc.depth);got!=tc.rate {
+			t.Fatalf("depth=%d rate=%v want=%v",tc.depth,got,tc.rate)
+		}
+	}
+}

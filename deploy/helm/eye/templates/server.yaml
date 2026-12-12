@@ -7,6 +7,11 @@
 {{- if or (not (regexMatch "^(0|[1-9][0-9]{0,4})$" $hours)) (gt (int $hours) 87600) }}
 {{- fail "server.ingestReceiptRetentionHours must be an integer from 0 to 87600" }}
 {{- end }}
+{{- $samplingLow := toString .Values.server.ingestSamplingLowDepth }}
+{{- $samplingHigh := toString .Values.server.ingestSamplingHighDepth }}
+{{- if or (not (regexMatch "^[1-9][0-9]{0,3}$" $samplingLow)) (not (regexMatch "^[1-9][0-9]{0,3}$" $samplingHigh)) (ge (int $samplingLow) (int $samplingHigh)) (gt (int $samplingHigh) 2000) }}
+{{- fail "sampling thresholds must be integers with 1 <= server.ingestSamplingLowDepth < server.ingestSamplingHighDepth <= 2000" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -61,6 +66,10 @@ spec:
               value: {{ .Values.server.ingestDrainMinEvents | quote }}
             - name: INGEST_DRAIN_ADAPTIVE_MAX_EVENTS
               value: {{ .Values.server.ingestDrainAdaptiveMaxEvents | quote }}
+            - name: INGEST_SAMPLING_LOW_DEPTH
+              value: {{ .Values.server.ingestSamplingLowDepth | quote }}
+            - name: INGEST_SAMPLING_HIGH_DEPTH
+              value: {{ .Values.server.ingestSamplingHighDepth | quote }}
             - name: MATERIALIZED_QUOTA_USAGE
               value: {{ .Values.server.materializedQuotaUsage | quote }}
             - name: ENABLE_POSTGRES_RLS

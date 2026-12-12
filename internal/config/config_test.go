@@ -326,3 +326,38 @@ func TestRawEventRetentionConfigurationRejectsOverflow(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestIngestSamplingThresholdConfiguration(t *testing.T) {
+	for _, tc := range []struct {
+		low, high string
+		wantLow, wantHigh int
+		invalid bool
+	}{
+		{"", "", 50, 200, false},
+		{"100", "500", 100, 500, false},
+		{"1", "2000", 1, 2000, false},
+		{"100", "", 100, 200, false},
+		{"0", "200", 0, 0, true},
+		{"-1", "200", 0, 0, true},
+		{"200", "200", 0, 0, true},
+		{"201", "200", 0, 0, true},
+		{"50", "2001", 0, 0, true},
+		{"50", "0", 0, 0, true},
+		{"1.5", "200", 0, 0, true},
+		{"50", "invalid", 0, 0, true},
+	} {
+		t.Run(tc.low+"/"+tc.high,func(t *testing.T) {
+			t.Setenv("INGEST_SAMPLING_LOW_DEPTH",tc.low)
+			t.Setenv("INGEST_SAMPLING_HIGH_DEPTH",tc.high)
+			cfg,err:=Load()
+			if tc.invalid {
+				if err==nil { t.Fatal("invalid sampling thresholds accepted") }
+				return
+			}
+			if err!=nil { t.Fatal(err) }
+			if cfg.IngestSamplingLowDepth!=tc.wantLow || cfg.IngestSamplingHighDepth!=tc.wantHigh {
+				t.Fatalf("low/high=%d/%d want=%d/%d",cfg.IngestSamplingLowDepth,cfg.IngestSamplingHighDepth,tc.wantLow,tc.wantHigh)
+			}
+		})
+	}
+}

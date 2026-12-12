@@ -19,9 +19,8 @@ type SamplingController struct {
 	mu   sync.Mutex
 	rate float64
 
-	// Thresholds, inclusive lower bounds, evaluated low depth first. Below
-	// Low, rate is 1.0 (no sampling). Between Low and Mid, rate is Mid.
-	// Between Mid and High, rate is MidRate. At/above High, rate is LowRate.
+	// Below Low, rate is 1.0; from Low to High (exclusive), MidRate;
+	// at/above High, LowRate. Mid is retained for source compatibility.
 	Low, Mid, High          int
 	MidRate, LowRate        float64
 
@@ -35,8 +34,14 @@ type SamplingController struct {
 // thresholds: under 50 queued messages, accept everything; 50-199, accept
 // 50%; 200+, accept 10%.
 func NewSamplingController() *SamplingController {
+	return NewSamplingControllerWithThresholds(50, 200)
+}
+
+// NewSamplingControllerWithThresholds uses the caller-validated low and high
+// queue-depth boundaries, keeping the existing acceptance rates and RNG.
+func NewSamplingControllerWithThresholds(low, high int) *SamplingController {
 	return &SamplingController{
-		Low: 50, Mid: 200, High: 200,
+		Low: low, Mid: high, High: high,
 		MidRate: 0.5, LowRate: 0.1,
 		rate: 1.0,
 		Rand: rand.New(rand.NewSource(1)),

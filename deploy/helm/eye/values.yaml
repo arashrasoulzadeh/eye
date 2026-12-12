@@ -21,6 +21,8 @@ server:
   materializedQuotaUsage: false
   ingestDrainMinEvents: 0
   ingestDrainAdaptiveMaxEvents: 0
+  ingestSamplingLowDepth: 50
+  ingestSamplingHighDepth: 200
   enablePostgresRLS: false
   schemaMode: "off"
   ingestReceiptRetentionHours: 720
