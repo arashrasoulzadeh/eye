@@ -24,6 +24,8 @@ GET /query uses admin authentication. Parameters: tenant_id, session_id, event_n
 
 GET /query-explorer?tenant_id=... discovers property keys. POST uses admin-user authentication and the body below. Returns columns, rows, truncated and duration_ms. Body limit is 32768 bytes; unknown fields are rejected.
 
+Both SQL and dimension-analysis POST requests accept exactly one non-null JSON object, including trailing whitespace, within the existing 32 KiB body limit. Unknown fields, malformed JSON and trailing values return 400; oversized bodies return 413. Malformed query strings and repeated `tenant_id` or `mode` parameters return 400. All explorer-handler responses carry `Cache-Control: no-store`; query failures return a generic message rather than raw database diagnostics. Existing authentication, supported query expressions and mode selection are unchanged.
+
 ```json
 {"tenant_id":"example","sql":"SELECT COUNT(*) FROM events","from_ts":0,"to_ts":0}
 ```
