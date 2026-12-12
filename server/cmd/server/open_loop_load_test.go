@@ -527,7 +527,8 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 				successes++
 				if len(result.rows)>0 { nonempty[result.tenant]=true }
 				for _,row:=range result.rows {
-					if !final[row.EventID] || !seen[row.EventID] { t.Fatal("query returned event absent from durable reconciliation") }
+					scope,known:=expectedScope[row.EventID]
+					if !known || scope.id!=row.TenantID || scope.session!=row.SessionID || !final[row.EventID] || !seen[row.EventID] { t.Fatal("query returned event absent from scoped durable reconciliation") }
 					returned++
 				}
 			} else {
