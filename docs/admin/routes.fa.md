@@ -8,6 +8,7 @@
 | `/analytics` | گزارش‌های آماده و پیشرفته |
 | `/analytics/journeys` | کاوش مسیرهای شاخه‌ای نشست |
 | `/analytics/funnel` | تحلیل قیف |
+| `/analytics/ask` | پرسش‌های شمارشی زبان طبیعی در محدوده تنانت |
 | `/analytics/calculated-metrics` | شاخص‌های محاسباتی قابل استفاده مجدد |
 | `/analytics/retention` | تحلیل بازگشت کاربران |
 | `/dimensions` | تحلیل ابعاد |
