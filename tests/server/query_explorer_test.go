@@ -2,6 +2,10 @@ package test
 
 import (
  "context"
+ "errors"
+ "net/http"
+ "net/http/httptest"
+ "github.com/arashrasoulzadeh/eye/internal/handler"
  "encoding/json"
  "fmt"
  "strings"
@@ -107,4 +111,57 @@ func TestQueryExplorerResourceLimits(t *testing.T) {
  if len(encoded)>2*1024*1024+2{t.Fatalf("result too large: %d bytes",len(encoded))}
  keys,err:=q.ExplorerProperties(context.Background(),"a");if err!=nil{t.Fatal(err)}
  if len(keys)!=500||keys[0]!="payload.key_0000"||keys[499]!="payload.key_0499"{t.Fatalf("unexpected discovery: count=%d",len(keys))}
+}
+
+func TestQueryExplorerRequestBoundaries(t *testing.T) {
+ db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+ if err != nil { t.Fatal(err) }
+ pool, err := db.DB()
+ if err != nil { t.Fatal(err) }
+ defer pool.Close()
+ pool.SetMaxOpenConns(1)
+ if err := db.AutoMigrate(&model.Event{}); err != nil { t.Fatal(err) }
+ if err := db.Create(&model.Event{EventID:"fixture-event",TenantID:"one",Payload:"{}",Dims:"{}"}).Error; err != nil { t.Fatal(err) }
+ q := &service.QueryService{DB:db}
+ h := &handler.QueryExplorerHandler{Svc:q}
+ call := func(method,path,body string) *httptest.ResponseRecorder {
+  t.Helper()
+  w:=httptest.NewRecorder()
+  h.ServeHTTP(w,httptest.NewRequest(method,path,strings.NewReader(body)))
+  if w.Header().Get("Cache-Control")!="no-store" { t.Errorf("%s %s response is cacheable",method,path) }
+  return w
+ }
+ valid := `{"tenant_id":"one","sql":"SELECT event_id FROM events"}`
+ for _, mode := range []string{"","?mode=dimensions"} {
+  body := valid
+  if mode!="" { body=`{"tenant_id":"one"}` }
+  for _,tc:=range []struct{body string;status int}{
+   {body+" {}",400}, {body+" trailing",400}, {"null",400}, {"[]",400},
+   {"",400}, {`{"unknown_fixture_field":true}`,400},
+   {body+strings.Repeat(" ",32769-len(body)),413},
+  } {
+   if w:=call(http.MethodPost,"/query-explorer"+mode,tc.body);w.Code!=tc.status {
+    t.Errorf("mode=%q length=%d status=%d want=%d",mode,len(tc.body),w.Code,tc.status)
+   }
+  }
+ }
+ for _,path:=range []string{"/query-explorer?tenant_id=one&tenant_id=two","/query-explorer?tenant_id=one&tenant_id=one","/query-explorer?tenant_id=one&bad=%zz"} {
+  if w:=call(http.MethodGet,path,"");w.Code!=400 { t.Errorf("ambiguous discovery accepted: %d",w.Code) }
+ }
+ for _,path:=range []string{"/query-explorer?mode=sql&mode=dimensions","/query-explorer?mode=sql&bad=%zz"} {
+  if w:=call(http.MethodPost,path,valid);w.Code!=400 { t.Errorf("ambiguous query mode accepted: %d",w.Code) }
+ }
+ if w:=call(http.MethodPost,"/query-explorer",valid+strings.Repeat(" ",32768-len(valid)));w.Code!=200 || !strings.Contains(w.Body.String(),"fixture-event") {
+  t.Fatalf("valid exact-limit query failed: %d",w.Code)
+ }
+ if w:=call(http.MethodGet,"/query-explorer?tenant_id=one","");w.Code!=200 { t.Fatalf("valid discovery failed: %d",w.Code) }
+ if w:=call(http.MethodDelete,"/query-explorer","");w.Code!=405 || w.Header().Get("Allow")!="GET, POST" { t.Fatalf("unexpected method response: %d",w.Code) }
+ // An injected database-context failure must never reach the HTTP body.
+ q.SetTenantContext=func(*gorm.DB,string)error{return errors.New("private database diagnostic fixture")}
+ if w:=call(http.MethodPost,"/query-explorer",valid);w.Code!=400 || w.Body.String()!="query failed\n" {
+  t.Errorf("query failure not sanitized: %d %q",w.Code,w.Body.String())
+ }
+ if w:=call(http.MethodGet,"/query-explorer?tenant_id=one","");w.Code!=400 || w.Body.String()!="schema discovery failed\n" {
+  t.Errorf("discovery failure not sanitized: %d %q",w.Code,w.Body.String())
+ }
 }
