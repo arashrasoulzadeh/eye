@@ -29,12 +29,15 @@ jobs:
       - uses: hashicorp/setup-terraform@v3
       - name: Format Terraform
         working-directory: deploy/terraform
-        run: terraform fmt -check -diff
+        run: terraform fmt -check -diff -recursive
       - name: Initialize Terraform providers
         working-directory: deploy/terraform
         run: terraform init -backend=false -input=false
       - name: Validate Terraform module
         working-directory: deploy/terraform
         run: terraform validate
+      - name: Test Terraform configuration with mocked providers
+        working-directory: deploy/terraform
+        run: terraform test
       - name: Validate installer shell
         run: bash -n deploy/install.sh deploy/deploy.sh
