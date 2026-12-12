@@ -32,7 +32,7 @@ func (g *GlobalGRU) Validate() error {
     }
     seen:=map[string]bool{}
     for _,v:=range g.Vocab {
-        if v=="" || seen[v] || trainingEvent(v)!=v {return fmt.Errorf("invalid GRU vocabulary")}
+        if v=="" || seen[v] || !globalEventTags[v] && v!="navigation" && v!="engagement" && v!="cart_add" && v!="error" && v!="other" {return fmt.Errorf("invalid GRU vocabulary")}
         seen[v]=true
     }
     if !seen["other"] {return fmt.Errorf("missing unknown event")}
