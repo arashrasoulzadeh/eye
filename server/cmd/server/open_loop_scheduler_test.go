@@ -303,3 +303,40 @@ func TestOpenLoopSchedulerRetryPhaseTiming(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenLoopSchedulerRetryOrderProfiles(t *testing.T) {
+	for _, tc := range []struct{ name, drain, workload, sampling, pacing, readers string; valid bool }{
+		{"completion", "fixed", "balanced", "baseline", "steady", "none", true},
+		{"completion", "adaptive", "balanced", "baseline", "burst", "none", true},
+		{"newest-first", "adaptive", "balanced", "baseline", "burst", "none", true},
+		{"newest-first", "adaptive", "balanced", "baseline", "steady", "none", false},
+		{"newest-first", "fixed", "balanced", "baseline", "burst", "none", false},
+		{"newest-first", "adaptive", "skewed", "baseline", "burst", "none", false},
+		{"newest-first", "adaptive", "balanced", "raised", "burst", "none", false},
+		{"newest-first", "adaptive", "balanced", "baseline", "burst", "fresh", false},
+		{"", "adaptive", "balanced", "baseline", "burst", "none", false},
+		{"unknown", "adaptive", "balanced", "baseline", "burst", "none", false},
+	} {
+		if err := validateOpenLoopRetryOrder(tc.name,tc.drain,tc.workload,tc.sampling,tc.pacing,tc.readers); (err == nil) != tc.valid {
+			t.Fatalf("profile=%+v err=%v", tc, err)
+		}
+	}
+}
+
+func TestOpenLoopSchedulerRetryOrder(t *testing.T) {
+	start := time.Unix(100,0)
+	work := []openLoopRetryWork{
+		{batch: openLoopBatch{tenant: 0, round: 3, due: start}, events: []openLoopEvent{{EventID:"early"}}},
+		{batch: openLoopBatch{tenant: 1, round: 99, due: start.Add(9*time.Second)}, events: []openLoopEvent{{EventID:"late1"},{EventID:"late2"}}},
+		{batch: openLoopBatch{tenant: 2, round: 50, due: start.Add(4*time.Second)}, events: []openLoopEvent{{EventID:"middle"}}},
+		{batch: openLoopBatch{tenant: 3, round: 99, due: start.Add(9*time.Second)}, events: []openLoopEvent{{EventID:"tie"}}},
+	}
+	orderOpenLoopRetries(work,"completion")
+	if work[0].events[0].EventID!="early" || work[1].events[0].EventID!="late1" || work[2].events[0].EventID!="middle" || work[3].events[0].EventID!="tie" { t.Fatal("baseline order changed") }
+	orderOpenLoopRetries(work,"newest-first")
+	for i,id:=range []string{"late1","tie","middle","early"} {
+		if work[i].events[0].EventID!=id { t.Fatalf("position %d: %+v",i,work[i]) }
+	}
+	if len(work[0].events)!=2 || work[0].events[1].EventID!="late2" || work[0].batch.tenant!=1 || work[0].batch.round!=99 { t.Fatal("retry work changed") }
+	orderOpenLoopRetries(nil,"newest-first")
+}
