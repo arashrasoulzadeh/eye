@@ -204,6 +204,34 @@ func openLoopPacingProfile(name,drain,workload,sampling string)([]time.Duration,
 	return plan,nil
 }
 
+type openLoopQueryRow struct { EventID, TenantID, SessionID string }
+
+func openLoopReaderProfile(name,drain,workload,sampling,pacing string)(int,error) {
+	if name=="none" { return 0,nil }
+	if name=="fresh" && drain=="adaptive" && workload=="balanced" && sampling=="baseline" && pacing=="steady" { return 4,nil }
+	return 0,fmt.Errorf("unsupported open-loop reader profile")
+}
+
+func validateOpenLoopQueryRows(rows []openLoopQueryRow,tenant,session string,limit int) error {
+	if len(rows)>limit { return fmt.Errorf("query row limit exceeded") }
+	seen:=map[string]bool{}
+	for _,r:=range rows {
+		if r.EventID=="" || r.TenantID!=tenant || r.SessionID!=session || seen[r.EventID] {
+			return fmt.Errorf("unexpected or duplicate query identity")
+		}
+		seen[r.EventID]=true
+	}
+	return nil
+}
+
+type openLoopReadResult struct {
+	tenant int
+	status int
+	latency time.Duration
+	rows []openLoopQueryRow
+	err error
+}
+
 func TestPostgresOpenLoopAPI(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS")!="true"||os.Getenv("EYE_TEST_OPEN_LOOP")!="1"||os.Getenv("EYE_TEST_MATERIALIZED_QUOTA")!="1"{t.Skip("isolated Actions open-loop fixture only")}
 	profile, profileErr := openLoopDrainProfile(os.Getenv("INGEST_DRAIN_MIN_EVENTS"), os.Getenv("INGEST_DRAIN_ADAPTIVE_MAX_EVENTS"))
@@ -227,6 +255,10 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	pacingName:=os.Getenv("EYE_TEST_OPEN_LOOP_PACING")
 	intervals,pacingErr:=openLoopPacingProfile(pacingName,profile,workload,samplingProfile)
 	if pacingErr!=nil { t.Fatal(pacingErr) }
+	readerName:=os.Getenv("EYE_TEST_OPEN_LOOP_READERS")
+	readerCount,readerErr:=openLoopReaderProfile(readerName,profile,workload,samplingProfile,pacingName)
+	if readerErr!=nil { t.Fatal(readerErr) }
+	t.Logf("OPEN_LOOP_READERS profile=%s readers=%d",readerName,readerCount)
 	var plannedDuration time.Duration
 	for _,interval:=range intervals { plannedDuration+=interval }
 	t.Logf("OPEN_LOOP_PACING profile=%s rounds=%d planned_ms=%d",pacingName,len(intervals),plannedDuration.Milliseconds())
@@ -349,12 +381,62 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	results:=make(chan openLoopAttempt,producers*rounds)
 	var wg sync.WaitGroup
 	for i:=0;i<workerCount;i++{wg.Add(1);go func(){defer wg.Done();for b:=range jobs{results<-admit(b,makeEvents(b))}}()}
+	// The reader profile uses its own bounded nonblocking schedule. Reads
+	// are fresh, scoped administrator history requests, not tenant-key auth.
+	const readRounds, readLimit=10,20
+	type readerSummary struct{ pacing openLoopPacing; err error; results []openLoopReadResult }
+	readerDone:=make(chan readerSummary,1)
 	start:=time.Now()
+	if readerCount>0 {
+		go func(){
+			var summary readerSummary
+			defer func(){readerDone<-summary}()
+			readJobs:=make(chan openLoopBatch,readerCount)
+			readResults:=make(chan openLoopReadResult,readerCount*readRounds)
+			var readers sync.WaitGroup
+			for i:=0;i<readerCount;i++ {
+				readers.Add(1)
+				go func(){
+					defer readers.Done()
+					for b:=range readJobs {
+						s:=scopes[b.tenant]
+						values:=url.Values{"tenant_id":{s.id},"session_id":{s.session},"fresh":{"true"},"limit":{strconv.Itoa(readLimit)},"sort":{"desc"}}
+						result:=openLoopReadResult{tenant:b.tenant}
+						readStart:=time.Now()
+						readCtx,readCancel:=context.WithTimeout(ctx,2*time.Second)
+						func(){
+							defer readCancel()
+							req,err:=http.NewRequestWithContext(readCtx,http.MethodGet,endpoint+"/query?"+values.Encode(),nil)
+							if err!=nil { result.err=err;return }
+							req.Header.Set("x-admin-key",admin)
+							res,err:=client.Do(req)
+							if err!=nil { result.err=err;return }
+							defer res.Body.Close()
+							result.status=res.StatusCode
+							if res.StatusCode!=http.StatusOK { return }
+							raw,err:=io.ReadAll(io.LimitReader(res.Body,65537))
+							if err!=nil || len(raw)>65536 { result.err=fmt.Errorf("query response unreadable or oversized");return }
+							if err=json.Unmarshal(raw,&result.rows);err!=nil { result.err=fmt.Errorf("invalid query response");return }
+							result.err=validateOpenLoopQueryRows(result.rows,s.id,s.session,readLimit)
+						}()
+						result.latency=time.Since(readStart)
+						readResults<-result
+					}
+				}()
+			}
+			summary.pacing,summary.err=paceOpenLoop(ctx,start,readerCount,readRounds,time.Second,readJobs)
+			close(readJobs);readers.Wait();close(readResults)
+			for result:=range readResults { summary.results=append(summary.results,result) }
+		}()
+	} else { readerDone<-readerSummary{} }
 	pacing,err:=paceOpenLoopPlan(ctx,start,producers,intervals,jobs)
 	offerElapsed:=time.Since(start)
 	close(jobs);wg.Wait();close(results)
 	if err!=nil{t.Fatal(err)}
 	firstDone:=time.Now()
+	readerEvidence:=<-readerDone
+	if readerEvidence.err!=nil { t.Fatal(readerEvidence.err) }
+	if readerEvidence.pacing.offered!=readerCount*readRounds || len(readerEvidence.results)+readerEvidence.pacing.dropped!=readerEvidence.pacing.offered { t.Fatal("reader offered accounting mismatch") }
 	attempts:=make([]openLoopAttempt,0,pacing.offered)
 	var initialSampled,initialRejected,initialReportedAccepted,transient,transportErrors int
 	var latencies,scheduledLatencies []time.Duration
@@ -434,6 +516,30 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 		seen[r.EventID]=true
 	}
 	if len(seen)!=len(final){t.Fatal("receipt-confirmed events missing")}
+	if readerCount>0 {
+		var latencies []time.Duration
+		successes, failures, returned:=0,0,0
+		nonempty:=make([]bool,readerCount)
+		for _,result:=range readerEvidence.results {
+			latencies=append(latencies,result.latency)
+			if result.status==http.StatusOK {
+				if result.err!=nil { t.Fatal(result.err) }
+				successes++
+				if len(result.rows)>0 { nonempty[result.tenant]=true }
+				for _,row:=range result.rows {
+					if !final[row.EventID] || !seen[row.EventID] { t.Fatal("query returned event absent from durable reconciliation") }
+					returned++
+				}
+			} else {
+				if result.status!=0 && result.status!=429 && result.status!=500 && result.status!=503 && result.status!=504 { t.Fatalf("unexpected query status %d",result.status) }
+				failures++
+			}
+		}
+		for i,ok:=range nonempty { if !ok { t.Fatalf("no nonempty successful fresh query for tenant=%d",i) } }
+		t.Logf("OPEN_LOOP_QUERY offered=%d attempted=%d dropped=%d successful=%d failed=%d returned_rows=%d http_p50_ms=%.3f http_p95_ms=%.3f http_p99_ms=%.3f",
+			readerEvidence.pacing.offered,len(readerEvidence.results),readerEvidence.pacing.dropped,successes,failures,returned,openLoopPercentileMS(latencies,50),openLoopPercentileMS(latencies,95),openLoopPercentileMS(latencies,99))
+	}
+
 	var receipts []struct{EventID,TenantID,SessionID string}
 	if err:=db.Model(&model.IngestReceipt{}).Select("event_id,tenant_id,session_id").Find(&receipts).Error;err!=nil{t.Fatal(err)}
 	if len(receipts)!=len(final){t.Fatal("receipt total mismatch")}
