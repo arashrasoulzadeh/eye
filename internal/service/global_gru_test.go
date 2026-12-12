@@ -4,6 +4,10 @@ import (
     "math"
     "encoding/json"
     "os"
+    "time"
+    "github.com/arashrasoulzadeh/eye/internal/model"
+    "gorm.io/driver/sqlite"
+    "gorm.io/gorm"
     "testing"
 )
 
@@ -43,4 +47,33 @@ func TestGlobalGRUPythonParity(t *testing.T) {
     if next!=fixture.Next || math.Abs(p-fixture.Probability)>1e-5 {
         t.Fatalf("Go=%s %.8f, Python=%s %.8f",next,p,fixture.Next,fixture.Probability)
     }
+}
+
+func TestGlobalGRUSessionScoring(t *testing.T) {
+    db,err:=gorm.Open(sqlite.Open(":memory:"),&gorm.Config{})
+    if err!=nil {t.Fatal(err)}
+    if err:=db.AutoMigrate(&model.Session{},&model.Event{},&model.Tenant{},&model.IntelligenceInference{},&model.IntelligenceInferenceRun{});err!=nil {t.Fatal(err)}
+    now:=time.Now().UTC()
+    for _,row:=range []any{
+        &model.Tenant{ID:"t"},
+        &model.Session{ID:"s",TenantID:"t",UserID:"u",StartedAt:now,LastSeen:now},
+        &model.Event{EventID:"e",TenantID:"t",SessionID:"s",EventName:"page_view",ClientTS:now.UnixMilli()},
+    } {if err:=db.Create(row).Error;err!=nil {t.Fatal(err)}}
+    g:=&GlobalGRU{Vocab:[]string{"navigation","other"},EmbeddingSize:1,HiddenSize:1,Context:128,
+        Embedding:make([]float64,10),
+        Layers:[]GlobalGRULayer{{WeightIH:make([]float64,3),WeightHH:make([]float64,3),BiasIH:make([]float64,3),BiasHH:make([]float64,3)}},
+        OutputWeight:[]float64{0,0}, OutputBias:[]float64{0,2},
+    }
+    bundle:=GlobalIntelligenceBundle{Schema:2,Version:"gru-test",GRU:g,Next:map[string]string{"navigation":"engagement"},Conversion:map[string]float64{"navigation":.3}}
+    svc:=&UserIntelligenceService{DB:db}
+    if err:=svc.ScoreGlobalModel(t.Context(),bundle,now);err!=nil {t.Fatal(err)}
+    var row model.IntelligenceInference
+    if err:=db.First(&row,"kind = ? AND entity_id = ?","session","s").Error;err!=nil {t.Fatal(err)}
+    var predictions map[string]any
+    if err:=json.Unmarshal([]byte(row.Predictions),&predictions);err!=nil {t.Fatal(err)}
+    if row.Version!="gru-test" || predictions["next_event"]!="other" || predictions["session_conversion"]!=.3 {
+        t.Fatalf("unexpected inference: %+v",predictions)
+    }
+    p,ok:=predictions["next_event_probability"].(float64)
+    if !ok || math.Abs(p-1/(1+math.Exp(-2)))>1e-8 {t.Fatalf("invalid probability: %v",predictions)}
 }
