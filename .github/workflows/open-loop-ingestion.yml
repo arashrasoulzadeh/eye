@@ -26,6 +26,7 @@ jobs:
             sampling: baseline
             low_depth: "50"
             high_depth: "200"
+            pacing: steady
           - label: adaptive
             profile: adaptive
             adaptive_cap: "1000"
@@ -34,6 +35,7 @@ jobs:
             sampling: baseline
             low_depth: "50"
             high_depth: "200"
+            pacing: steady
           - label: adaptive-skewed
             profile: adaptive
             adaptive_cap: "1000"
@@ -42,6 +44,7 @@ jobs:
             sampling: baseline
             low_depth: "50"
             high_depth: "200"
+            pacing: steady
           - label: adaptive-raised-sampling
             profile: adaptive
             adaptive_cap: "1000"
@@ -50,6 +53,16 @@ jobs:
             sampling: raised
             low_depth: "100"
             high_depth: "500"
+            pacing: steady
+          - label: adaptive-burst
+            profile: adaptive
+            adaptive_cap: "1000"
+            workload: balanced
+            tenants: 4
+            sampling: baseline
+            low_depth: "50"
+            high_depth: "200"
+            pacing: burst
     runs-on: ubuntu-latest
     timeout-minutes: 12
     services:
@@ -84,6 +97,7 @@ jobs:
           INGEST_SAMPLING_LOW_DEPTH: ${{ matrix.low_depth }}
           INGEST_SAMPLING_HIGH_DEPTH: ${{ matrix.high_depth }}
           EYE_EXPECTED_SAMPLING_PROFILE: ${{ matrix.sampling }}
+          EYE_TEST_OPEN_LOOP_PACING: ${{ matrix.pacing }}
         run: |
           set -euo pipefail
           work="$(mktemp -d "$RUNNER_TEMP/eye-open-loop.XXXXXX")"
@@ -127,6 +141,13 @@ jobs:
           grep -F "OPEN_LOOP_PROFILE profile=$EYE_EXPECTED_DRAIN_PROFILE drain_floor=500 adaptive_cap=$INGEST_DRAIN_ADAPTIVE_MAX_EVENTS" postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
           grep -F "OPEN_LOOP_WORKLOAD workload=$EYE_TEST_OPEN_LOOP_WORKLOAD tenants=$EYE_EXPECTED_TENANTS producers=4" postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
           grep -F "OPEN_LOOP_SAMPLING profile=$EYE_EXPECTED_SAMPLING_PROFILE low_depth=$INGEST_SAMPLING_LOW_DEPTH high_depth=$INGEST_SAMPLING_HIGH_DEPTH" postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
+          grep -F "OPEN_LOOP_PACING profile=$EYE_TEST_OPEN_LOOP_PACING rounds=100 planned_ms=10000" postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$EYE_TEST_OPEN_LOOP_PACING" == burst ]]; then
+            test "$(grep -c 'OPEN_LOOP_PHASE phase=' postgres-open-loop.txt)" -eq 3
+            grep -F 'OPEN_LOOP_PHASE phase=preburst offered=4800 ' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
+            grep -F 'OPEN_LOOP_PHASE phase=burst offered=2400 ' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
+            grep -F 'OPEN_LOOP_PHASE phase=recovery offered=4800 ' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
+          fi
           test "$(grep -c 'OPEN_LOOP_TENANT tenant=' postgres-open-loop.txt)" -eq "$EYE_EXPECTED_TENANTS"
           grep 'OPEN_LOOP_TENANT tenant=' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
           test "$(grep -c 'OPEN_LOOP_TENANT_REQUESTS tenant=' postgres-open-loop.txt)" -eq "$EYE_EXPECTED_TENANTS"
