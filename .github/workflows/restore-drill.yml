@@ -13,6 +13,7 @@ on:
       - "deploy/backup/**"
       - "tests/deploy/test_restore_drill.py"
       - "tests/deploy/test_restore_summary.py"
+      - "tests/deploy/test_restore_health_check.py"
       - "tests/deploy/test_backup_publication.py"
       - "tests/deploy/test_backup_manifest.py"
       - "tests/deploy/test_backup_discovery.py"
@@ -115,6 +116,7 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y age python3-yaml
       - run: python3 tests/deploy/test_restore_drill.py
       - run: python3 tests/deploy/test_restore_summary.py
+      - run: python3 tests/deploy/test_restore_health_check.py
       - run: python3 tests/deploy/test_backup_publication.py
       - run: python3 tests/deploy/test_backup_manifest.py
       - run: python3 tests/deploy/test_backup_discovery.py
