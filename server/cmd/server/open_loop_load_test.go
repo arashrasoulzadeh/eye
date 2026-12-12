@@ -284,6 +284,27 @@ type openLoopReadResult struct {
 	err error
 }
 
+// Limit this experimental alternative to the existing matched burst fixture.
+func openLoopRetryProfile(name,drain,workload,sampling,pacing,readers,order string)(time.Duration,error) {
+	if name=="unpaced" { return 0,nil }
+	if name=="paced" && drain=="adaptive" && workload=="balanced" && sampling=="baseline" && pacing=="burst" && readers=="none" && order=="completion" { return 20*time.Millisecond,nil }
+	return 0,fmt.Errorf("unsupported open-loop retry profile")
+}
+
+// Wait after each successful handoff rather than trying to catch up with
+// missed deadlines. The caller supplies a cancellation-aware bounded send.
+func dispatchOpenLoopRetries[T any](ctx context.Context, values []T, gap time.Duration, wait func(context.Context,time.Duration)error, send func(context.Context,T)error) error {
+	for i,v:=range values {
+		if err:=ctx.Err();err!=nil { return err }
+		if i>0 {
+			if err:=wait(ctx,gap);err!=nil { return err }
+		}
+		if err:=ctx.Err();err!=nil { return err }
+		if err:=send(ctx,v);err!=nil { return err }
+	}
+	return ctx.Err()
+}
+
 func TestPostgresOpenLoopAPI(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS")!="true"||os.Getenv("EYE_TEST_OPEN_LOOP")!="1"||os.Getenv("EYE_TEST_MATERIALIZED_QUOTA")!="1"{t.Skip("isolated Actions open-loop fixture only")}
 	profile, profileErr := openLoopDrainProfile(os.Getenv("INGEST_DRAIN_MIN_EVENTS"), os.Getenv("INGEST_DRAIN_ADAPTIVE_MAX_EVENTS"))
@@ -314,6 +335,10 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	retryOrder:=os.Getenv("EYE_TEST_OPEN_LOOP_RETRY_ORDER")
 	if err:=validateOpenLoopRetryOrder(retryOrder,profile,workload,samplingProfile,pacingName,readerName);err!=nil { t.Fatal(err) }
 	t.Logf("OPEN_LOOP_RETRY_ORDER profile=%s",retryOrder)
+	retryProfile:=os.Getenv("EYE_TEST_OPEN_LOOP_RETRIES")
+	retryGap,retryProfileErr:=openLoopRetryProfile(retryProfile,profile,workload,samplingProfile,pacingName,readerName,retryOrder)
+	if retryProfileErr!=nil { t.Fatal(retryProfileErr) }
+	t.Logf("OPEN_LOOP_RETRY_PROFILE profile=%s dispatch_gap_ms=%d",retryProfile,retryGap.Milliseconds())
 	var plannedDuration time.Duration
 	for _,interval:=range intervals { plannedDuration+=interval }
 	t.Logf("OPEN_LOOP_PACING profile=%s rounds=%d planned_ms=%d",pacingName,len(intervals),plannedDuration.Milliseconds())
@@ -538,12 +563,26 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	}
 	// One bounded selective retry pass; never send confirmed events again.
 	orderOpenLoopRetries(retries,retryOrder)
-	recovery:=make(chan openLoopRetryWork,len(retries))
+	recoveryCapacity:=len(retries)
+	if retryGap>0 { recoveryCapacity=0 }
+	recovery:=make(chan openLoopRetryWork,recoveryCapacity)
 	recoveryResults:=make(chan openLoopAttempt,len(retries))
-	for _,r:=range retries{recovery<-r};close(recovery)
+	if retryGap==0 {
+		for _,r:=range retries{recovery<-r};close(recovery)
+	}
 	retryStart:=time.Now()
 	for i:=0;i<workerCount;i++{wg.Add(1);go func(){defer wg.Done();for r:=range recovery{recoveryResults<-admit(r.batch,r.events)}}()}
+	var dispatchErr error
+	if retryGap>0 {
+		dispatchErr=dispatchOpenLoopRetries(ctx,retries,retryGap,openLoopWait,func(ctx context.Context,r openLoopRetryWork)error{
+			select { case <-ctx.Done():return ctx.Err();case recovery<-r:return nil }
+		})
+		close(recovery)
+	}
 	wg.Wait();close(recoveryResults)
+	retryElapsed:=time.Since(retryStart)
+	if dispatchErr!=nil { t.Fatal(dispatchErr) }
+	t.Logf("OPEN_LOOP_RETRY_PASS profile=%s requests=%d elapsed_ms=%.3f",retryProfile,len(retries),float64(retryElapsed)/float64(time.Millisecond))
 	var retryErrors int
 	var measuredRetryAttempts []openLoopAttempt
 	for r:=range recoveryResults{

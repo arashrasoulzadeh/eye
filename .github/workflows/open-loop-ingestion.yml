@@ -29,6 +29,8 @@ jobs:
             pacing: steady
             readers: none
             retry_order: completion
+            retries: unpaced
+            retry_gap_ms: 0
           - label: adaptive
             profile: adaptive
             adaptive_cap: "1000"
@@ -40,6 +42,8 @@ jobs:
             pacing: steady
             readers: none
             retry_order: completion
+            retries: unpaced
+            retry_gap_ms: 0
           - label: adaptive-skewed
             profile: adaptive
             adaptive_cap: "1000"
@@ -51,6 +55,8 @@ jobs:
             pacing: steady
             readers: none
             retry_order: completion
+            retries: unpaced
+            retry_gap_ms: 0
           - label: adaptive-raised-sampling
             profile: adaptive
             adaptive_cap: "1000"
@@ -62,6 +68,8 @@ jobs:
             pacing: steady
             readers: none
             retry_order: completion
+            retries: unpaced
+            retry_gap_ms: 0
           - label: adaptive-burst
             profile: adaptive
             adaptive_cap: "1000"
@@ -73,6 +81,8 @@ jobs:
             pacing: burst
             readers: none
             retry_order: completion
+            retries: unpaced
+            retry_gap_ms: 0
           - label: adaptive-concurrent-queries
             profile: adaptive
             adaptive_cap: "1000"
@@ -84,6 +94,8 @@ jobs:
             pacing: steady
             readers: fresh
             retry_order: completion
+            retries: unpaced
+            retry_gap_ms: 0
           - label: adaptive-burst-newest-first
             profile: adaptive
             adaptive_cap: "1000"
@@ -95,6 +107,21 @@ jobs:
             pacing: burst
             readers: none
             retry_order: newest-first
+            retries: unpaced
+            retry_gap_ms: 0
+          - label: adaptive-burst-paced-retries
+            profile: adaptive
+            adaptive_cap: "1000"
+            workload: balanced
+            tenants: 4
+            sampling: baseline
+            low_depth: "50"
+            high_depth: "200"
+            pacing: burst
+            readers: none
+            retry_order: completion
+            retries: paced
+            retry_gap_ms: 20
     runs-on: ubuntu-latest
     timeout-minutes: 12
     services:
@@ -132,6 +159,8 @@ jobs:
           EYE_TEST_OPEN_LOOP_PACING: ${{ matrix.pacing }}
           EYE_TEST_OPEN_LOOP_READERS: ${{ matrix.readers }}
           EYE_TEST_OPEN_LOOP_RETRY_ORDER: ${{ matrix.retry_order }}
+          EYE_TEST_OPEN_LOOP_RETRIES: ${{ matrix.retries }}
+          EYE_EXPECTED_RETRY_GAP_MS: ${{ matrix.retry_gap_ms }}
         run: |
           set -euo pipefail
           work="$(mktemp -d "$RUNNER_TEMP/eye-open-loop.XXXXXX")"
@@ -183,6 +212,8 @@ jobs:
           else
             grep -F 'OPEN_LOOP_READERS profile=none readers=0' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
           fi
+          grep -F "OPEN_LOOP_RETRY_PROFILE profile=$EYE_TEST_OPEN_LOOP_RETRIES dispatch_gap_ms=$EYE_EXPECTED_RETRY_GAP_MS" postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
+          grep -F "OPEN_LOOP_RETRY_PASS profile=$EYE_TEST_OPEN_LOOP_RETRIES requests=" postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
           if [[ "$EYE_TEST_OPEN_LOOP_PACING" == burst ]]; then
             test "$(grep -c 'OPEN_LOOP_PHASE phase=' postgres-open-loop.txt)" -eq 3
             grep -F 'OPEN_LOOP_PHASE phase=preburst offered=4800 ' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
