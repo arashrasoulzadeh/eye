@@ -268,6 +268,24 @@ Balanced adaptive baseline per-tenant final counts were 1315, 1342, 1328 and 136
 
 The raised thresholds confirmed 48.2% more events than the matched configured adaptive baseline (66.06% versus 44.58% of offers), but the sampled peak pending queue rose from 919 to 3023 and oldest age from 1003 to 2806 ms. The raised profile's lower initial HTTP latency is an observation, not proof of causal improvement: independently scheduled CI runners can differ in resources, and initial HTTP latency is not durable confirmation latency. The sampling marker records configured inputs, not a time series of actual sampling decisions. Unconfirmed offers are not loss of acknowledged writes. Repeat the matched experiment under controlled staging conditions, measure queue-age distribution and resource pressure, and validate recovery before adjusting production defaults.
 
+### Verified #292 burst and recovery comparison
+
+The [successful workflow](https://github.com/arashrasoulzadeh/eye/actions/runs/48953010776) on December 12, 2026 tested commit `a42317683cb4c74604e28703b18c177c69cdc939`. All five independent disposable profiles passed exact durability reconciliation. The steady adaptive and burst profiles both attempted all 12000 offers, with zero client drops, initial transport/response errors or receipt throttling.
+
+| Profile | Initial confirmed/sampled | Final confirmed/unconfirmed | Confirmed/s overall | HTTP p50/p95/p99 (ms) | Peak pending/oldest (ms) | Retry requests/errors | Total request amplification |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Adaptive steady | 4289/7711 | 5339/6661 | 152.73 | 20.000/59.683/112.262 | 1137/1098 | 355/194 | 3.8875 |
+| Adaptive burst | 4367/7633 | 6511/5489 | 180.53 | 18.082/33.043/59.415 | 1985/1822 | 365/206 | 3.9125 |
+| Adaptive raised sampling (steady) | 4205/7795 | 7330/4670 | 196.55 | 11.475/19.755/21.103 | 3036/2781 | 361/209 | 3.9025 |
+
+| Original offer phase | Offered/attempted | Initial confirmed/sampled | Final confirmed | Initial HTTP p95 (ms) |
+|---|---:|---:|---:|---:|
+| Preburst (4 s) | 4800/4800 | 1980/2820 | 4071 | 43.231 |
+| Burst (1 s) | 2400/2400 | 1085/1315 | 1128 | 31.914 |
+| Recovery (5 s) | 4800/4800 | 1302/3498 | 1312 | 26.952 |
+
+The burst run added 2091 confirmations to the preburst cohort during the selective retry pass, versus 43 and 10 for the burst and recovery cohorts. Retries are dispatched in initial result-collection order; phase results identify original scheduled offers, not completion times. The lower final recovery-cohort confirmation rate does not establish that the queue failed to recover during the lower-load interval; it motivates measuring retry pacing/order and wall-clock queue pressure separately. Queue maxima cover the whole experiment. Independent runners, short duration and different pacing prevent causal production capacity or SLO conclusions. Unconfirmed offers are not loss of acknowledged writes. No production settings were changed.
+
 ## Production performance verification
 
 Run authenticated ingestion and representative analytics queries against an isolated staging deployment with the same PostgreSQL/TimescaleDB version, indexes and configuration as production. Use synthetic or approved sanitized events; never load-test the production database without an approved plan.
