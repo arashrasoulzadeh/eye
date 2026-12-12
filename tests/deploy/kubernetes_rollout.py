@@ -16,6 +16,8 @@ SERVICE = "fixture-eye-server"
 HOST = SERVICE + "." + NS + ".svc.cluster.local"
 DB = "eye-kube-fixture-db"
 SERVER_IMAGE = "eye-kube-server:fixture"
+PREVIOUS_IMAGE = "eye-kube-server:previous"
+PREVIOUS_COMMIT = "5aa408dc068f24a5ed514ef0e038471a63ebb3a7"
 ADMIN_IMAGE = "eye-kube-admin:fixture"
 PROBE_IMAGE = "eye-kube-probe:fixture"
 ADMIN = "fixture-admin-key"
@@ -113,11 +115,75 @@ def assert_replay(path, cursor, ids):
     return cursor
 
 
+def fixture_mode(value):
+    mode = "same-version" if value is None else value
+    if mode not in ("same-version", "mixed-version"):
+        raise RuntimeError("unsupported disposable rollout fixture mode")
+    return mode
+
+
+def ready_server_images(ready, endpoints):
+    images = set()
+    for pod in ready:
+        status = pod["status"]
+        if status.get("podIP") not in endpoints:
+            continue
+        if not any(s["name"] == "server" and s.get("ready") and s.get("imageID")
+                   for s in status.get("containerStatuses", [])):
+            continue
+        images.update(c["image"] for c in pod["spec"]["containers"] if c["name"] == "server")
+    return images
+
+
+def monitor_rollout(args, expected_mixed=None):
+    process = subprocess.Popen(
+        ["helm", "--kube-context", CONTEXT, "-n", NS, *args, "--wait", "--timeout", "5m"],
+        cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    successes = 0
+    mixed_seen = False
+    last_success = time.monotonic()
+    try:
+        deadline = time.monotonic() + 330
+        while process.poll() is None:
+            if time.monotonic() > deadline:
+                raise AssertionError("Helm rollout exceeded deadline")
+            endpoints = ready_endpoints()
+            assert endpoints, "Service lost all ready endpoints during rollout"
+            if expected_mixed is not None:
+                images = ready_server_images(pods(), endpoints)
+                mixed_seen = mixed_seen or images == expected_mixed
+            try:
+                if request("GET", "/readyz", "none", timeout=5)["status"] == "ready":
+                    successes += 1
+                    last_success = time.monotonic()
+            except (RuntimeError, subprocess.TimeoutExpired):
+                pass
+            assert time.monotonic() - last_success < 15, "prolonged Service outage"
+            time.sleep(0.5)
+        _, stderr = process.communicate(timeout=10)
+        assert process.returncode == 0, stderr[-3000:]
+        assert successes >= 2, "insufficient successful probes during rollout"
+        if expected_mixed is not None:
+            assert mixed_seen, "did not observe both versions as ready Service endpoints"
+        return successes
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=10)
+
+
 def main():
     if os.environ.get("EYE_KUBE_FIXTURE") != "1":
         raise RuntimeError("explicit disposable fixture opt-in required")
     if run("kubectl", "config", "current-context").strip() != CONTEXT:
         raise RuntimeError("refusing a non-fixture Kubernetes context")
+    mode = fixture_mode(os.environ.get("EYE_KUBE_FIXTURE_MODE"))
+    mixed = mode == "mixed-version"
+    initial_image = PREVIOUS_IMAGE if mixed else SERVER_IMAGE
+    if mixed:
+        previous = run("docker", "image", "inspect", "-f", "{{.Id}}", PREVIOUS_IMAGE).strip()
+        current = run("docker", "image", "inspect", "-f", "{{.Id}}", SERVER_IMAGE).strip()
+        assert previous and current and previous != current, "two distinct server images required"
     # Refuse to reuse a namespace or a database container. The workflow owns
     # their entire lifecycle, including cleanup on failure.
     run("kubectl", "--context", CONTEXT, "create", "namespace", NS)
@@ -132,7 +198,7 @@ def main():
     run("docker", "run", "--rm", "--network", "kind",
         "-e", "DB_DRIVER=postgres", "-e", "DB_MIGRATION_MODE=only",
         "-e", "ENABLE_POSTGRES_RLS=true", "-e", "DATABASE_URL=postgres://eye:fixture-db" + db_base,
-        SERVER_IMAGE, timeout=180)
+        initial_image, timeout=180)
     for name in ("runtime-role.sql", "ingest-role.sql", "monthly-usage.sql"):
         sql(script=(ROOT / "deploy/postgres" / name).read_text())
     sql("ALTER ROLE eye_runtime PASSWORD 'fixture-runtime'; ALTER ROLE eye_ingest PASSWORD 'fixture-ingest'")
@@ -151,16 +217,20 @@ def main():
     kube("create", "-f", "-", input=json.dumps(probe_pod))
     kube("wait", "--for=condition=Ready", "pod/probe", "--timeout=120s", timeout=130)
     values = [
-        "--set", "image.server=" + SERVER_IMAGE, "--set", "image.admin=" + ADMIN_IMAGE,
+        "--set", "image.admin=" + ADMIN_IMAGE,
         "--set", "server.replicas=2", "--set", "server.existingAuthSecret=auth",
         "--set", "server.existingDatabaseSecret=database", "--set", "server.databaseMigrationMode=external",
         "--set", "server.enablePostgresRLS=true", "--set", "server.materializedQuotaUsage=true",
         "--set", "server.ingestDrainMinEvents=50",
+        "--set", "server.schemaMode=off",
+        "--set", "server.ingestSamplingLowDepth=50",
+        "--set", "server.ingestSamplingHighDepth=200",
     ]
     chart = str(ROOT / "deploy/helm/eye")
-    helm("upgrade", "--install", RELEASE, chart, *values, "--wait", "--timeout", "5m", timeout=330)
+    helm("upgrade", "--install", RELEASE, chart, *values, "--set", "image.server=" + initial_image, "--wait", "--timeout", "5m", timeout=330)
     initial = eventually("initial endpoints", lambda: pods() if len(pods()) == len(ready_endpoints()) == 2 else None)
     old_ids = {p["metadata"]["uid"] for p in initial}
+    assert ready_server_images(initial, ready_endpoints()) == {initial_image}
     assert request("GET", "/readyz", "none")["status"] == "ready"
     probe("grpc-health")
     tenant = request("POST", "/tenants", body={"Name": "kind-fixture", "APIKey": TENANT_KEY})["ID"]
@@ -188,36 +258,15 @@ def main():
 
     first, body = admit(1)
     cursor = assert_replay(live_path, baseline["id"], [first])
-    # Force an actual Helm-managed pod-template rollout using the same tested
-    # image. This is not a mixed-version compatibility or production test.
-    upgrade = subprocess.Popen(
-        ["helm", "--kube-context", CONTEXT, "-n", NS, "upgrade", RELEASE, chart, *values,
-         "--set", "server.resources.requests.cpu=100m", "--wait", "--timeout", "5m"],
-        cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    successes = 0
-    last_success = time.monotonic()
-    try:
-        deadline = time.monotonic() + 330
-        while upgrade.poll() is None:
-            if time.monotonic() > deadline:
-                raise AssertionError("Helm rollout exceeded deadline")
-            assert ready_endpoints(), "Service lost all ready endpoints during rollout"
-            try:
-                if request("GET", "/readyz", "none", timeout=5)["status"] == "ready":
-                    successes += 1
-                    last_success = time.monotonic()
-            except (RuntimeError, subprocess.TimeoutExpired):
-                pass
-            assert time.monotonic() - last_success < 15, "prolonged Service outage"
-            time.sleep(0.5)
-        stdout, stderr = upgrade.communicate(timeout=10)
-        assert upgrade.returncode == 0, stderr[-3000:]
-        assert successes >= 2, "insufficient successful probes during rollout"
-    finally:
-        if upgrade.poll() is None:
-            upgrade.kill()
-            upgrade.communicate(timeout=10)
+    # Keep migration mode external and the schema feature disabled throughout.
+    # This fixture starts on the pinned old schema and does not run new DDL.
+    # The same-version job retains its original resource-only rollout.
+    successes = monitor_rollout(
+        ["upgrade", RELEASE, chart, *values, "--set", "image.server=" + SERVER_IMAGE,
+         "--set", "server.resources.requests.cpu=100m"],
+        {PREVIOUS_IMAGE, SERVER_IMAGE} if mixed else None)
     replacement = wait_for_replacement(old_ids, 2)
+    assert ready_server_images(replacement, ready_endpoints()) == {SERVER_IMAGE}
     second, _ = admit(2)
     cursor = assert_replay(live_path, cursor, [second])
     probe("grpc-health")
@@ -253,19 +302,41 @@ def main():
     wait_for_replacement(before, 1)
     third, _ = admit(3)
     cursor = assert_replay(live_path, cursor, [third])
+    count = 3
+    if mixed:
+        before_rollback = pod_uids()
+        rollback_successes = monitor_rollout(
+            ["rollback", RELEASE, "1"], {PREVIOUS_IMAGE, SERVER_IMAGE})
+        rolled_back = wait_for_replacement(before_rollback, 2)
+        assert ready_server_images(rolled_back, ready_endpoints()) == {PREVIOUS_IMAGE}
+        # Verify the original server can read events admitted by the new
+        # server and continue admitting into the same retained database.
+        assert probe("grpc-count", tenant)["count"] == 3
+        receipt = request("POST", "/ingest/receipts", "tenant",
+                          {"events": [{"session_id": session, "event_id": second},
+                                      {"session_id": session, "event_id": third}]})
+        assert set(receipt["admitted_event_ids"]) == {second, third}, receipt
+        fourth, _ = admit(4)
+        cursor = assert_replay(live_path, cursor, [fourth])
+        count = 4
+        probe("grpc-health")
     duplicate = request("POST", "/ingest/stream", "tenant", body)
     assert duplicate["accepted"] == 0 and duplicate["rejected"] == 1, duplicate
-    assert probe("grpc-count", tenant)["count"] == 3
-    assert sql(f"SELECT count(*) FROM events WHERE tenant_id='{tenant}'") == "3"
-    assert sql(f"SELECT count(*) FROM ingest_receipts WHERE tenant_id='{tenant}'") == "3"
-    assert sql(f"SELECT event_count FROM sessions WHERE id='{session}'") == "3"
-    assert sql(f"SELECT COALESCE(SUM(event_count),0) FROM eye_monthly_event_usage WHERE tenant_id='{tenant}'") == "3"
+    assert probe("grpc-count", tenant)["count"] == count
+    assert sql(f"SELECT count(*) FROM events WHERE tenant_id='{tenant}'") == str(count)
+    assert sql(f"SELECT count(*) FROM ingest_receipts WHERE tenant_id='{tenant}'") == str(count)
+    assert sql(f"SELECT event_count FROM sessions WHERE id='{session}'") == str(count)
+    assert sql(f"SELECT COALESCE(SUM(event_count),0) FROM eye_monthly_event_usage WHERE tenant_id='{tenant}'") == str(count)
     assert sql("SELECT count(*) FROM pending_stream_events") == "0"
-    assert sql(f"SELECT string_agg(live_sequence::text, ',' ORDER BY live_sequence) FROM events WHERE tenant_id='{tenant}'") == "1,2,3"
+    assert sql(f"SELECT string_agg(live_sequence::text, ',' ORDER BY live_sequence) FROM events WHERE tenant_id='{tenant}'") == ",".join(str(i) for i in range(1, count + 1))
     roles = sql("SELECT DISTINCT usename FROM pg_stat_activity WHERE usename IN ('eye_runtime','eye_ingest') ORDER BY usename").splitlines()
     assert roles == ["eye_ingest", "eye_runtime"], roles
     print("KUBERNETES_HELM_ROLLOUT replicas=2 external_postgres=true split_roles=true service_dns=true grpc=true "
-          f"rolling_probe_successes={successes} eviction=true graceful_sse_close=true replay=true receipts=3 events=3")
+          f"rolling_probe_successes={successes} eviction=true graceful_sse_close=true replay=true receipts={count} events={count}")
+    if mixed:
+        print(f"KUBERNETES_VERSION_ROLLBACK previous_commit={PREVIOUS_COMMIT} mixed_ready=true "
+              f"rollback_mixed_ready=true rollback_probe_successes={rollback_successes} "
+              f"external_migration=true schema_mode=off receipts={count} events={count}")
 
 
 if __name__ == "__main__":
