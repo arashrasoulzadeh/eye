@@ -55,6 +55,17 @@ class RestoreSummaryTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, "")
 
+    def test_restore_health_artifact_outlives_monthly_evidence_budget(self):
+        workflow = (ROOT / ".github/workflows/restore-drill.yml").read_text()
+        publication = workflow.split("      - name: Publish verified restore health record\n", 1)[1]
+        publication = publication.split("      - name:", 1)[0]
+        retention = [line.strip().split(":", 1)[1].strip()
+                     for line in publication.splitlines()
+                     if line.strip().startswith("retention-days:")]
+        self.assertEqual(len(retention), 1)
+        # The documented 35-day freshness budget must not exceed storage lifetime.
+        self.assertGreaterEqual(int(retention[0]), 35)
+
     def test_workflow_does_not_publish_raw_restore_diagnostics(self):
         workflow = (ROOT / ".github/workflows/restore-drill.yml").read_text()
         step = workflow.split("      - name: Run isolated encrypted restore drill\n", 1)[1]
