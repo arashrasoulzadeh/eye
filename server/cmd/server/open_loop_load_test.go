@@ -471,6 +471,30 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	for i,n := range perTenant {
 		t.Logf("OPEN_LOOP_TENANT tenant=%d offered=%d attempted=%d initial_confirmed=%d final_confirmed=%d client_dropped=%d unconfirmed=%d",i,tenantOffered[i],tenantAttempted[i],tenantInitial[i],n,tenantOffered[i]-tenantAttempted[i],int64(tenantOffered[i])-n)
 	}
+	if pacingName=="burst" {
+		var phaseAttempted,phaseInitial,phaseFinal int
+		for _,phase:=range []struct{name string;first,last int}{
+			{"preburst",0,40},{"burst",40,60},{"recovery",60,100},
+		} {
+			offered:=producers*(phase.last-phase.first)*batchSize
+			var attempted,initialConfirmed,finalConfirmed,sampled int
+			var latencies []time.Duration
+			for _,a:=range attempts {
+				if a.batch.round<phase.first || a.batch.round>=phase.last { continue }
+				attempted+=len(a.events)
+				sampled+=a.sampled
+				latencies=append(latencies,a.latency)
+				for _,e:=range a.events {
+					if initial[e.EventID] { initialConfirmed++ }
+					if final[e.EventID] { finalConfirmed++ }
+				}
+			}
+			phaseAttempted+=attempted;phaseInitial+=initialConfirmed;phaseFinal+=finalConfirmed
+			t.Logf("OPEN_LOOP_PHASE phase=%s offered=%d attempted=%d dropped=%d initial_confirmed=%d initial_sampled=%d final_confirmed=%d initial_requests=%d http_p95_ms=%.3f",
+				phase.name,offered,attempted,offered-attempted,initialConfirmed,sampled,finalConfirmed,len(latencies),openLoopPercentileMS(latencies,95))
+		}
+		if phaseAttempted!=len(attempts)*batchSize || phaseInitial!=len(initial) || phaseFinal!=len(final) { t.Fatal("burst phase totals disagree with workload totals") }
+	}
 	after:=databaseStats()
 	allReceiptStats:=initialReceiptStats
 	allReceiptStats.add(finalReceiptStats)
