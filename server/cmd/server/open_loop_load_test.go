@@ -165,6 +165,21 @@ func openLoopTenantWorkload(name string) ([4]int, int, error) {
 	}
 }
 
+// Keep raised sampling thresholds matched to the balanced adaptive-drain
+// profile. Reject accidental combinations so CI evidence remains comparable.
+func openLoopSamplingProfile(low, high, drain, workload string) (string, error) {
+	if low == "50" && high == "200" {
+		if (drain == "fixed" && workload == "balanced") ||
+			(drain == "adaptive" && (workload == "balanced" || workload == "skewed")) {
+			return "baseline", nil
+		}
+	}
+	if low == "100" && high == "500" && drain == "adaptive" && workload == "balanced" {
+		return "raised", nil
+	}
+	return "", fmt.Errorf("unsupported open-loop sampling profile")
+}
+
 func TestPostgresOpenLoopAPI(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS")!="true"||os.Getenv("EYE_TEST_OPEN_LOOP")!="1"||os.Getenv("EYE_TEST_MATERIALIZED_QUOTA")!="1"{t.Skip("isolated Actions open-loop fixture only")}
 	profile, profileErr := openLoopDrainProfile(os.Getenv("INGEST_DRAIN_MIN_EVENTS"), os.Getenv("INGEST_DRAIN_ADAPTIVE_MAX_EVENTS"))
@@ -181,6 +196,10 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	tenantMapping, tenantCount, workloadErr := openLoopTenantWorkload(workload)
 	if workloadErr != nil { t.Fatal(workloadErr) }
 	t.Logf("OPEN_LOOP_WORKLOAD workload=%s tenants=%d producers=%d", workload, tenantCount, len(tenantMapping))
+	lowDepth, highDepth := os.Getenv("INGEST_SAMPLING_LOW_DEPTH"), os.Getenv("INGEST_SAMPLING_HIGH_DEPTH")
+	samplingProfile, samplingErr := openLoopSamplingProfile(lowDepth, highDepth, profile, workload)
+	if samplingErr != nil { t.Fatal(samplingErr) }
+	t.Logf("OPEN_LOOP_SAMPLING profile=%s low_depth=%s high_depth=%s", samplingProfile, lowDepth, highDepth)
 	const rounds,batchSize,workerCount,queueSize=100,30,8,16
 	producers := len(tenantMapping)
 	tenantOffered := make([]int, tenantCount)
