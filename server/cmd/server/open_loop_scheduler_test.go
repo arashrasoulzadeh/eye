@@ -194,3 +194,45 @@ func TestOpenLoopSchedulerSamplingProfiles(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenLoopSchedulerBurstPlan(t *testing.T) {
+	for _,name:=range []string{"steady","burst"} {
+		t.Run(name,func(t *testing.T){
+			plan,err:=openLoopPacingProfile(name,"adaptive","balanced","baseline")
+			if err!=nil || len(plan)!=100 { t.Fatalf("plan length=%d err=%v",len(plan),err) }
+			var duration time.Duration
+			for i,interval:=range plan {
+				want:=100*time.Millisecond
+				if name=="burst" {
+					switch {case i<40: case i<60:want=50*time.Millisecond;default:want=125*time.Millisecond}
+				}
+				if interval!=want { t.Fatalf("round=%d interval=%v want=%v",i,interval,want) }
+				duration+=interval
+			}
+			if duration!=10*time.Second { t.Fatalf("offered duration=%v",duration) }
+		})
+	}
+	for _,tc:=range [][4]string{{"","adaptive","balanced","baseline"},{"unknown","adaptive","balanced","baseline"},{"burst","fixed","balanced","baseline"},{"burst","adaptive","skewed","baseline"},{"burst","adaptive","balanced","raised"}} {
+		if _,err:=openLoopPacingProfile(tc[0],tc[1],tc[2],tc[3]);err==nil { t.Fatalf("unplanned pacing accepted: %v",tc) }
+	}
+}
+
+func TestOpenLoopSchedulerVariableIntervals(t *testing.T) {
+	start:=time.Now().Add(-time.Second)
+	intervals:=[]time.Duration{4*time.Millisecond,2*time.Millisecond,8*time.Millisecond}
+	jobs:=make(chan openLoopBatch,6)
+	stats,err:=paceOpenLoopPlan(context.Background(),start,2,intervals,jobs)
+	if err!=nil||stats.offered!=6||stats.dropped!=0 { t.Fatalf("pacing=%+v err=%v",stats,err) }
+	seen:=map[[2]int]bool{}
+	offsets:=[]time.Duration{0,4*time.Millisecond,6*time.Millisecond}
+	for i:=0;i<6;i++ {
+		b:=<-jobs
+		key:=[2]int{b.tenant,b.round}
+		want:=start.Add(offsets[b.round]+time.Duration(b.tenant)*intervals[b.round]/2)
+		if seen[key]||!b.due.Equal(want) { t.Fatalf("batch=%+v want due=%v",b,want) }
+		seen[key]=true
+	}
+	blocked:=make(chan openLoopBatch,1)
+	stats,err=paceOpenLoopPlan(context.Background(),start,2,intervals,blocked)
+	if err!=nil||stats.offered!=6||stats.dropped!=5 { t.Fatalf("bounded pacing=%+v err=%v",stats,err) }
+}
