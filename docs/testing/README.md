@@ -286,6 +286,19 @@ The [successful workflow](https://github.com/arashrasoulzadeh/eye/actions/runs/4
 
 The burst run added 2091 confirmations to the preburst cohort during the selective retry pass, versus 43 and 10 for the burst and recovery cohorts. Retries are dispatched in initial result-collection order; phase results identify original scheduled offers, not completion times. The lower final recovery-cohort confirmation rate does not establish that the queue failed to recover during the lower-load interval; it motivates measuring retry pacing/order and wall-clock queue pressure separately. Queue maxima cover the whole experiment. Independent runners, short duration and different pacing prevent causal production capacity or SLO conclusions. Unconfirmed offers are not loss of acknowledged writes. No production settings were changed.
 
+### Verified #294 concurrent scoped query comparison
+
+The [successful open-loop workflow](https://github.com/arashrasoulzadeh/eye/actions/runs/48955652565) on December 12, 2026 tested commit `fee8645b5ee34e157e348586ffcedd3032dec527`. All six profiles passed exact durability reconciliation. Both matched steady adaptive profiles attempted all 12000 offered events at nominal 1200 events/s with no client drops, initial transport/response errors or receipt throttling.
+
+| Profile | Initial confirmed/sampled | Final confirmed/unconfirmed | Confirmed/s overall | Ingest HTTP p50/p95/p99 (ms) | Peak pending/oldest (ms) | Retry requests/errors | Ingest + receipt request amplification |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Adaptive steady | 4216/7784 | 5271/6729 | 147.13 | 21.359/54.889/93.033 | 1092/1026 | 361/198 | 3.9025 |
+| Adaptive with readers | 3827/8173 | 5145/6855 | 147.00 | 19.141/43.668/79.306 | 996/984 | 387/223 | 3.9675 |
+
+The concurrent profile offered and attempted 40 scoped fresh administrator queries: 40 successful, zero failed or dropped, 760 returned rows (not necessarily distinct events). Query HTTP p50/p95/p99 were 3.401/5.661/5.917 ms. Every returned event identity matched its original tenant/session and the final durable event/receipt oracle. Each tenant obtained at least one nonempty successful response. Final ingestion counts by tenant were 1323, 1331, 1293 and 1324 without readers, versus 1280, 1294, 1289 and 1282 with readers. Both profiles issued 400 initial ingest requests and 800 receipt requests; the amplification metric excludes the separate 40 query requests. Database rollback, deadlock and temporary-byte deltas were zero in both jobs.
+
+Comparable overall confirmation throughput in these two independent disposable runners does not establish a causal contention estimate or comprehensive isolation. The four readers scheduled only one request/s per tenant over ten seconds, each with a fresh session-scoped 20-row limit and two-second deadline. Administrator credentials and fixture data do not establish tenant-key query authorization. This does not cover million-row analytics, query/intelligence saturation, long-running resource contention, or a production SLO. No production settings were changed.
+
 ## Production performance verification
 
 Run authenticated ingestion and representative analytics queries against an isolated staging deployment with the same PostgreSQL/TimescaleDB version, indexes and configuration as production. Use synthetic or approved sanitized events; never load-test the production database without an approved plan.
