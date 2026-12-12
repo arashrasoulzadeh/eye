@@ -11,6 +11,8 @@ import { EyeClient, type EyeClientOptions } from "./index";
 export type AutoTrackOptions = {
   /** Fires one "page_view" event right after the session is established, with url/path/referrer. Default: true. */
   pageView?: boolean;
+  /** Attach explicit Eye.identify() user ID and traits to automatic events. Default: true. */
+  identity?: boolean;
   /** Fires a "click" event for clicks on <a>/<button>/[data-eye-event] elements, with tag/id/class(/href). Default: true. */
   clicks?: boolean;
   /** Include document title in automatic page views. Explicit opt-in; default: false. */
@@ -59,6 +61,7 @@ export type AutoTrackOptions = {
 
 const AUTO_TRACK_DEFAULTS: Required<AutoTrackOptions> = {
   pageView: true,
+  identity: true,
   clicks: true,
   pageTitle: false,
   urlPath: true,
@@ -215,7 +218,7 @@ class EyeGlobal {
     const safeTrack = (name: string, props?: Record<string, any>) => {
       if (!owner || this.client !== owner) return;
       try {
-        owner.track(name, this.withIdentity(props));
+        owner.track(name, auto.identity ? this.withIdentity(props) : props);
       } catch {
         if (debug) console.warn("[eye] auto-track failed");
       }
