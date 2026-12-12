@@ -105,3 +105,46 @@ run "reject_missing_tls" {
 
   expect_failures = [helm_release.eye]
 }
+
+run "privacy_controls_forwarded" {
+  command = plan
+
+  variables {
+    existing_auth_secret        = "staging-auth"
+    pii_fields                  = "user_id,email"
+    pii_detection               = true
+    session_disable_ip          = true
+    session_disable_user_agent  = true
+    session_disable_device_info = true
+  }
+
+  assert {
+    condition = (
+      yamldecode(helm_release.eye.values[0]).server.piiFields == "user_id,email" &&
+      yamldecode(helm_release.eye.values[0]).server.piiDetection &&
+      yamldecode(helm_release.eye.values[0]).server.sessionDisableIP &&
+      yamldecode(helm_release.eye.values[0]).server.sessionDisableUserAgent &&
+      yamldecode(helm_release.eye.values[0]).server.sessionDisableDeviceInfo
+    )
+    error_message = "All existing Helm privacy controls must be configurable through Terraform."
+  }
+}
+
+run "privacy_defaults_unchanged" {
+  command = plan
+
+  variables {
+    existing_auth_secret = "staging-auth"
+  }
+
+  assert {
+    condition = (
+      yamldecode(helm_release.eye.values[0]).server.piiFields == "" &&
+      !yamldecode(helm_release.eye.values[0]).server.piiDetection &&
+      !yamldecode(helm_release.eye.values[0]).server.sessionDisableIP &&
+      !yamldecode(helm_release.eye.values[0]).server.sessionDisableUserAgent &&
+      !yamldecode(helm_release.eye.values[0]).server.sessionDisableDeviceInfo
+    )
+    error_message = "Existing deployments must keep their current privacy defaults until explicitly configured."
+  }
+}
