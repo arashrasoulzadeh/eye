@@ -236,3 +236,38 @@ func TestOpenLoopSchedulerVariableIntervals(t *testing.T) {
 	stats,err=paceOpenLoopPlan(context.Background(),start,2,intervals,blocked)
 	if err!=nil||stats.offered!=6||stats.dropped!=5 { t.Fatalf("bounded pacing=%+v err=%v",stats,err) }
 }
+
+func TestOpenLoopSchedulerReaderProfiles(t *testing.T) {
+	for _,tc:=range []struct{name,drain,workload,sampling,pacing string;want int;invalid bool}{
+		{"none","fixed","balanced","baseline","steady",0,false},
+		{"none","adaptive","skewed","baseline","steady",0,false},
+		{"none","adaptive","balanced","raised","steady",0,false},
+		{"none","adaptive","balanced","baseline","burst",0,false},
+		{"fresh","adaptive","balanced","baseline","steady",4,false},
+		{"fresh","fixed","balanced","baseline","steady",0,true},
+		{"fresh","adaptive","skewed","baseline","steady",0,true},
+		{"fresh","adaptive","balanced","raised","steady",0,true},
+		{"fresh","adaptive","balanced","baseline","burst",0,true},
+		{"","adaptive","balanced","baseline","steady",0,true},
+	} {
+		got,err:=openLoopReaderProfile(tc.name,tc.drain,tc.workload,tc.sampling,tc.pacing)
+		if (err!=nil)!=tc.invalid || got!=tc.want { t.Fatalf("profile=%+v got=%d err=%v",tc,got,err) }
+	}
+}
+
+func TestOpenLoopSchedulerQueryIdentity(t *testing.T) {
+	for _,tc:=range []struct{name string;rows []openLoopQueryRow;invalid bool}{
+		{"empty",nil,false},
+		{"valid",[]openLoopQueryRow{{"event1","tenant1","session1"},{"event2","tenant1","session1"}},false},
+		{"foreign tenant",[]openLoopQueryRow{{"event1","tenant2","session1"}},true},
+		{"foreign session",[]openLoopQueryRow{{"event1","tenant1","session2"}},true},
+		{"empty identity",[]openLoopQueryRow{{"","tenant1","session1"}},true},
+		{"duplicate",[]openLoopQueryRow{{"event1","tenant1","session1"},{"event1","tenant1","session1"}},true},
+		{"over limit",[]openLoopQueryRow{{"event1","tenant1","session1"},{"event2","tenant1","session1"},{"event3","tenant1","session1"}},true},
+	}{
+		t.Run(tc.name,func(t *testing.T){
+			err:=validateOpenLoopQueryRows(tc.rows,"tenant1","session1",2)
+			if (err!=nil)!=tc.invalid { t.Fatalf("identity validation err=%v",err) }
+		})
+	}
+}
