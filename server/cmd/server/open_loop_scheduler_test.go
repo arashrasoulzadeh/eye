@@ -303,3 +303,52 @@ func TestOpenLoopSchedulerRetryPhaseTiming(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenLoopSchedulerRetryProfiles(t *testing.T) {
+	for _, tc := range []struct {
+		name, drain, workload, sampling, pacing, readers string
+		want time.Duration
+		invalid bool
+	}{
+		{"unpaced","fixed","balanced","baseline","steady","none",0,false},
+		{"unpaced","adaptive","balanced","baseline","burst","none",0,false},
+		{"unpaced","adaptive","balanced","baseline","steady","fresh",0,false},
+		{"paced","adaptive","balanced","baseline","burst","none",20*time.Millisecond,false},
+		{"paced","adaptive","balanced","baseline","steady","none",0,true},
+		{"paced","fixed","balanced","baseline","burst","none",0,true},
+		{"paced","adaptive","skewed","baseline","burst","none",0,true},
+		{"paced","adaptive","balanced","raised","burst","none",0,true},
+		{"paced","adaptive","balanced","baseline","burst","fresh",0,true},
+		{"","adaptive","balanced","baseline","burst","none",0,true},
+	} {
+		got,err:=openLoopRetryProfile(tc.name,tc.drain,tc.workload,tc.sampling,tc.pacing,tc.readers)
+		if got!=tc.want || (err!=nil)!=tc.invalid { t.Fatalf("profile=%+v gap=%v err=%v",tc,got,err) }
+	}
+}
+
+func TestOpenLoopSchedulerPacedRetryDispatch(t *testing.T) {
+	ctx:=context.Background()
+	var sent []int
+	var waits []time.Duration
+	gap:=20*time.Millisecond
+	err:=dispatchOpenLoopRetries(ctx,[]int{3,1,2},gap,
+		func(_ context.Context,d time.Duration)error{waits=append(waits,d);return nil},
+		func(_ context.Context,v int)error{sent=append(sent,v);return nil})
+	if err!=nil || len(sent)!=3 || sent[0]!=3 || sent[1]!=1 || sent[2]!=2 || len(waits)!=2 || waits[0]!=gap || waits[1]!=gap {
+		t.Fatalf("dispatch sent=%v waits=%v err=%v",sent,waits,err)
+	}
+	for _, values:=range [][]int{nil,{1}} {
+		count,waitCount:=0,0
+		err=dispatchOpenLoopRetries(ctx,values,gap,func(context.Context,time.Duration)error{waitCount++;return nil},func(context.Context,int)error{count++;return nil})
+		if err!=nil || count!=len(values) || waitCount!=0 { t.Fatal("empty or single dispatch") }
+	}
+	cancelled,cancel:=context.WithCancel(ctx)
+	cancel()
+	count:=0
+	err=dispatchOpenLoopRetries(cancelled,[]int{1,2},gap,openLoopWait,func(context.Context,int)error{count++;return nil})
+	if err==nil||count!=0 { t.Fatal("cancelled retry was dispatched") }
+	cancelled,cancel=context.WithCancel(ctx)
+	defer cancel()
+	err=dispatchOpenLoopRetries(cancelled,[]int{1,2},gap,func(context.Context,time.Duration)error{cancel();return cancelled.Err()},func(context.Context,int)error{count++;return nil})
+	if err==nil||count!=1 { t.Fatal("dispatch continued after cancelled wait") }
+}
