@@ -286,6 +286,19 @@ The [successful workflow](https://github.com/arashrasoulzadeh/eye/actions/runs/4
 
 The burst run added 2091 confirmations to the preburst cohort during the selective retry pass, versus 43 and 10 for the burst and recovery cohorts. Retries are dispatched in initial result-collection order; phase results identify original scheduled offers, not completion times. The lower final recovery-cohort confirmation rate does not establish that the queue failed to recover during the lower-load interval; it motivates measuring retry pacing/order and wall-clock queue pressure separately. Queue maxima cover the whole experiment. Independent runners, short duration and different pacing prevent causal production capacity or SLO conclusions. Unconfirmed offers are not loss of acknowledged writes. No production settings were changed.
 
+### Verified #294 concurrent fresh-query comparison
+
+The [successful open-loop workflow](https://github.com/arashrasoulzadeh/eye/actions/runs/48955652565) on December 12, 2026 tested commit `fee8645b5ee34e157e348586ffcedd3032dec527`. All six disposable profiles passed. The two matched steady adaptive profiles each attempted all 12000 offers, with no client drops, initial transport/response errors or receipt throttling.
+
+| Profile | Initial confirmed/sampled | Final confirmed/unconfirmed | Confirmed/s overall | Ingest HTTP p50/p95/p99 (ms) | Peak pending/oldest (ms) | Retry requests/errors | Ingest + receipt request amplification |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Adaptive steady, no readers | 4216/7784 | 5271/6729 | 147.13 | 21.359/54.889/93.033 | 1092/1026 | 361/198 | 3.9025 |
+| Adaptive steady, concurrent fresh readers | 3827/8173 | 5145/6855 | 147.00 | 19.141/43.668/79.306 | 996/984 | 387/223 | 3.9675 |
+
+The [concurrent-reader job](https://github.com/arashrasoulzadeh/eye/actions/runs/48955652565/job/150572896501) offered and attempted 40 scoped, fresh administrator queries: all 40 succeeded, none dropped or failed, and 760 rows were returned in total (not necessarily distinct events). Query HTTP p50/p95/p99 were 3.401/5.661/5.917 ms. Returned identities passed the tenant/session and final durable reconciliation checks. Final per-tenant ingestion counts were 1280, 1294, 1289 and 1282, versus 1323, 1331, 1293 and 1324 in the [no-reader job](https://github.com/arashrasoulzadeh/eye/actions/runs/48955652565/job/150572896559). Request amplification in the table excludes the 40 read requests.
+
+The similar overall confirmation rates and lower initial ingestion latency in the reader profile are observations, not proof of no contention or causal improvement: the runners are independent and the bounded query workload is small. Unconfirmed offers are not loss of acknowledged writes. These results do not establish tenant-key query authorization, million-row query capacity, intelligence isolation, sustained staging capacity or production SLOs. No production settings or backlog checkboxes were changed.
+
 ## Production performance verification
 
 Run authenticated ingestion and representative analytics queries against an isolated staging deployment with the same PostgreSQL/TimescaleDB version, indexes and configuration as production. Use synthetic or approved sanitized events; never load-test the production database without an approved plan.
