@@ -404,6 +404,24 @@ This completes the cross-SDK receipt behavior review and alignment checklist, no
 
 PostgreSQL Restore Drill exercises both legacy restore and the combined exported-snapshot/age-encrypted reconciliation path with a real TimescaleDB hypertable and matching extension version. Synthetic pending events, receipts, quota ownership and materialized monthly usage are included in totals and representative fingerprints. Source changes after backup must not change restored values. The test verifies disposable database cleanup and allowlisted timing summary. This is a local CI fixture, not evidence of independent storage or production RTO/RPO.
 
+
+#### Check restore evidence freshness
+
+The read-only `deploy/backup/restore-health-check.py` command validates the existing version-1 `restore-health.json` artifact against operator-defined budgets. Obtain the artifact from the latest successful **actual restore-drill job**, not the synthetic PR fixture, and obtain the completion timestamp of that exact trusted successful run. Do not substitute the download or file modification time. Check the latest scheduled run's conclusion separately; an older successful artifact does not hide a newer failure or missing scheduled run.
+
+For example, after setting `COMPLETED_AT` to that trusted timezone-aware ISO 8601 timestamp:
+
+```bash
+python3 deploy/backup/restore-health-check.py restore-health.json \
+  --completed-at "$COMPLETED_AT" \
+  --max-evidence-age-seconds 3024000 \
+  --max-snapshot-age-seconds 172800 \
+  --max-restore-elapsed-seconds 1800
+```
+
+These example budgets are 35 days for monthly drill evidence, 48 hours for the snapshot age observed at verification, and 30 minutes for the measured restore/verification interval; choose them according to the actual operating objectives. The checker returns allowlisted JSON and exit status 0 only for a valid, reconciled, sufficiently recent record within all budgets. Missing, malformed, duplicate, oversized, future-dated, negative-timing or over-budget evidence fails closed with a generic diagnostic and no record contents. Integrate the exit status into an operator-owned monitoring job; no scheduler, scraper, credentials, database connection, or production alert is installed by this change. The supplied timestamp and artifact provenance must be trusted, and passing is not an RTO/RPO guarantee.
+
+
 ### Exact tracked-tree secret audit
 
 The repository audit reads committed HEAD blob bytes directly, rather than a Git archive that may omit or substitute files through attributes. It excludes untracked local files, does not follow symlinks, and fails closed on unsupported nested repositories. Weekly scheduled runs additionally scan all fetched refs; PR and push checks retain reachable HEAD history coverage. A successful scan covers detectable patterns in the inspected scope, not every possible credential or deployed secret. Verify actual scheduled-run evidence separately.
