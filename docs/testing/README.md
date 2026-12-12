@@ -251,6 +251,21 @@ The [successful workflow](https://github.com/arashrasoulzadeh/eye/actions/runs/4
 
 All latency percentiles describe initial requests (including failed attempts if present), not event-level confirmation latency. Each initial request offers 30 events. Fixed balanced confirmed 5742 (152.83/s overall), adaptive balanced 4791 (137.32/s), and adaptive skewed 6059 (170.19/s). Unlike #273 and #283, fixed exceeded adaptive balanced final confirmation in this run. Quiet-tenant p99 was 144.684 ms despite its lower offered rate; hot-tenant p99 was 130.917 ms. These independent runner observations are not controlled hardware comparisons, causal estimates, or production SLOs. No production tuning is justified by this repeat alone.
 
+### Verified #289 sampling-depth comparison
+
+The [successful workflow](https://github.com/arashrasoulzadeh/eye/actions/runs/48950125283) on December 12, 2026 tested commit `935a6187a8d7bc00602011f22b410cd352528686`. All four independent disposable jobs attempted 12000 events at nominal 1200 events/s, with zero client drops, initial request errors and receipt throttling. Exact durable reconciliation passed in every job.
+
+| Profile | Sampling depths | Initial confirmed/sampled | Final confirmed/unconfirmed | Confirmed/s overall | HTTP p50/p95/p99 (ms) | Peak pending/oldest (ms) | Retry requests/errors | Total request amplification | Elapsed (s) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| fixed | 50/200 | 3825/8175 | 5089/6911 | 142.30 | 14.586/63.389/139.584 | 1110/2096 | 356/189 | 3.8900 | 35.763 |
+| adaptive | 50/200 | 4186/7814 | 5350/6650 | 149.44 | 16.969/35.214/72.373 | 919/1003 | 363/212 | 3.9075 | 35.800 |
+| adaptive-skewed | 50/200 | 4260/7740 | 5406/6594 | 154.81 | 18.592/37.804/53.099 | 1170/1148 | 357/203 | 3.8925 | 34.921 |
+| adaptive-raised-sampling | 100/500 | 4842/7158 | 7927/4073 | 213.48 | 10.468/21.743/24.710 | 3023/2806 | 320/172 | 3.8000 | 37.132 |
+
+Balanced adaptive baseline per-tenant final counts were 1315, 1342, 1328 and 1365; raised sampling depths produced 1988, 1999, 1953 and 1987. Skewed baseline hot/quiet counts were 4031/9000 and 1375/3000, respectively. Fixed balanced counts were 1277, 1264, 1297 and 1251. All jobs issued 400 initial ingest requests and 800 receipt requests; database rollback, deadlock and temporary-byte deltas were zero.
+
+The raised thresholds confirmed 48.2% more events than the matched configured adaptive baseline (66.06% versus 44.58% of offers), but the sampled peak pending queue rose from 919 to 3023 and oldest age from 1003 to 2806 ms. The raised profile's lower initial HTTP latency is an observation, not proof of causal improvement: independently scheduled CI runners can differ in resources, and initial HTTP latency is not durable confirmation latency. The sampling marker records configured inputs, not a time series of actual sampling decisions. Unconfirmed offers are not loss of acknowledged writes. Repeat the matched experiment under controlled staging conditions, measure queue-age distribution and resource pressure, and validate recovery before adjusting production defaults.
+
 ## Production performance verification
 
 Run authenticated ingestion and representative analytics queries against an isolated staging deployment with the same PostgreSQL/TimescaleDB version, indexes and configuration as production. Use synthetic or approved sanitized events; never load-test the production database without an approved plan.
