@@ -83,6 +83,8 @@ def fit_gru(rows, epochs, seed=42):
     torch.set_num_threads(2)
     torch.manual_seed(seed)
     vocab = sorted({"other"} | {e for sequence, *_ in rows for e in sequence})
+    if len(vocab) < 2:
+        raise ValueError("GRU training needs at least two vocabulary events")
     x, y = examples(rows, vocab)
     if not x:
         raise ValueError("GRU training needs event transitions")
