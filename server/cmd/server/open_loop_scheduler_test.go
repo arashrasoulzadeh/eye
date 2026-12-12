@@ -271,3 +271,35 @@ func TestOpenLoopSchedulerQueryIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenLoopSchedulerRetryPhaseTiming(t *testing.T) {
+	start := time.Unix(100, 0)
+	attempts := []openLoopAttempt{
+		{batch: openLoopBatch{round: 60}, events: make([]openLoopEvent, 2), status: 200, startedAt: start.Add(3*time.Second)},
+		{batch: openLoopBatch{round: 39}, events: make([]openLoopEvent, 3), status: 429, startedAt: start.Add(2*time.Second)},
+		{batch: openLoopBatch{round: 0}, events: make([]openLoopEvent, 4), status: 200, startedAt: start.Add(time.Second)},
+		{batch: openLoopBatch{round: 40}, events: make([]openLoopEvent, 1), status: 200, err: context.Canceled, startedAt: start.Add(4*time.Second)},
+		{batch: openLoopBatch{round: 59}, events: make([]openLoopEvent, 2), status: 200, startedAt: start.Add(5*time.Second)},
+		{batch: openLoopBatch{round: 99}, events: make([]openLoopEvent, 1), status: 200, startedAt: start},
+	}
+	stats, err := openLoopRetryPhaseTiming(attempts, start)
+	if err != nil { t.Fatal(err) }
+	want := [3]openLoopRetryPhaseStats{
+		{requests: 2, events: 7, errors: 1, first: time.Second, last: 2*time.Second},
+		{requests: 2, events: 3, errors: 1, first: 4*time.Second, last: 5*time.Second},
+		{requests: 2, events: 3, errors: 0, first: 0, last: 3*time.Second},
+	}
+	if stats != want { t.Fatalf("retry phases=%+v want=%+v", stats, want) }
+	empty, err := openLoopRetryPhaseTiming(nil, start)
+	if err != nil || empty != ([3]openLoopRetryPhaseStats{}) { t.Fatalf("empty=%+v err=%v", empty, err) }
+	for _, invalid := range []openLoopAttempt{
+		{batch: openLoopBatch{round: -1}, startedAt: start},
+		{batch: openLoopBatch{round: 100}, startedAt: start},
+		{batch: openLoopBatch{round: 1}, startedAt: start.Add(-time.Millisecond)},
+		{batch: openLoopBatch{round: 1}},
+	} {
+		if _, err := openLoopRetryPhaseTiming([]openLoopAttempt{invalid}, start); err == nil {
+			t.Fatalf("invalid attempt accepted: %+v", invalid)
+		}
+	}
+}

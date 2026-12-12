@@ -74,8 +74,40 @@ type openLoopAttempt struct {
 	status int
 	accepted,rejected,sampled int
 	latency,scheduledLatency time.Duration
+	startedAt time.Time
 	retryAfter time.Time
 	err error
+}
+
+// Retry phase statistics use the original scheduled offer cohort, but
+// measure actual retry starts relative to the selective pass start.
+// A zero-request cohort has zero offsets; count disambiguates it.
+type openLoopRetryPhaseStats struct {
+	requests, events, errors int
+	first, last time.Duration
+}
+
+func openLoopRetryPhaseTiming(attempts []openLoopAttempt, start time.Time) ([3]openLoopRetryPhaseStats, error) {
+	var stats [3]openLoopRetryPhaseStats
+	for _, a := range attempts {
+		if a.batch.round < 0 || a.batch.round >= 100 || a.startedAt.IsZero() || a.startedAt.Before(start) {
+			return [3]openLoopRetryPhaseStats{}, fmt.Errorf("invalid retry phase timing")
+		}
+		phase := 0
+		if a.batch.round >= 60 {
+			phase = 2
+		} else if a.batch.round >= 40 {
+			phase = 1
+		}
+		s := &stats[phase]
+		offset := a.startedAt.Sub(start)
+		if s.requests == 0 || offset < s.first { s.first = offset }
+		if s.requests == 0 || offset > s.last { s.last = offset }
+		s.requests++
+		s.events += len(a.events)
+		if a.err != nil || a.status != http.StatusOK { s.errors++ }
+	}
+	return stats, nil
 }
 
 // Request measurements are grouped by tenant rather than producer.
@@ -323,6 +355,7 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 		a:=openLoopAttempt{batch:b,events:events}
 		var counts struct{Accepted,Rejected,Sampled *int}
 		start:=time.Now()
+		a.startedAt=start
 		status,headers,err:=post("POST","/ingest/stream?sampling_details=1","x-api-key",scopes[tenantMapping[b.tenant]].key,map[string]any{"events":events},&counts)
 		a.latency=time.Since(start);a.scheduledLatency=time.Since(b.due);a.status=status;a.err=err
 		if status==200&&err==nil{
@@ -485,10 +518,13 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	recovery:=make(chan retryWork,len(retries))
 	recoveryResults:=make(chan openLoopAttempt,len(retries))
 	for _,r:=range retries{recovery<-r};close(recovery)
+	retryStart:=time.Now()
 	for i:=0;i<workerCount;i++{wg.Add(1);go func(){defer wg.Done();for r:=range recovery{recoveryResults<-admit(r.batch,r.events)}}()}
 	wg.Wait();close(recoveryResults)
 	var retryErrors int
+	var measuredRetryAttempts []openLoopAttempt
 	for r:=range recoveryResults{
+		if pacingName=="burst" { measuredRetryAttempts=append(measuredRetryAttempts,r) }
 		tenantRequestStats[tenantMapping[r.batch.tenant]].recordRetry(r)
 		if r.err!=nil||r.status!=200{retryErrors++}
 	}
@@ -601,6 +637,16 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 				phase.name,offered,attempted,offered-attempted,initialConfirmed,sampled,finalConfirmed,len(latencies),openLoopPercentileMS(latencies,95))
 		}
 		if phaseAttempted!=len(attempts)*batchSize || phaseInitial!=len(initial) || phaseFinal!=len(final) { t.Fatal("burst phase totals disagree with workload totals") }
+		stats,err:=openLoopRetryPhaseTiming(measuredRetryAttempts,retryStart)
+		if err!=nil { t.Fatal(err) }
+		var requests,events,errors int
+		for i,name:=range []string{"preburst","burst","recovery"} {
+			s:=stats[i]
+			requests+=s.requests;events+=s.events;errors+=s.errors
+			t.Logf("OPEN_LOOP_RETRY_PHASE phase=%s requests=%d events=%d errors=%d first_start_ms=%.3f last_start_ms=%.3f",
+				name,s.requests,s.events,s.errors,float64(s.first)/float64(time.Millisecond),float64(s.last)/float64(time.Millisecond))
+		}
+		if requests!=len(retries) || events!=retryEvents || errors!=retryErrors { t.Fatal("burst retry phase totals disagree with retry totals") }
 	}
 	after:=databaseStats()
 	allReceiptStats:=initialReceiptStats

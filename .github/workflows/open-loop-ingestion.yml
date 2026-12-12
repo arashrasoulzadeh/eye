@@ -169,6 +169,11 @@ jobs:
             grep -F 'OPEN_LOOP_PHASE phase=preburst offered=4800 ' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
             grep -F 'OPEN_LOOP_PHASE phase=burst offered=2400 ' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
             grep -F 'OPEN_LOOP_PHASE phase=recovery offered=4800 ' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
+            test "$(grep -c 'OPEN_LOOP_RETRY_PHASE phase=' postgres-open-loop.txt)" -eq 3
+            for phase in preburst burst recovery; do
+              test "$(grep -Fc "OPEN_LOOP_RETRY_PHASE phase=$phase " postgres-open-loop.txt)" -eq 1
+              grep -F "OPEN_LOOP_RETRY_PHASE phase=$phase " postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
+            done
           fi
           test "$(grep -c 'OPEN_LOOP_TENANT tenant=' postgres-open-loop.txt)" -eq "$EYE_EXPECTED_TENANTS"
           grep 'OPEN_LOOP_TENANT tenant=' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
