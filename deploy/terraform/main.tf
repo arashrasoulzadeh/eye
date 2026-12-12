@@ -80,6 +80,41 @@ variable "server_replicas" {
   }
 }
 
+variable "pii_fields" {
+  description = "Comma-separated event fields to redact."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "pii_detection" {
+  description = "Enable automatic PII detection."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "session_disable_ip" {
+  description = "Disable session IP and IP-derived location."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "session_disable_user_agent" {
+  description = "Disable session user-agent collection."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "session_disable_device_info" {
+  description = "Disable session device metadata."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "ingress_require_tls" {
   type     = bool
   default  = false
@@ -137,14 +172,19 @@ resource "helm_release" "eye" {
 
   values = [yamlencode({
     server = {
-      adminKey               = var.admin_key
-      apiKeySalt             = var.api_key_salt
-      existingAuthSecret     = var.existing_auth_secret
-      databaseURL            = var.database_url
-      existingDatabaseSecret = var.existing_database_secret
-      databaseMigrationMode  = var.database_migration_mode
-      enablePostgresRLS      = var.enable_postgres_rls
-      replicas               = var.server_replicas
+      adminKey                 = var.admin_key
+      apiKeySalt               = var.api_key_salt
+      existingAuthSecret       = var.existing_auth_secret
+      databaseURL              = var.database_url
+      existingDatabaseSecret   = var.existing_database_secret
+      databaseMigrationMode    = var.database_migration_mode
+      enablePostgresRLS        = var.enable_postgres_rls
+      replicas                 = var.server_replicas
+      piiFields                = var.pii_fields
+      piiDetection             = var.pii_detection
+      sessionDisableIP         = var.session_disable_ip
+      sessionDisableUserAgent  = var.session_disable_user_agent
+      sessionDisableDeviceInfo = var.session_disable_device_info
     }
     dependencies = {
       postgres = {
