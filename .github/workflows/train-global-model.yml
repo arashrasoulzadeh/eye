@@ -2,14 +2,10 @@ name: Train global intelligence model
 on:
   workflow_dispatch:
     inputs:
-      cnn:
-        description: Evaluate a temporal CNN candidate
-        type: boolean
-        default: true
       epochs:
-        description: CNN training epochs (1–5000)
+        description: GRU training epochs (1–100)
         type: number
-        default: 5000
+        default: 30
 
 permissions:
   contents: write
@@ -49,13 +45,11 @@ jobs:
           mkdir -p train/data/external
           cp -R "$RUNNER_TEMP/training/train/data/." train/data/external/
       - name: Install CPU trainer
-        if: inputs.cnn
         run: pip install torch --index-url https://download.pytorch.org/whl/cpu
       - name: Train and publish
         env:
           GH_TOKEN: ${{ github.token }}
           EPOCHS: ${{ inputs.epochs }}
-          USE_CNN: ${{ inputs.cnn }}
         run: |
           version="eye-model-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           previous=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
@@ -63,13 +57,11 @@ jobs:
           if [[ -n "$previous" ]]; then
             gh release download "${previous%%$'\n'*}" -p eye-global-model.json -O previous.json
           fi
-          args=()
-          if [[ "$USE_CNN" == true ]]; then args+=(--cnn); fi
           rm -f eye-global-model.json
-          python train/train.py --version "$version" --previous previous.json --epochs "$EPOCHS" "${args[@]}"
+          python train/train.py --version "$version" --previous previous.json --epochs "$EPOCHS"
           if [[ -f eye-global-model.json ]]; then
             gh release create "$version" eye-global-model.json --target "$GITHUB_SHA" \
-              --title "Eye Intelligence $version" --notes "Evaluation and schema are included in the model bundle." --latest=false
+              --title "Eye Intelligence $version" --notes "GRU weights, evaluation and schema are included in the model bundle." --latest=false
           else
             echo "Training completed without an improved model; no release was created." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
