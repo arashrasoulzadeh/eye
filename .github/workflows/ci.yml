@@ -167,7 +167,7 @@ jobs:
       - name: Install CPU trainer
         run: pip install torch --index-url https://download.pytorch.org/whl/cpu
       - name: Train and test model export
-        run: python -m unittest discover -s train -p 'test_*.py' -v
+        run: python -m unittest train.test_train train.test_gru -v
       - name: Export a deterministic GRU parity fixture
         run: |
           python - <<'PY'
