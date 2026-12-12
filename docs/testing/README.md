@@ -316,6 +316,30 @@ The [successful open-loop workflow](https://github.com/arashrasoulzadeh/eye/acti
 
 Retry starts are elapsed milliseconds from the selective retry pass start, not from the original offered-load schedule. In this run the three cohorts' start ranges did not overlap. Most added confirmations belonged to the earliest cohort; errors were concentrated in later cohorts. This supports evaluating retry pacing and ordering in matched experiments, but does not establish a causal ordering effect or wall-clock queue recovery. Exact durability reconciliation passed. Unconfirmed offers are not loss of acknowledged writes. No production settings or backlog checkboxes changed.
 
+### Verified #302 and #303 retry-order and dispatch-pacing comparisons
+
+The successful open-loop workflows on December 12, 2026 tested [#302](https://github.com/arashrasoulzadeh/eye/actions/runs/48958475548) at `42953ae7f4491d536f580b6839dc6568436520fd` and [#303](https://github.com/arashrasoulzadeh/eye/actions/runs/48959539207) at `4c53b261589f24fb3a3e293d0afb61fade5aecc6`. All seven and eight respective matrix jobs passed exact durability reconciliation. The five burst observations below each attempted all 12000 offers, with no client drops, initial transport/response errors or receipt throttling.
+
+| Run | Retry dispatch | Initial confirmed | Final confirmed | Confirmed/s overall | Retry requests/errors | Retry pass (ms) | Peak pending/oldest (ms) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| #302 | Completion | 3600 | 4816 | 138.29 | 358/208 | — | 1170/1150 |
+| #302 | Newest-first | 4170 | 6951 | 193.73 | 372/218 | — | 2701/2163 |
+| #303 | Completion | 3572 | 6800 | 187.94 | 359/207 | 1064.402 | 2963/2990 |
+| #303 | Newest-first | 4166 | 5511 | 155.58 | 369/216 | 1075.890 | 1098/1008 |
+| #303 | Completion, 20 ms gap | 3731 | 6820 | 169.09 | 355/0 | 7290.837 | 1140/1120 |
+
+| Run | Retry dispatch | Preburst additions/errors | Burst additions/errors | Recovery additions/errors |
+|---|---|---:|---:|---:|
+| #302 | Completion | 1143 / 0 | 62 / 56 | 11 / 152 |
+| #302 | Newest-first | 13 / 126 | 7 / 77 | 2761 / 15 |
+| #303 | Completion | 2722 / 0 | 495 / 53 | 11 / 154 |
+| #303 | Newest-first | 18 / 121 | 5 / 75 | 1322 / 20 |
+| #303 | Paced completion | 1459 / 0 | 488 / 0 | 1142 / 0 |
+
+The #302 newest-first job shifted additions toward the recovery cohort, but the #303 repeat reversed the overall confirmation advantage of newest-first. In #303, completion-order pacing at 20 ms reduced observed retry request errors from 207 to zero and sampled peak pending from 2963 to 1140, while the retry pass took 7290.837 ms rather than 1064.402 ms. Final confirmations were close (6820 versus 6800), and overall confirmed/s was lower with pacing. Actual retry start ranges for paced preburst, burst and recovery were 0.020–2342.039, 2362.272–3979.290 and 3999.990–7263.447 ms from retry pass start. In the unpaced baseline they were 0.017–742.515, 751.051–933.189 and 934.165–1053.131 ms. Zero retry request errors do not imply acceptance of every retried event; sampled events may remain unconfirmed. Queue maxima cover the entire experiment.
+
+The selected retry batches differ between independent runners because initial admission outcomes differ. These results are not controlled causal estimates, a production SLO or evidence of complete recovery during the original low-load phase. Original offer cohorts are not completion times. Unconfirmed offers are not loss of acknowledged writes. Repeat on controlled staging resources before changing retry policy; no production defaults were changed.
+
 ## Production performance verification
 
 Run authenticated ingestion and representative analytics queries against an isolated staging deployment with the same PostgreSQL/TimescaleDB version, indexes and configuration as production. Use synthetic or approved sanitized events; never load-test the production database without an approved plan.
