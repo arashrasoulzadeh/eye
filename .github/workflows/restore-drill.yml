@@ -88,7 +88,8 @@ jobs:
           name: restore-health
           path: ${{ runner.temp }}/eye-backup/restore-health.json
           if-no-files-found: error
-          retention-days: 30
+          # Cover the monthly drill interval and the 35-day evidence freshness budget.
+          retention-days: 45
       - name: Remove downloaded fixture and identity
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/eye-backup"
