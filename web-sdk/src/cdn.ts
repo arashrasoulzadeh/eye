@@ -147,8 +147,8 @@ class EyeGlobal {
       .then(() => {
         if (this.client === client) this.setupAutoTrack(auto, debug, opts.idleTimeoutMs ?? 30000);
       })
-      .catch((err) => {
-        if (debug) console.error("[eye] ensureSession failed", err);
+      .catch(() => {
+        if (debug) console.error("[eye] ensureSession failed");
       });
 
     return client;
@@ -213,8 +213,8 @@ class EyeGlobal {
       if (!owner || this.client !== owner) return;
       try {
         owner.track(name, this.withIdentity(props));
-      } catch (err) {
-        if (debug) console.warn(`[eye] auto-track "${name}" failed`, err);
+      } catch {
+        if (debug) console.warn("[eye] auto-track failed");
       }
     };
 
