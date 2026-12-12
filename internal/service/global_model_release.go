@@ -158,8 +158,11 @@ func (u *GlobalModelUpdates) download(ctx context.Context, svc *UserIntelligence
 	if err = json.Unmarshal(data, &bundle); err != nil {
 		return status, err
 	}
-	if bundle.Schema != 1 || bundle.Version != release.Version || len(bundle.Next) == 0 {
+	if (bundle.Schema != 1 && bundle.Schema != 2) || bundle.Version != release.Version || len(bundle.Next) == 0 {
 		return status, fmt.Errorf("unsupported global model release %q", release.Version)
+	}
+	if bundle.Schema == 2 {
+		if err = bundle.GRU.Validate(); err != nil { return status, fmt.Errorf("invalid GRU release: %w", err) }
 	}
 	if err = svc.DB.WithContext(ctx).Save(&model.GlobalIntelligenceRelease{ID: 1, Bundle: string(data)}).Error; err != nil {
 		return status, err
