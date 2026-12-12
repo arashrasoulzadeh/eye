@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/arashrasoulzadeh/eye/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/logger"
 )
 
 type AdminUsersHandler struct{ DB *gorm.DB }
@@ -40,11 +42,38 @@ func revokeAccountSessions(tx *gorm.DB,id string) error {
 	return tx.Model(&model.AdminSession{}).Where("user_id = ? AND revoked_at = 0",id).Update("revoked_at",time.Now().Unix()).Error
 }
 
+// readAdminUserBody bounds both account mutation routes and rejects
+// trailing values and null before any account or session state can change.
+func readAdminUserBody(w http.ResponseWriter, r *http.Request) (*adminUserBody, bool) {
+	if r.Body == nil {
+		http.Error(w, "invalid admin account body", http.StatusBadRequest)
+		return nil, false
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<10))
+	if err != nil {
+		var oversized *http.MaxBytesError
+		if errors.As(err, &oversized) {
+			http.Error(w, "admin account body too large", http.StatusRequestEntityTooLarge)
+		} else {
+			http.Error(w, "invalid admin account body", http.StatusBadRequest)
+		}
+		return nil, false
+	}
+	var body *adminUserBody
+	if json.Unmarshal(raw, &body) != nil || body == nil {
+		http.Error(w, "invalid admin account body", http.StatusBadRequest)
+		return nil, false
+	}
+	return body, true
+}
+
 func (h *AdminUsersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	db := h.DB.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}).WithContext(r.Context())
 	id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/admin-users"), "/")
 	if id != "" {
 		if r.Method == http.MethodDelete {
-			if err := h.DB.WithContext(r.Context()).Transaction(func(tx *gorm.DB)error{
+			if err := db.Transaction(func(tx *gorm.DB)error{
 				var user model.AdminUser
 				err:=tx.Clauses(clause.Locking{Strength:"UPDATE"}).First(&user,"id = ?",id).Error
 				if errors.Is(err,gorm.ErrRecordNotFound) { return nil }
@@ -52,7 +81,7 @@ func (h *AdminUsersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				if err:=revokeAccountSessions(tx,id);err!=nil { return err }
 				return tx.Delete(&user).Error
 			}); err != nil {
-				http.Error(w, err.Error(), 500)
+				http.Error(w, "admin account deletion failed", http.StatusInternalServerError)
 				return
 			}
 			w.WriteHeader(http.StatusNoContent)
@@ -62,14 +91,11 @@ func (h *AdminUsersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		var body adminUserBody
-		if json.NewDecoder(r.Body).Decode(&body) != nil {
-			http.Error(w, "invalid body", 400)
-			return
-		}
+		body, ok := readAdminUserBody(w, r)
+		if !ok { return }
 		var user model.AdminUser
 		var replacementToken string
-		err:=h.DB.WithContext(r.Context()).Transaction(func(tx *gorm.DB)error{
+		err:=db.Transaction(func(tx *gorm.DB)error{
 			if err:=tx.Clauses(clause.Locking{Strength:"UPDATE"}).First(&user,"id = ?",id).Error;err!=nil { return err }
 			previousEmail,previousRole,previousStatus:=user.Email,user.Role,user.Status
 			user.Email=strings.TrimSpace(body.Email)
@@ -122,20 +148,20 @@ func (h *AdminUsersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if strings.EqualFold(r.URL.Query().Get("dir"), "asc") {
 			direction = "asc"
 		}
-		q := h.DB.Order(sortColumn + " " + direction)
+		q := db.Order(sortColumn + " " + direction)
 		if filter := strings.TrimSpace(r.URL.Query().Get("filter")); filter != "" {
 			like := "%" + filter + "%"
 			q = q.Where("email LIKE ? OR name LIKE ? OR role LIKE ? OR status LIKE ?", like, like, like, like)
 		}
 		if r.URL.Query().Get("page") == "true" {
 			var total int64
-			countQuery := h.DB.Model(&model.AdminUser{})
+			countQuery := db.Model(&model.AdminUser{})
 			if filter := strings.TrimSpace(r.URL.Query().Get("filter")); filter != "" {
 				like := "%" + filter + "%"
 				countQuery = countQuery.Where("email LIKE ? OR name LIKE ? OR role LIKE ? OR status LIKE ?", like, like, like, like)
 			}
 			if err := countQuery.Count(&total).Error; err != nil {
-				http.Error(w, err.Error(), 500)
+				http.Error(w, "admin account list unavailable", http.StatusInternalServerError)
 				return
 			}
 			limit := queryInt(r, "limit", 25)
@@ -151,20 +177,21 @@ func (h *AdminUsersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			q = q.Limit(limit).Offset(offset)
 			if err := q.Find(&users).Error; err != nil {
-				http.Error(w, err.Error(), 500)
+				http.Error(w, "admin account list unavailable", http.StatusInternalServerError)
 				return
 			}
 			json.NewEncoder(w).Encode(map[string]any{"items": users, "total": total, "limit": limit, "offset": offset})
 			return
 		}
 		if err := q.Find(&users).Error; err != nil {
-			http.Error(w, err.Error(), 500)
+			http.Error(w, "admin account list unavailable", http.StatusInternalServerError)
 			return
 		}
 		json.NewEncoder(w).Encode(users)
 	case http.MethodPost:
-		var body adminUserBody
-		if json.NewDecoder(r.Body).Decode(&body) != nil || strings.TrimSpace(body.Email) == "" {
+		body, ok := readAdminUserBody(w, r)
+		if !ok { return }
+		if strings.TrimSpace(body.Email) == "" {
 			http.Error(w, "email is required", 400)
 			return
 		}
@@ -181,8 +208,8 @@ func (h *AdminUsersHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			token, user.InviteTokenHash = invitationToken()
 			user.InviteExpiresAt = now + 7*24*60*60
 		}
-		if err := h.DB.Create(&user).Error; err != nil {
-			http.Error(w, err.Error(), 400)
+		if err := db.Create(&user).Error; err != nil {
+			http.Error(w, "admin account creation failed", http.StatusBadRequest)
 			return
 		}
 		w.Header().Set("Cache-Control","no-store")
