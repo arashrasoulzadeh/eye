@@ -7,6 +7,7 @@ it("requires explicit opt-in for clipboard and search text", () => {
     expect(resolved.copyText).toBe(false);
     expect(resolved.search).toBe(false);
     expect(resolved.pageView).toBe(true);
+    expect(resolved.urlPath).toBe(true);
   }
   expect(resolveAutoTrack({copyText:true,search:true}).copyText).toBe(true);
   expect(resolveAutoTrack({copyText:true,search:true}).search).toBe(true);
@@ -26,7 +27,9 @@ it.each([false,true])("automatic text collection is explicit opt-in (%s)", async
   vi.stubGlobal("document",{...listeners,body:{},referrer:"",title:"private-title"});
   const send = vi.fn().mockResolvedValueOnce(Response.json({ID:"s"})).mockResolvedValueOnce(Response.json({accepted:4,rejected:0}));
   vi.stubGlobal("fetch",send);
-  const autoTrack = {...resolveAutoTrack(false),pageView:true,clicks:true,jsErrors:true,
+  // Starting from all-disabled options also disables URL paths. Explicitly
+  // restore paths here: these cases exercise text privacy independently.
+  const autoTrack = {...resolveAutoTrack(false),pageView:true,clicks:true,jsErrors:true,urlPath:true,
     ...(enabled?{pageTitle:true,clickText:true,errorMessage:true}:{})};
   const client = Eye.init({tenant:"t",endpoint:"https://eye.test",apiKey:"k",flushIntervalMs:0,batchSize:0,autoTrack});
   await client.ensureSession("https://eye.test","k");
