@@ -8,9 +8,9 @@ from pathlib import Path
 import sys
 
 if __package__:
-    from .gru import fit_gru, evaluate_gru, examples
+    from .gru import fit_gru, evaluate_gru, evaluate_gru_metrics, examples
 else:
-    from gru import fit_gru, evaluate_gru, examples
+    from gru import fit_gru, evaluate_gru, evaluate_gru_metrics, examples
 
 HEADER = ["schema_version", "event_sequence", "time_gap_buckets", "purchased",
           "returned_within_7d", "prior_visits"]
@@ -134,7 +134,9 @@ def main():
     bundle = fit(training)
     baseline = evaluate(bundle, holdout)
     bundle.update(schema=2, gru=fit_gru(training, args.epochs))
-    accuracy = evaluate(bundle, holdout)
+    quality = evaluate_gru_metrics(bundle["gru"], holdout)
+    accuracy = quality["next_event_accuracy"]
+    print("GRU holdout quality: " + json.dumps(quality, sort_keys=True), flush=True)
     if accuracy < baseline:
         print("GRU regressed against the transition baseline; no release will be created.")
         return
@@ -151,7 +153,7 @@ def main():
             print("Candidate did not improve held-out predictions; no release will be created.")
             return
     bundle.update(schema=2, version=args.version,
-                  evaluation={"next_event_accuracy": accuracy, "transition_baseline": baseline,
+                  evaluation={**quality, "transition_baseline": baseline,
                               "outcome_brier_scores": outcomes,
                               "architecture": "gru", "max_epochs": args.epochs,
                               "training_sessions": len(training), "held_out_sessions": len(holdout)})
