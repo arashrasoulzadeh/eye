@@ -28,6 +28,7 @@ jobs:
             high_depth: "200"
             pacing: steady
             readers: none
+            retry_order: completion
           - label: adaptive
             profile: adaptive
             adaptive_cap: "1000"
@@ -38,6 +39,7 @@ jobs:
             high_depth: "200"
             pacing: steady
             readers: none
+            retry_order: completion
           - label: adaptive-skewed
             profile: adaptive
             adaptive_cap: "1000"
@@ -48,6 +50,7 @@ jobs:
             high_depth: "200"
             pacing: steady
             readers: none
+            retry_order: completion
           - label: adaptive-raised-sampling
             profile: adaptive
             adaptive_cap: "1000"
@@ -58,6 +61,7 @@ jobs:
             high_depth: "500"
             pacing: steady
             readers: none
+            retry_order: completion
           - label: adaptive-burst
             profile: adaptive
             adaptive_cap: "1000"
@@ -68,6 +72,7 @@ jobs:
             high_depth: "200"
             pacing: burst
             readers: none
+            retry_order: completion
           - label: adaptive-concurrent-queries
             profile: adaptive
             adaptive_cap: "1000"
@@ -78,6 +83,18 @@ jobs:
             high_depth: "200"
             pacing: steady
             readers: fresh
+            retry_order: completion
+          - label: adaptive-burst-newest-first
+            profile: adaptive
+            adaptive_cap: "1000"
+            workload: balanced
+            tenants: 4
+            sampling: baseline
+            low_depth: "50"
+            high_depth: "200"
+            pacing: burst
+            readers: none
+            retry_order: newest-first
     runs-on: ubuntu-latest
     timeout-minutes: 12
     services:
@@ -114,6 +131,7 @@ jobs:
           EYE_EXPECTED_SAMPLING_PROFILE: ${{ matrix.sampling }}
           EYE_TEST_OPEN_LOOP_PACING: ${{ matrix.pacing }}
           EYE_TEST_OPEN_LOOP_READERS: ${{ matrix.readers }}
+          EYE_TEST_OPEN_LOOP_RETRY_ORDER: ${{ matrix.retry_order }}
         run: |
           set -euo pipefail
           work="$(mktemp -d "$RUNNER_TEMP/eye-open-loop.XXXXXX")"
@@ -158,6 +176,7 @@ jobs:
           grep -F "OPEN_LOOP_WORKLOAD workload=$EYE_TEST_OPEN_LOOP_WORKLOAD tenants=$EYE_EXPECTED_TENANTS producers=4" postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
           grep -F "OPEN_LOOP_SAMPLING profile=$EYE_EXPECTED_SAMPLING_PROFILE low_depth=$INGEST_SAMPLING_LOW_DEPTH high_depth=$INGEST_SAMPLING_HIGH_DEPTH" postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
           grep -F "OPEN_LOOP_PACING profile=$EYE_TEST_OPEN_LOOP_PACING rounds=100 planned_ms=10000" postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
+          grep -F "OPEN_LOOP_RETRY_ORDER profile=$EYE_TEST_OPEN_LOOP_RETRY_ORDER" postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
           if [[ "$EYE_TEST_OPEN_LOOP_READERS" == fresh ]]; then
             grep -F 'OPEN_LOOP_READERS profile=fresh readers=4' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
             grep -F 'OPEN_LOOP_QUERY offered=40 ' postgres-open-loop.txt >> "$GITHUB_STEP_SUMMARY"
