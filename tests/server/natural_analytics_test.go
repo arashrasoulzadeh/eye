@@ -36,7 +36,7 @@ func TestNaturalAnalyticsScopeAndGrammar(t *testing.T) {
 		{`چند نشست دارای "view" بود؟`,"sessions",2},
 		{`How many events named "view' OR 1=1 --"?`,"events",0},
 	}{
-		w:=call("POST","fixture-admin",tc.q,"t1",0,50,"")
+		w:=call(http.MethodPost,"fixture-admin",tc.q,"t1",0,50,"")
 		if w.Code!=200 {t.Fatalf("%s: %d %s",tc.q,w.Code,w.Body.String())}
 		var got service.NaturalAnalyticsResult
 		if err:=json.Unmarshal(w.Body.Bytes(),&got);err!=nil||got.Kind!=tc.kind||got.Count!=tc.count||got.TenantID!="t1"||got.FromTS!=0||got.ToTS!=50 {t.Fatalf("unexpected result %+v %v",got,err)}
