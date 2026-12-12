@@ -77,7 +77,7 @@ new EyeClient(options: EyeClientOptions)
 | `maxBufferSize` | number | 1000 | Ring buffer capacity |
 | `batchSize` | number | 20 | Auto-flush when buffer reaches this |
 | `flushIntervalMs` | number | 5000 | Auto-flush interval (0 = disabled) |
-| `debug` | boolean | false | Enable core client lifecycle and validation diagnostics without raw identifiers or event content |
+| `debug` | boolean | false | Enable core client lifecycle and validation diagnostics without raw identifiers or event content; CDN session and automatic tracking failures log fixed messages without raw exceptions or event names |
 
 ### Methods
 
