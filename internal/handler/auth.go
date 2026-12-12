@@ -11,6 +11,18 @@ import (
 	"slices"
 )
 
+// Credential headers are single-valued. Reject repeated fields before
+// selecting an authentication path or consulting identity stores.
+func rejectRepeatedCredentials(w http.ResponseWriter, r *http.Request, names ...string) bool {
+	for _, name := range names {
+		if len(r.Header.Values(name)) > 1 {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return true
+		}
+	}
+	return false
+}
+
 func secureKeyEqual(expected, actual string) bool {
 	if expected == "" || actual == "" {
 		return false
@@ -25,6 +37,7 @@ func secureKeyEqual(expected, actual string) bool {
 // preserving shared-key sessions as owner-level access.
 func AdminRoleAuth(adminKey string, resolveRole func(email string) (string, bool), allowed []string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rejectRepeatedCredentials(w, r, "x-admin-key", "x-admin-email") { return }
 		if !secureKeyEqual(adminKey, r.Header.Get("x-admin-key")) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -44,6 +57,7 @@ func AdminRoleAuth(adminKey string, resolveRole func(email string) (string, bool
 // admin API key in the x-admin-key header, rejecting anything else with 401.
 func AdminAuth(adminKey string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rejectRepeatedCredentials(w, r, "x-admin-key") { return }
 		key := r.Header.Get("x-admin-key")
 		if !secureKeyEqual(adminKey, key) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -64,6 +78,7 @@ func AdminAuth(adminKey string, next http.Handler) http.Handler {
 // wrapped with this — only session creation needs it.
 func TenantOrAdminAuth(adminKey string, verify func(tenantID, apiKey string) bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rejectRepeatedCredentials(w, r, "x-admin-key", "x-api-key", "x-admin-session") { return }
 		admin := secureKeyEqual(adminKey, r.Header.Get("x-admin-key"))
 		apiKey := r.Header.Get("x-api-key")
 		if r.Method != http.MethodPost {
@@ -126,6 +141,7 @@ func TenantIngestAuth(adminKey string, verify func(tenantID, apiKey string) bool
 // credential-gated database bootstrap to resolve all sessions at once.
 func TenantIngestAuthWithBatch(adminKey string, authenticate func(context.Context, []string, string) (string, bool), next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rejectRepeatedCredentials(w, r, "x-admin-key", "x-api-key") { return }
 		r.Body = http.MaxBytesReader(w, r.Body, maxIngestRequestBytes)
 		if secureKeyEqual(adminKey, r.Header.Get("x-admin-key")) {
 			next.ServeHTTP(w, r)
