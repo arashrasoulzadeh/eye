@@ -1,5 +1,11 @@
 name: Train global intelligence model
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'train/train.py'
+      - 'train/gru.py'
+      - '.github/workflows/train-global-model.yml'
   workflow_dispatch:
     inputs:
       epochs:
@@ -49,7 +55,7 @@ jobs:
       - name: Train and publish
         env:
           GH_TOKEN: ${{ github.token }}
-          EPOCHS: ${{ inputs.epochs }}
+          EPOCHS: ${{ inputs.epochs || 30 }}
         run: |
           version="eye-model-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           previous=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
