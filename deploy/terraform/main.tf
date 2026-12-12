@@ -166,11 +166,7 @@ resource "helm_release" "eye" {
 
   lifecycle {
     precondition {
-      condition = var.existing_auth_secret != "" ? (
-        var.admin_key == "" && var.api_key_salt == ""
-        ) : (
-        trimspace(var.admin_key) != "" && trimspace(var.api_key_salt) != ""
-      )
+      condition     = var.existing_auth_secret != "" ? (var.admin_key == "" && var.api_key_salt == "") : (trimspace(var.admin_key) != "" && trimspace(var.api_key_salt) != "")
       error_message = "Provide an existing auth Secret or both inline authentication values, not both."
     }
 
