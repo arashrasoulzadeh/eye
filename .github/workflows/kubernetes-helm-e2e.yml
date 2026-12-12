@@ -12,6 +12,7 @@ on:
       - "admin/Dockerfile"
       - "tests/deploy/kubeprobe/**"
       - "tests/deploy/kubernetes_rollout.py"
+      - "tests/deploy/test_kubernetes_version_rollout.py"
       - ".github/workflows/kubernetes-helm-e2e.yml"
 
 permissions:
@@ -20,7 +21,11 @@ permissions:
 jobs:
   helm-rollout:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [same-version, mixed-version]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -33,6 +38,8 @@ jobs:
       - uses: azure/setup-kubectl@v4
         with:
           version: v1.33.1
+      - name: Validate rollout version evidence helpers
+        run: python -m unittest discover -s tests/deploy -p test_kubernetes_version_rollout.py -v
       - name: Validate sampling threshold chart configuration
         shell: bash
         run: |
@@ -67,6 +74,20 @@ jobs:
           FROM eye-kube-server:fixture
           COPY --chmod=755 eye-probe /app/eye-probe
           DOCKERFILE
+      - name: Check out pinned previous server source
+        if: matrix.mode == 'mixed-version'
+        uses: actions/checkout@v4
+        with:
+          ref: 5aa408dc068f24a5ed514ef0e038471a63ebb3a7
+          path: previous-fixture
+          persist-credentials: false
+      - name: Build pinned previous server image
+        if: matrix.mode == 'mixed-version'
+        run: |
+          set -euo pipefail
+          test "$(git -C previous-fixture rev-parse HEAD)" = "5aa408dc068f24a5ed514ef0e038471a63ebb3a7"
+          docker build -t eye-kube-server:previous previous-fixture
+          test "$(docker image inspect -f '{{.Id}}' eye-kube-server:previous)" != "$(docker image inspect -f '{{.Id}}' eye-kube-server:fixture)"
       - name: Create disposable multi-node Kubernetes cluster
         run: |
           set -euo pipefail
@@ -82,13 +103,26 @@ jobs:
           YAML
           "$RUNNER_TEMP/bin/kind" create cluster --name eye-ci --config "$RUNNER_TEMP/kind.yaml" --wait 120s
           "$RUNNER_TEMP/bin/kind" load docker-image --name eye-ci eye-kube-server:fixture eye-kube-admin:fixture eye-kube-probe:fixture
+          if [[ "${{ matrix.mode }}" == mixed-version ]]; then
+            "$RUNNER_TEMP/bin/kind" load docker-image --name eye-ci eye-kube-server:previous
+          fi
       - name: Exercise actual Helm rollout and PDB-aware pod eviction
         env:
           EYE_KUBE_FIXTURE: "1"
+          EYE_KUBE_FIXTURE_MODE: ${{ matrix.mode }}
         run: |
           set -euo pipefail
           python tests/deploy/kubernetes_rollout.py | tee kubernetes-rollout.txt
           grep '^KUBERNETES_HELM_ROLLOUT ' kubernetes-rollout.txt >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$EYE_KUBE_FIXTURE_MODE" == mixed-version ]]; then
+            grep -E '^KUBERNETES_VERSION_ROLLBACK previous_commit=5aa408dc068f24a5ed514ef0e038471a63ebb3a7 mixed_ready=true rollback_mixed_ready=true rollback_probe_successes=[0-9]+ external_migration=true schema_mode=off receipts=4 events=4$' kubernetes-rollout.txt >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kubernetes-rollout-${{ matrix.mode }}
+          path: kubernetes-rollout.txt
+          if-no-files-found: ignore
       - name: Collect disposable cluster diagnostics
         if: failure()
         run: |
