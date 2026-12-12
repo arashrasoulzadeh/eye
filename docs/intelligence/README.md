@@ -7,10 +7,10 @@ The Intelligence workspace exports training batches, displays the installed and 
 1. Select the tenant scope and time range and download the training CSV.
 2. Review normalized sequences and coarse timing for privacy. Share production batches privately.
 3. Put reviewed batches in train/data/ in the training repository. The default is this repository. Set TRAINING_DATA_REPOSITORY for another repository and TRAINING_DATA_TOKEN for private access.
-4. Run **Train global intelligence model** in GitHub Actions. Epochs range from 1 to 5000 (default 5000).
+4. Run **Train global intelligence model** in GitHub Actions. Epochs range from 1 to 100 (default 30).
 5. The trainer holds out one batch when multiple batches exist; with one CSV it holds out session sequences, keeping identical sequences together. A single file requires at least two distinct sequences with transitions.
 
-The optional temporal CNN is distilled into a context lookup for CPU-light inference. The workflow publishes a versioned eye-global-model.json release asset. Eye verifies the digest and caches the bundle locally. Inference runs locally and remains available during download outages if a valid model is cached.
+The three-layer GRU learns next-event predictions from up to 128 normalized events and coarse time gaps. Schema 2 publishes actual trained weights for local Go CPU inference; schema 1 cached models remain supported. Purchase and retention estimates retain their existing frequency-based methods. A new release must meet the held-out quality gates. The workflow publishes a versioned eye-global-model.json release asset. Eye verifies the digest and caches the bundle locally. Inference runs locally and remains available during download outages if a valid model is cached.
 
 ## Offline registry
 

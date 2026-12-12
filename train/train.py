@@ -7,6 +7,11 @@ import json
 from pathlib import Path
 import sys
 
+if __package__:
+    from .gru import fit_gru, evaluate_gru, examples
+else:
+    from gru import fit_gru, evaluate_gru, examples
+
 HEADER = ["schema_version", "event_sequence", "time_gap_buckets", "purchased",
           "returned_within_7d", "prior_visits"]
 
@@ -32,7 +37,7 @@ def load_batches(folder):
                         or purchase not in ("", "0", "1") or returned not in ("", "0", "1")
                         or visits not in ("", "0", "1", "2", "3", "4", "5")):
                     raise ValueError(f"{path}: invalid training row")
-                rows.append((sequence, purchase, returned, visits))
+                rows.append((sequence, purchase, returned, visits, tuple(gap_values)))
         if rows:
             digest = hashlib.sha256(repr(sorted(rows)).encode()).hexdigest()
             batches[digest] = rows
@@ -62,7 +67,7 @@ def split_batches(batches):
 def fit(rows):
     transitions = defaultdict(Counter)
     purchases, returns = defaultdict(Counter), defaultdict(Counter)
-    for sequence, purchase, returned, visits in rows:
+    for sequence, purchase, returned, visits, *_ in rows:
         already_purchased = False
         for current, following in zip(sequence, sequence[1:]):
             transitions[current][following] += 1
@@ -81,21 +86,23 @@ def fit(rows):
 
 
 def evaluate(bundle, rows):
-    hits, examples = 0, 0
-    for sequence, *_ in rows:
-        for index in range(1, len(sequence)):
-            context = "|".join(sequence[max(0, index - 3):index])
-            prediction = bundle.get("sequence_next", {}).get(context)
-            hits += (prediction or bundle["next"].get(sequence[index-1])) == sequence[index]
-            examples += 1
-    if not examples:
+    if bundle.get("schema") == 2:
+        return evaluate_gru(bundle["gru"], rows)
+    vocab = sorted({"other"} | {e for sequence, *_ in rows for e in sequence})
+    contexts, targets = examples(rows, vocab)
+    if not contexts:
         raise ValueError("Holdout needs event transitions")
-    return hits / examples
+    hits = 0
+    for context, target in zip(contexts, targets):
+        events = [vocab[token//5] for token in context[-3:]]
+        prediction = bundle.get("sequence_next", {}).get("|".join(events))
+        hits += (prediction or bundle["next"].get(events[-1])) == vocab[target]
+    return hits / len(contexts)
 
 
 def outcome_metrics(bundle, rows):
     errors = {"conversion": [], "return": []}
-    for sequence, purchased, returned, visits in rows:
+    for sequence, purchased, returned, visits, *_ in rows:
         if purchased and len(sequence) > 1 and sequence[0] != "purchase_confirmed":
             probability = bundle["conversion"].get(sequence[0], 0.5)
             errors["conversion"].append((probability - int(purchased)) ** 2)
@@ -113,74 +120,24 @@ def candidate_improved(previous_accuracy, previous_outcomes, accuracy, outcomes)
     return accuracy != previous_accuracy or outcomes != previous_outcomes
 
 
-def temporal_candidate(rows, epochs):
-    import torch
-    from torch import nn
-
-    torch.set_num_threads(2)
-    torch.manual_seed(42)
-    vocab = sorted({event for sequence, *_ in rows for event in sequence})
-    indices = {event: index + 1 for index, event in enumerate(vocab)}
-    counts = Counter()
-    examples = []
-    outcomes = []
-    for sequence, *_ in rows:
-        for index in range(1, len(sequence)):
-            context = sequence[max(0, index - 3):index]
-            counts[context] += 1
-            examples.append([0] * (3-len(context)) + [indices[e] for e in context])
-            outcomes.append(indices[sequence[index]] - 1)
-    if not examples:
-        return {}
-    class Predictor(nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.embedding = nn.Embedding(len(vocab)+1, 16)
-            self.layers = nn.Sequential(nn.Conv1d(16, 32, 2), nn.ReLU(), nn.Flatten(),
-                                        nn.Linear(64, len(vocab)))
-
-        def forward(self, tokens):
-            return self.layers(self.embedding(tokens).transpose(1, 2))
-
-    model = Predictor()
-    optimizer = torch.optim.Adam(model.parameters())
-    tokens, targets = torch.tensor(examples), torch.tensor(outcomes)
-    for epoch in range(1, epochs + 1):
-        if epoch == 1 or epoch % 100 == 0 or epoch == epochs:
-            print(f"CNN epoch {epoch}/{epochs}", flush=True)
-        for batch in torch.randperm(len(tokens)).split(512):
-            optimizer.zero_grad()
-            nn.functional.cross_entropy(model(tokens[batch]), targets[batch]).backward()
-            optimizer.step()
-    contexts = [context for context, count in counts.most_common(20000) if count >= 2]
-    if not contexts:
-        return {}
-    encoded = [[0]*(3-len(context)) + [indices[e] for e in context] for context in contexts]
-    with torch.no_grad():
-        predicted = model(torch.tensor(encoded)).argmax(dim=1).tolist()
-    return {"|".join(context): vocab[index] for context, index in zip(contexts, predicted)}
-
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", type=Path, default=Path("train/data"))
     parser.add_argument("--version", required=True)
     parser.add_argument("--previous", type=Path)
-    parser.add_argument("--cnn", action="store_true")
-    parser.add_argument("--epochs", type=int, default=5000)
+    parser.add_argument("--epochs", type=int, default=30)
     args = parser.parse_args()
-    if not 1 <= args.epochs <= 5000:
-        parser.error("--epochs must be between 1 and 5000")
+    if not 1 <= args.epochs <= 100:
+        parser.error("--epochs must be between 1 and 100")
     batches = load_batches(args.data)
     training, holdout = split_batches(batches)
     bundle = fit(training)
     baseline = evaluate(bundle, holdout)
-    accuracy = baseline
-    if args.cnn:
-        candidate = dict(bundle, sequence_next=temporal_candidate(training, args.epochs))
-        score = evaluate(candidate, holdout)
-        if score > accuracy:
-            bundle, accuracy = candidate, score
+    bundle.update(schema=2, gru=fit_gru(training, args.epochs))
+    accuracy = evaluate(bundle, holdout)
+    if accuracy < baseline:
+        print("GRU regressed against the transition baseline; no release will be created.")
+        return
     if not bundle["next"] or accuracy <= 0:
         raise ValueError("Candidate has no predictive coverage on holdout")
     outcomes = outcome_metrics(bundle, holdout)
@@ -190,13 +147,13 @@ def main():
         previous_outcomes = outcome_metrics(previous, holdout)
         if accuracy < previous_accuracy or any(value > previous_outcomes[key] for key, value in outcomes.items()):
             raise ValueError("Candidate regressed on held-out predictions")
-        if not candidate_improved(previous_accuracy, previous_outcomes, accuracy, outcomes):
+        if previous.get("schema") == 2 and not candidate_improved(previous_accuracy, previous_outcomes, accuracy, outcomes):
             print("Candidate did not improve held-out predictions; no release will be created.")
             return
-    bundle.update(schema=1, version=args.version,
+    bundle.update(schema=2, version=args.version,
                   evaluation={"next_event_accuracy": accuracy, "transition_baseline": baseline,
                               "outcome_brier_scores": outcomes,
-                              "cnn_epochs": args.epochs if args.cnn else 0,
+                              "architecture": "gru", "max_epochs": args.epochs,
                               "training_sessions": len(training), "held_out_sessions": len(holdout)})
     Path("eye-global-model.json").write_text(json.dumps(bundle, sort_keys=True) + "\n")
 

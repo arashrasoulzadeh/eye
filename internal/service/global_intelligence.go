@@ -24,6 +24,7 @@ const sessionObservation = 30 * time.Minute
 const returnObservation = 7 * 24 * time.Hour
 
 type GlobalIntelligenceBundle struct {
+	GRU *GlobalGRU `json:"gru,omitempty"`
 	SequenceNext map[string]string  `json:"sequence_next"`
 	Schema       int                `json:"schema"`
 	Version      string             `json:"version"`
@@ -231,6 +232,7 @@ END $eye$`).Error; err != nil { return err }
 var globalScoringMu sync.Mutex
 
 func (s *UserIntelligenceService) ScoreGlobalModel(ctx context.Context, bundle GlobalIntelligenceBundle, now time.Time) error {
+ if bundle.Schema == 2 { if err := bundle.GRU.Validate(); err != nil { return err } }
  if !globalScoringMu.TryLock() { return errors.New("global intelligence scoring already running") }; defer globalScoringMu.Unlock()
 	db := s.DB.WithContext(ctx)
 	ids, err := scopedTenants(db, "")
@@ -434,6 +436,11 @@ func (s *UserIntelligenceService) scoreGlobalTenant(db *gorm.DB, bundle GlobalIn
 			next := bundle.SequenceNext[strings.Join(journey.Sequence[max(0, len(journey.Sequence)-3):], "|")]
 			if next == "" {
 				next = bundle.Next[last]
+			}
+			if bundle.Schema == 2 && bundle.GRU != nil {
+				var probability float64
+				next, probability = bundle.GRU.Predict(journey.Sequence, journey.Gaps)
+				predictions["next_event_probability"] = probability
 			}
 			if next != "" {
 				predictions["next_event"] = next
