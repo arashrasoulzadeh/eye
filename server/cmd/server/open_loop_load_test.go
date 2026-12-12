@@ -26,13 +26,21 @@ type openLoopPacing struct { offered,dropped int; maxLag time.Duration }
 // Each producer owns an absolute schedule. Neither admission nor queue
 // capacity can delay it: an overloaded client records dropped work.
 func paceOpenLoop(ctx context.Context,start time.Time,producers,rounds int,interval time.Duration,jobs chan<- openLoopBatch)(openLoopPacing,error) {
+	intervals:=make([]time.Duration,rounds)
+	for i:=range intervals { intervals[i]=interval }
+	return paceOpenLoopPlan(ctx,start,producers,intervals,jobs)
+}
+
+func paceOpenLoopPlan(ctx context.Context,start time.Time,producers int,intervals []time.Duration,jobs chan<- openLoopBatch)(openLoopPacing,error) {
 	results:=make(chan openLoopPacing,producers)
 	for tenant:=0;tenant<producers;tenant++ {
 		go func(){
 			var stats openLoopPacing
 			defer func(){results<-stats}()
-			for round:=0;round<rounds;round++ {
-				due:=start.Add(time.Duration(round)*interval+time.Duration(tenant)*interval/time.Duration(producers))
+			var offset time.Duration
+			for round,interval:=range intervals {
+				due:=start.Add(offset+time.Duration(tenant)*interval/time.Duration(producers))
+				offset+=interval
 				if ctx.Err()!=nil{return}
 				timer:=time.NewTimer(time.Until(due))
 				select {case <-ctx.Done():timer.Stop();return;case <-timer.C:}
@@ -180,6 +188,22 @@ func openLoopSamplingProfile(low, high, drain, workload string) (string, error) 
 	return "", fmt.Errorf("unsupported open-loop sampling profile")
 }
 
+// Keep the total workload and nominal duration fixed. The burst profile
+// shifts work into a one-second high-rate window followed by recovery.
+func openLoopPacingProfile(name,drain,workload,sampling string)([]time.Duration,error) {
+	if name!="steady" && (name!="burst" || drain!="adaptive" || workload!="balanced" || sampling!="baseline") {
+		return nil,fmt.Errorf("unsupported open-loop pacing profile")
+	}
+	plan:=make([]time.Duration,100)
+	for i:=range plan {
+		plan[i]=100*time.Millisecond
+		if name=="burst" {
+			switch {case i<40: case i<60:plan[i]=50*time.Millisecond;default:plan[i]=125*time.Millisecond}
+		}
+	}
+	return plan,nil
+}
+
 func TestPostgresOpenLoopAPI(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS")!="true"||os.Getenv("EYE_TEST_OPEN_LOOP")!="1"||os.Getenv("EYE_TEST_MATERIALIZED_QUOTA")!="1"{t.Skip("isolated Actions open-loop fixture only")}
 	profile, profileErr := openLoopDrainProfile(os.Getenv("INGEST_DRAIN_MIN_EVENTS"), os.Getenv("INGEST_DRAIN_ADAPTIVE_MAX_EVENTS"))
@@ -200,11 +224,17 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	samplingProfile, samplingErr := openLoopSamplingProfile(lowDepth, highDepth, profile, workload)
 	if samplingErr != nil { t.Fatal(samplingErr) }
 	t.Logf("OPEN_LOOP_SAMPLING profile=%s low_depth=%s high_depth=%s", samplingProfile, lowDepth, highDepth)
-	const rounds,batchSize,workerCount,queueSize=100,30,8,16
+	pacingName:=os.Getenv("EYE_TEST_OPEN_LOOP_PACING")
+	intervals,pacingErr:=openLoopPacingProfile(pacingName,profile,workload,samplingProfile)
+	if pacingErr!=nil { t.Fatal(pacingErr) }
+	var plannedDuration time.Duration
+	for _,interval:=range intervals { plannedDuration+=interval }
+	t.Logf("OPEN_LOOP_PACING profile=%s rounds=%d planned_ms=%d",pacingName,len(intervals),plannedDuration.Milliseconds())
+	rounds:=len(intervals)
+	const batchSize,workerCount,queueSize=30,8,16
 	producers := len(tenantMapping)
 	tenantOffered := make([]int, tenantCount)
 	for _, tenant := range tenantMapping { tenantOffered[tenant] += rounds*batchSize }
-	const interval=100*time.Millisecond
 	ctx,cancel:=context.WithTimeout(context.Background(),150*time.Second)
 	defer cancel()
 	runtime,_:=restartTestWorker(t,ctx)
@@ -320,7 +350,7 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	var wg sync.WaitGroup
 	for i:=0;i<workerCount;i++{wg.Add(1);go func(){defer wg.Done();for b:=range jobs{results<-admit(b,makeEvents(b))}}()}
 	start:=time.Now()
-	pacing,err:=paceOpenLoop(ctx,start,producers,rounds,interval,jobs)
+	pacing,err:=paceOpenLoopPlan(ctx,start,producers,intervals,jobs)
 	offerElapsed:=time.Since(start)
 	close(jobs);wg.Wait();close(results)
 	if err!=nil{t.Fatal(err)}
@@ -451,5 +481,5 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	offered:=pacing.offered*batchSize
 	attempted:=len(attempts)*batchSize
 	t.Logf("OPEN_LOOP_LOAD nominal_offered_eps=%d route=/ingest/stream offered=%d attempted=%d client_dropped=%d offer_seconds=%.3f producer_max_lag_ms=%.3f initial_request_seconds=%.3f initial_drain_seconds=%.3f initial_reported_accepted=%d initial_confirmed=%d initial_sampled=%d initial_reported_rejected=%d transient_http=%d transport_or_response_errors=%d retry_requests=%d retry_events=%d retry_deferred=%d retry_errors=%d final_confirmed=%d unconfirmed_attempted=%d total_not_confirmed=%d initial_confirmed_eps=%.2f total_seconds=%.3f completed_eps=%.2f http_p50_ms=%.3f http_p95_ms=%.3f http_p99_ms=%.3f scheduled_p95_ms=%.3f sampled_peak_pending=%d sampled_oldest_pending_ms=%d db_commits_delta=%d db_rollbacks_delta=%d db_blocks_read_delta=%d db_blocks_hit_delta=%d db_temp_bytes_delta=%d db_deadlocks_delta=%d per_tenant=%v",
-		producers*batchSize*int(time.Second/interval),offered,attempted,pacing.dropped*batchSize,offerElapsed.Seconds(),float64(pacing.maxLag)/float64(time.Millisecond),firstDone.Sub(start).Seconds(),firstDrained.Sub(firstDone).Seconds(),initialReportedAccepted,len(initial),initialSampled,initialRejected,transient,transportErrors,len(retries),retryEvents,retryDeferred,retryErrors,len(final),attempted-len(final),offered-len(final),float64(len(initial))/firstDone.Sub(start).Seconds(),time.Since(start).Seconds(),float64(len(final))/time.Since(start).Seconds(),openLoopPercentileMS(latencies,50),openLoopPercentileMS(latencies,95),openLoopPercentileMS(latencies,99),openLoopPercentileMS(scheduledLatencies,95),peak.Depth,peak.OldestMS,after.Commits-before.Commits,after.Rollbacks-before.Rollbacks,after.BlocksRead-before.BlocksRead,after.BlocksHit-before.BlocksHit,after.TempBytes-before.TempBytes,after.Deadlocks-before.Deadlocks,perTenant)
+		int(float64(producers*rounds*batchSize)/plannedDuration.Seconds()),offered,attempted,pacing.dropped*batchSize,offerElapsed.Seconds(),float64(pacing.maxLag)/float64(time.Millisecond),firstDone.Sub(start).Seconds(),firstDrained.Sub(firstDone).Seconds(),initialReportedAccepted,len(initial),initialSampled,initialRejected,transient,transportErrors,len(retries),retryEvents,retryDeferred,retryErrors,len(final),attempted-len(final),offered-len(final),float64(len(initial))/firstDone.Sub(start).Seconds(),time.Since(start).Seconds(),float64(len(final))/time.Since(start).Seconds(),openLoopPercentileMS(latencies,50),openLoopPercentileMS(latencies,95),openLoopPercentileMS(latencies,99),openLoopPercentileMS(scheduledLatencies,95),peak.Depth,peak.OldestMS,after.Commits-before.Commits,after.Rollbacks-before.Rollbacks,after.BlocksRead-before.BlocksRead,after.BlocksHit-before.BlocksHit,after.TempBytes-before.TempBytes,after.Deadlocks-before.Deadlocks,perTenant)
 }
