@@ -14,6 +14,7 @@ on:
       - "tests/deploy/test_restore_drill.py"
       - "tests/deploy/test_restore_summary.py"
       - "tests/deploy/test_restore_health_check.py"
+      - "tests/deploy/test_restore_config_preflight.py"
       - "tests/deploy/test_backup_publication.py"
       - "tests/deploy/test_backup_manifest.py"
       - "tests/deploy/test_backup_discovery.py"
@@ -40,6 +41,12 @@ jobs:
       DRILL_MAX_RESTORE_SECONDS: ${{ vars.EYE_DRILL_MAX_RESTORE_SECONDS }}
     steps:
       - uses: actions/checkout@v4
+      - name: Check restore configuration before external access
+        env:
+          DRILL_AGE_IDENTITY: ${{ secrets.EYE_DRILL_AGE_IDENTITY }}
+          BACKUP_AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_AWS_ACCESS_KEY_ID }}
+          BACKUP_AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_AWS_SECRET_ACCESS_KEY }}
+        run: python3 deploy/backup/restore-config-preflight.py
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.BACKUP_AWS_ACCESS_KEY_ID }}
@@ -117,6 +124,7 @@ jobs:
       - run: python3 tests/deploy/test_restore_drill.py
       - run: python3 tests/deploy/test_restore_summary.py
       - run: python3 tests/deploy/test_restore_health_check.py
+      - run: python3 tests/deploy/test_restore_config_preflight.py
       - run: python3 tests/deploy/test_backup_publication.py
       - run: python3 tests/deploy/test_backup_manifest.py
       - run: python3 tests/deploy/test_backup_discovery.py
