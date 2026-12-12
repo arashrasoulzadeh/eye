@@ -301,6 +301,19 @@ The [concurrent-reader job](https://github.com/arashrasoulzadeh/eye/actions/runs
 
 The similar overall confirmation rates and lower initial ingestion latency in the reader profile are observations, not proof of no contention or causal improvement: the runners are independent and the bounded query workload is small. Unconfirmed offers are not loss of acknowledged writes. These results do not establish tenant-key query authorization, million-row query capacity, intelligence isolation, sustained staging capacity or production SLOs. No production settings or backlog checkboxes were changed.
 
+### Verified #298 burst retry timing
+
+The [successful open-loop workflow](https://github.com/arashrasoulzadeh/eye/actions/runs/48956982067) on December 12, 2026 tested commit `723782520433a756591f8fd8beb08fe59477f50a`. All six disposable profiles passed. The [burst job](https://github.com/arashrasoulzadeh/eye/actions/runs/48956982067/job/150577174912) attempted all 12000 offers with zero client drops, initial transport/response errors or receipt throttling. Initial confirmations were 3487 and final confirmations were 6227 (172.70/s overall); 5773 offers remained unconfirmed. Initial ingestion HTTP p50/p95/p99 were 8.847/31.163/87.226 ms, sampled peak pending was 2576 and oldest sampled age was 2266 ms.
+
+| Original offer cohort | Initial confirmed | Final confirmed | Added confirmations | Retry requests/events/errors | First/last retry start (ms) |
+|---|---:|---:|---:|---:|---:|
+| Preburst | 1949 | 4562 | 2613 | 124/2851/0 | 0.020/1099.866 |
+| Burst | 247 | 357 | 110 | 80/2153/43 | 1101.572/1237.678 |
+| Recovery | 1291 | 1308 | 17 | 160/3509/152 | 1239.511/1375.501 |
+| Total | 3487 | 6227 | 2740 | 364/8513/195 | 0.020/1375.501 |
+
+Retry starts are elapsed milliseconds from the selective retry pass start, not from the original offered-load schedule. In this run the three cohorts' start ranges did not overlap. Most added confirmations belonged to the earliest cohort; errors were concentrated in later cohorts. This supports evaluating retry pacing and ordering in matched experiments, but does not establish a causal ordering effect or wall-clock queue recovery. Exact durability reconciliation passed. Unconfirmed offers are not loss of acknowledged writes. No production settings or backlog checkboxes changed.
+
 ## Production performance verification
 
 Run authenticated ingestion and representative analytics queries against an isolated staging deployment with the same PostgreSQL/TimescaleDB version, indexes and configuration as production. Use synthetic or approved sanitized events; never load-test the production database without an approved plan.
