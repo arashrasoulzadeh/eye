@@ -161,3 +161,36 @@ func TestOpenLoopSchedulerPercentileBoundaries(t *testing.T) {
 		t.Fatal("empty percentile must be zero with zero sample count")
 	}
 }
+
+func TestOpenLoopSchedulerSamplingProfiles(t *testing.T) {
+	for _, tc := range []struct {
+		low, high, drain, workload, want string
+	}{
+		{"50", "200", "fixed", "balanced", "baseline"},
+		{"50", "200", "adaptive", "balanced", "baseline"},
+		{"50", "200", "adaptive", "skewed", "baseline"},
+		{"100", "500", "adaptive", "balanced", "raised"},
+		{"100", "500", "fixed", "balanced", ""},
+		{"100", "500", "adaptive", "skewed", ""},
+		{"50", "500", "adaptive", "balanced", ""},
+		{"100", "200", "adaptive", "balanced", ""},
+		{"", "200", "adaptive", "balanced", ""},
+		{"50", "", "adaptive", "balanced", ""},
+		{"050", "200", "adaptive", "balanced", ""},
+		{"100", "501", "adaptive", "balanced", ""},
+		{"0", "200", "adaptive", "balanced", ""},
+		{"200", "200", "adaptive", "balanced", ""},
+		{"50", "200", "unknown", "balanced", ""},
+		{"50", "200", "adaptive", "unknown", ""},
+		{"50", "200", "fixed", "skewed", ""},
+	} {
+		t.Run(tc.low+"/"+tc.high+"/"+tc.drain+"/"+tc.workload, func(t *testing.T) {
+			got, err := openLoopSamplingProfile(tc.low, tc.high, tc.drain, tc.workload)
+			if tc.want == "" {
+				if err == nil { t.Fatalf("uncontrolled sampling profile accepted: %q", got) }
+				return
+			}
+			if err != nil || got != tc.want { t.Fatalf("profile=%q err=%v want=%q", got, err, tc.want) }
+		})
+	}
+}
