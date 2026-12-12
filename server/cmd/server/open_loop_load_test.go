@@ -79,6 +79,26 @@ type openLoopAttempt struct {
 	err error
 }
 
+type openLoopRetryWork struct {
+	batch openLoopBatch
+	events []openLoopEvent
+}
+
+// Only the matched burst experiment varies selective retry order.
+func validateOpenLoopRetryOrder(name, drain, workload, sampling, pacing, readers string) error {
+	if name == "completion" || (name == "newest-first" && drain == "adaptive" &&
+		workload == "balanced" && sampling == "baseline" && pacing == "burst" && readers == "none") {
+		return nil
+	}
+	return fmt.Errorf("unsupported open-loop retry order profile")
+}
+
+func orderOpenLoopRetries(work []openLoopRetryWork, name string) {
+	if name == "newest-first" {
+		sort.SliceStable(work, func(i,j int) bool { return work[i].batch.due.After(work[j].batch.due) })
+	}
+}
+
 // Retry phase statistics use the original scheduled offer cohort, but
 // measure actual retry starts relative to the selective pass start.
 // A zero-request cohort has zero offsets; count disambiguates it.
@@ -291,6 +311,9 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	readerCount,readerErr:=openLoopReaderProfile(readerName,profile,workload,samplingProfile,pacingName)
 	if readerErr!=nil { t.Fatal(readerErr) }
 	t.Logf("OPEN_LOOP_READERS profile=%s readers=%d",readerName,readerCount)
+	retryOrder:=os.Getenv("EYE_TEST_OPEN_LOOP_RETRY_ORDER")
+	if err:=validateOpenLoopRetryOrder(retryOrder,profile,workload,samplingProfile,pacingName,readerName);err!=nil { t.Fatal(err) }
+	t.Logf("OPEN_LOOP_RETRY_ORDER profile=%s",retryOrder)
 	var plannedDuration time.Duration
 	for _,interval:=range intervals { plannedDuration+=interval }
 	t.Logf("OPEN_LOOP_PACING profile=%s rounds=%d planned_ms=%d",pacingName,len(intervals),plannedDuration.Milliseconds())
@@ -501,8 +524,7 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	firstDrained:=time.Now()
 	initial:=map[string]bool{}
 	var initialReceiptStats,finalReceiptStats openLoopReceiptStats
-	type retryWork struct{batch openLoopBatch;events []openLoopEvent}
-	retries:=make([]retryWork,0)
+	retries:=make([]openLoopRetryWork,0)
 	var retryEvents,retryDeferred int
 	for _,a:=range attempts{
 		confirmed:=lookup(a,&initialReceiptStats)
@@ -512,10 +534,11 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 		for _,e:=range a.events{if !confirmed[e.EventID]{pending=append(pending,e)}}
 		if len(pending)==0{continue}
 		if time.Now().Before(a.retryAfter){retryDeferred+=len(pending);continue}
-		retries=append(retries,retryWork{a.batch,pending});retryEvents+=len(pending)
+		retries=append(retries,openLoopRetryWork{a.batch,pending});retryEvents+=len(pending)
 	}
 	// One bounded selective retry pass; never send confirmed events again.
-	recovery:=make(chan retryWork,len(retries))
+	orderOpenLoopRetries(retries,retryOrder)
+	recovery:=make(chan openLoopRetryWork,len(retries))
 	recoveryResults:=make(chan openLoopAttempt,len(retries))
 	for _,r:=range retries{recovery<-r};close(recovery)
 	retryStart:=time.Now()
