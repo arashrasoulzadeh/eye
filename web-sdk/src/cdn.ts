@@ -21,6 +21,8 @@ export type AutoTrackOptions = {
   urlPath?: boolean;
   /** Include element text in automatic clicks. Explicit opt-in; default: false. */
   clickText?: boolean;
+  /** Include automatic DOM identifiers and custom element labels. Default: true; set false to omit them. */
+  domIdentifiers?: boolean;
   /** Include raw exception messages and rejection reasons. Explicit opt-in; default: false. */
   errorMessage?: boolean;
   /** Fires a "page_exit" event (once) with time-on-page in ms, on tab hide or unload. Default: true. */
@@ -66,6 +68,7 @@ const AUTO_TRACK_DEFAULTS: Required<AutoTrackOptions> = {
   pageTitle: false,
   urlPath: true,
   clickText: false,
+  domIdentifiers: true,
   errorMessage: false,
   pageExit: true,
   formSubmit: true,
@@ -248,7 +251,7 @@ class EyeGlobal {
             const before = document.body.innerHTML.length;
             setTimeout(() => {
               if (document.body.innerHTML.length === before) {
-                safeTrack("dead_click", { tag: raw.tagName.toLowerCase(), id: raw.id || undefined });
+                safeTrack("dead_click", { tag: raw.tagName.toLowerCase(), ...(auto.domIdentifiers ? { id: raw.id || undefined } : {}) });
               }
             }, 500);
           }
@@ -269,11 +272,9 @@ class EyeGlobal {
         if (auto.clicks) {
           safeTrack("click", {
             tag: el.tagName.toLowerCase(),
-            id: el.id || undefined,
-            class: el.className || undefined,
+            ...(auto.domIdentifiers ? { id: el.id || undefined, class: el.className || undefined, event: el.getAttribute("data-eye-event") || undefined } : {}),
             ...(auto.clickText ? { text: (el.textContent || "").trim().slice(0, 120) || undefined } : {}),
             href,
-            event: el.getAttribute("data-eye-event") || undefined,
           });
         }
         if (auto.outboundLinks && isOutbound) safeTrack("outbound_click", { href });
@@ -284,7 +285,7 @@ class EyeGlobal {
           const prior = rageTracker.get(el);
           if (prior && now - prior.firstAt < 1000) {
             prior.count++;
-            if (prior.count === 3) safeTrack("rage_click", { tag: el.tagName.toLowerCase(), id: el.id || undefined });
+            if (prior.count === 3) safeTrack("rage_click", { tag: el.tagName.toLowerCase(), ...(auto.domIdentifiers ? { id: el.id || undefined } : {}) });
           } else {
             rageTracker.set(el, { count: 1, firstAt: now });
           }
@@ -297,7 +298,7 @@ class EyeGlobal {
     if (auto.formSubmit) {
       const onSubmit = (e: SubmitEvent) => {
         const form = e.target as HTMLFormElement;
-        safeTrack("form_submit", { formId: form.id || undefined, formName: form.name || undefined });
+        safeTrack("form_submit", auto.domIdentifiers ? { formId: form.id || undefined, formName: form.name || undefined } : undefined);
       };
       document.addEventListener("submit", onSubmit, true);
       this.teardown.push(() => document.removeEventListener("submit", onSubmit, true));
@@ -374,7 +375,7 @@ class EyeGlobal {
 
     if (auto.fieldChanges) {
       const onChange = (e: Event) => {
-        const metadata = fieldChangeMetadata(e.target as HTMLElement | null);
+        const metadata = fieldChangeMetadata(e.target as HTMLElement | null, auto.domIdentifiers);
         if (metadata) safeTrack("field_change", metadata);
       };
       document.addEventListener("change", onChange, true);
@@ -415,10 +416,10 @@ class EyeGlobal {
         for (const entry of entries) {
           if (entry.isIntersecting && !seen.has(entry.target)) {
             seen.add(entry.target);
-            safeTrack("element_viewed", {
+            safeTrack("element_viewed", auto.domIdentifiers ? {
               id: entry.target.id || undefined,
               view: entry.target.getAttribute("data-eye-view") || undefined,
-            });
+            } : undefined);
           }
         }
       });
