@@ -89,26 +89,41 @@ def split_validation_rows(rows):
             [row for row in rows if row[0] in validation_groups])
 
 
+def _vocabulary(rows):
+    return sorted({"other"} | {event for sequence, *_ in rows for event in sequence})
+
+
 def fit_gru(rows, epochs, seed=42):
+    training, validation = split_validation_rows(rows)
+    vx, vy = examples(validation, _vocabulary(training))
+    if vx and any(target >= 0 for target in vy):
+        print(f"GRU checkpoint validation: {len(validation)} sessions, {len(vx)} transitions", flush=True)
+        _, selected_epochs = _fit_gru(training, epochs, seed, validation=(vx, vy))
+        # The final holdout is not passed to either stage. Reinitialize from
+        # the same seed and make every training row eligible for the existing
+        # bounded sample, including the rows reserved for epoch selection.
+        print(f"GRU refit: {len(rows)} training sessions, {selected_epochs} selected epochs", flush=True)
+        weights, _ = _fit_gru(rows, selected_epochs, seed, fixed_epochs=True)
+    else:
+        print("GRU checkpoint validation unavailable or without known targets; selecting by training loss", flush=True)
+        weights, _ = _fit_gru(rows, epochs, seed)
+    return weights
+
+
+def _fit_gru(rows, epochs, seed, *, validation=None, fixed_epochs=False):
     import torch
     from torch import nn
     torch.set_num_threads(2)
     torch.manual_seed(seed)
-    rows, validation = split_validation_rows(rows)
-    vocab = sorted({"other"} | {e for sequence, *_ in rows for e in sequence})
+    vocab = _vocabulary(rows)
     if len(vocab) < 2:
         raise ValueError("GRU training needs at least two vocabulary events")
     x, y = examples(rows, vocab)
     if not x:
         raise ValueError("GRU training needs event transitions")
-    vx, vy = examples(validation, vocab)
-    if vx:
-        print(f"GRU checkpoint validation: {len(validation)} sessions, {len(vx)} transitions", flush=True)
-    else:
-        print("GRU checkpoint validation unavailable; selecting by training loss", flush=True)
     model = make_model(vocab)
     optimizer = torch.optim.AdamW(model.parameters(), lr=.001)
-    best, patience, weights = None, 0, None
+    best, patience, weights, selected_epochs = None, 0, None, 0
     for epoch in range(epochs):
         model.train()
         total = 0.
@@ -120,9 +135,12 @@ def fit_gru(rows, epochs, seed=42):
             optimizer.step()
             total += loss.item()*len(targets)
         loss = total/len(x)
-        print(f"GRU epoch {epoch+1}/{epochs}: training loss {loss:.5f}", flush=True)
-        if vx:
-            metrics = _evaluate_model_metrics(model, vx, vy)
+        stage = "refit" if fixed_epochs else "epoch"
+        print(f"GRU {stage} {epoch+1}/{epochs}: training loss {loss:.5f}", flush=True)
+        if fixed_epochs:
+            continue
+        if validation is not None:
+            metrics = _evaluate_model_metrics(model, *validation)
             nll = metrics["known_target_nll"]
             score = (-metrics["next_event_accuracy"], nll if nll is not None else float("inf"))
             print(f"GRU validation accuracy {-score[0]:.5f}, known-target NLL {score[1]:.5f}", flush=True)
@@ -131,12 +149,17 @@ def fit_gru(rows, epochs, seed=42):
             score = loss
             improved = best is None or score < best - 1e-4
         if improved:
-            best, patience, weights = score, 0, export_model(model, vocab)
+            best, patience, selected_epochs = score, 0, epoch+1
+            # Only the small-data fallback needs to retain checkpoint weights.
+            if validation is None:
+                weights = export_model(model, vocab)
         else:
             patience += 1
             if patience >= 5:
                 break
-    return weights
+    if fixed_epochs:
+        return export_model(model, vocab), epochs
+    return weights, selected_epochs
 
 
 def load_model(artifact):
