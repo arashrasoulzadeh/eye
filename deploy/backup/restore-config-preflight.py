@@ -3,6 +3,8 @@
 import os
 import sys
 
+from backup_source import parse_backup_prefix, validate_backup_object
+
 
 REQUIRED = {
     "DRILL_DATABASE_URL": "EYE_DRILL_DATABASE_URL",
@@ -20,8 +22,12 @@ def configuration_errors(env):
         errors.append("Unsupported restore job event.")
         return errors
     prefix = env.get("BACKUP_PREFIX_URI", "")
-    source = prefix if event == "schedule" and prefix else env.get("BACKUP_URI", "")
-    if not source.startswith("s3://") or not source[5:].strip():
+    try:
+        if event == "schedule" and prefix:
+            parse_backup_prefix(prefix)
+        else:
+            validate_backup_object(env.get("BACKUP_URI", ""))
+    except ValueError:
         errors.append("Missing or invalid backup source; configure the scheduled prefix or explicit dump URI.")
     return errors
 
