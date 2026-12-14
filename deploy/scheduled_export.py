@@ -9,6 +9,7 @@ import hashlib
 import http.client
 import io
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -128,6 +129,29 @@ def read_bounded_response(response, limit):
     return data
 
 
+def strict_response_json(raw):
+    """Reject ambiguous object members and numbers that cannot remain finite."""
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate JSON member")
+            result[key] = value
+        return result
+
+    def reject_constant(_):
+        raise ValueError("nonfinite JSON constant")
+
+    def finite_float(value):
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("nonfinite JSON number")
+        return number
+
+    return json.loads(raw, object_pairs_hook=unique_object,
+                      parse_constant=reject_constant, parse_float=finite_float)
+
+
 def fetch_rows(endpoint, key, tenant, event, start, end, limit):
     url = export_url(endpoint, tenant, event, start, end, limit)
     if not key or "\r" in key or "\n" in key:
@@ -142,8 +166,8 @@ def fetch_rows(endpoint, key, tenant, event, start, end, limit):
                     raise ExportError("server did not confirm a complete export")
                 data = read_bounded_response(response, MAX_BYTES)
                 try:
-                    rows = json.loads(data)
-                except (ValueError, UnicodeError):
+                    rows = strict_response_json(data)
+                except (ValueError, RecursionError):
                     raise ExportError("invalid export JSON") from None
                 return validate_rows(rows, tenant, event, start, end, limit)
         except urllib.error.HTTPError as error:
