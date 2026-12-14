@@ -1,8 +1,30 @@
 import unittest
-from train.gru import fit_gru, predict, load_model, evaluate_gru, examples, evaluate_gru_metrics, make_model, export_model
+from unittest.mock import patch
+from train.gru import fit_gru, predict, load_model, evaluate_gru, examples, evaluate_gru_metrics, make_model, export_model, split_validation_rows
 
 
 class GRUTest(unittest.TestCase):
+    def test_validation_split_is_deterministic_and_sequence_disjoint(self):
+        rows = [(("navigation", event), "", "", "", ("1",))
+                for event in ("engagement", "other", "error", "cart_add", "purchase_confirmed")] * 2
+        training, validation = split_validation_rows(rows)
+        self.assertEqual(len(validation), 2)
+        self.assertEqual(len(training), 8)
+        self.assertFalse({row[0] for row in training} & {row[0] for row in validation})
+        self.assertEqual(set(validation), set(split_validation_rows(list(reversed(rows)))[1]))
+        self.assertEqual(split_validation_rows(rows[:4]), (rows[:4], []))
+
+    def test_checkpoint_prefers_validation_accuracy_over_lower_nll(self):
+        rows = [(("navigation", event), "", "", "", ("1",))
+                for event in ("engagement", "other", "error", "cart_add", "purchase_confirmed")] * 2
+        scores = [{"next_event_accuracy": 0.8, "known_target_nll": 1.0},
+                  {"next_event_accuracy": 0.7, "known_target_nll": 0.1},
+                  {"next_event_accuracy": 0.8, "known_target_nll": 0.5}]
+        with patch("train.gru._evaluate_model_metrics", side_effect=scores), \
+                patch("train.gru.export_model", side_effect=["first", "third"]) as export:
+            self.assertEqual(fit_gru(rows, epochs=3), "third")
+        self.assertEqual(export.call_count, 2)
+
     def test_examples_keep_gaps_and_bound_context(self):
         rows = [(("navigation", "engagement", "other"), "", "", "", ("1", "3"))]
         vocab = ["engagement", "navigation", "other"]
