@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check required restore-job configuration without accessing external services."""
 import os
+import re
 import sys
 
 from backup_source import parse_backup_prefix, validate_backup_object
@@ -29,6 +30,18 @@ def configuration_errors(env):
             validate_backup_object(env.get("BACKUP_URI", ""))
     except ValueError:
         errors.append("Missing or invalid backup source; configure the scheduled prefix or explicit dump URI.")
+    # Match the downstream restore and reconciliation limits. Scheduled jobs
+    # must always enforce snapshot freshness; manual restores may omit it.
+    age = env.get("DRILL_MAX_SNAPSHOT_AGE_SECONDS", "")
+    if (event == "schedule" or age) and (
+            not re.fullmatch(r"[0-9]{1,7}", age) or not 1 <= int(age) <= 2678400):
+        errors.append("DRILL_MAX_SNAPSHOT_AGE_SECONDS must be an integer from 1 to 2678400.")
+    duration = env.get("DRILL_MAX_RESTORE_SECONDS", "")
+    if duration and (not re.fullmatch(r"[1-9][0-9]{0,3}", duration) or int(duration) > 3600):
+        errors.append("DRILL_MAX_RESTORE_SECONDS must be an integer from 1 to 3600.")
+    version = env.get("DRILL_TIMESCALE_VERSION", "")
+    if version and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        errors.append("DRILL_TIMESCALE_VERSION must be a release version (major.minor.patch).")
     return errors
 
 
