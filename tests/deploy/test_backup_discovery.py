@@ -1,6 +1,7 @@
 import datetime as dt
 import importlib.util
 from pathlib import Path
+import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -11,7 +12,11 @@ def load(name, file):
     spec.loader.exec_module(module)
     return module
 
-discovery = load("discovery", "discover-backup.py")
+sys.path.insert(0, str(ROOT / "deploy/backup"))
+try:
+    discovery = load("discovery", "discover-backup.py")
+finally:
+    sys.path.pop(0)
 reconcile = load("reconcile", "snapshot-reconcile.py")
 NOW = dt.datetime(2026, 12, 5, 4, tzinfo=dt.timezone.utc)
 

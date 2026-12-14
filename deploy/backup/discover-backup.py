@@ -6,23 +6,18 @@ import os
 import re
 import subprocess
 import sys
-from urllib.parse import urlsplit
+from backup_source import parse_backup_prefix
 
 NAME = re.compile(r"eye-(\d{8}T\d{6}Z)-[A-Za-z0-9]{12}\.dump\.age")
 MAX_PAGES = 20
 
 def discover(uri, listing, max_pages=MAX_PAGES):
-    if not isinstance(uri,str) or not re.fullmatch(r"s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/[A-Za-z0-9._/-]+",uri):
-        raise ValueError("invalid backup prefix URI")
-    parsed = urlsplit(uri)
-    prefix = parsed.path[1:].rstrip("/") + "/"
-    if any(part in ("", ".", "..") for part in prefix[:-1].split("/")):
-        raise ValueError("dedicated nonempty backup prefix required")
+    bucket, prefix = parse_backup_prefix(uri)
     objects = set()
     seen_tokens = set()
     token = None
     for _ in range(max_pages):
-        data = listing(parsed.netloc,prefix,token)
+        data = listing(bucket,prefix,token)
         if not isinstance(data,dict) or type(data.get("IsTruncated")) is not bool:
             raise ValueError("invalid listing response")
         contents = data.get("Contents",[])
@@ -55,7 +50,7 @@ def discover(uri, listing, max_pages=MAX_PAGES):
         raise RuntimeError("no complete encrypted backup set")
     # Name time is only a selection hint, not trusted recovery metadata.
     # The restore drill verifies actual snapshot age in the decrypted manifest.
-    return "s3://" + parsed.netloc + "/" + max(candidates)[1]
+    return "s3://" + bucket + "/" + max(candidates)[1]
 
 def aws_list(bucket,prefix,token):
     args = ["aws","s3api","list-objects-v2","--bucket",bucket,"--prefix",prefix,
