@@ -48,6 +48,26 @@ class RestoreConfigPreflightTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("backup source", result.stderr)
 
+    def test_schedule_rejects_malformed_prefixes_before_listing(self):
+        for prefix in ("s3://fixture", "s3://fixture/", "s3://fixture/../daily",
+                       "s3://fixture/daily//other", "s3://fixture/daily?PRIVATE_QUERY=1",
+                       "s3://fixture/daily\nPRIVATE_CONTROL", "s3://Fixture/daily"):
+            with self.subTest(prefix=prefix):
+                result = self.run_check(BACKUP_PREFIX_URI=prefix, BACKUP_URI="s3://fixture/dump")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("backup source", result.stderr)
+        self.assertEqual(self.run_check(BACKUP_PREFIX_URI="s3://fixture/daily/").returncode, 0)
+
+    def test_manual_requires_an_object_key_not_a_bucket_or_directory(self):
+        for uri in ("s3://fixture", "s3:///object", "s3://fixture/", "s3://fixture/folder/",
+                    "s3://fixture/   ", "s3://fixture/dump\nPRIVATE_CONTROL"):
+            with self.subTest(uri=uri):
+                result = self.run_check(GITHUB_EVENT_NAME="workflow_dispatch", BACKUP_URI=uri)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("backup source", result.stderr)
+        self.assertEqual(self.run_check(GITHUB_EVENT_NAME="workflow_dispatch",
+                                        BACKUP_URI="s3://fixture/daily/backup name-آزمایش.dump.age").returncode, 0)
+
     def test_unexpected_event_is_rejected(self):
         self.assertNotEqual(self.run_check(GITHUB_EVENT_NAME="pull_request").returncode, 0)
 
