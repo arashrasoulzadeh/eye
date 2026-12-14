@@ -16,7 +16,9 @@ class RestoreConfigPreflightTests(unittest.TestCase):
                    DRILL_AGE_IDENTITY="PRIVATE_IDENTITY_FIXTURE",
                    BACKUP_AWS_ACCESS_KEY_ID="PRIVATE_ACCESS_FIXTURE",
                    BACKUP_AWS_SECRET_ACCESS_KEY="PRIVATE_SECRET_FIXTURE",
-                   BACKUP_PREFIX_URI="s3://fixture/prefix", BACKUP_URI="")
+                   BACKUP_PREFIX_URI="s3://fixture/prefix", BACKUP_URI="",
+                   DRILL_MAX_SNAPSHOT_AGE_SECONDS="172800",
+                   DRILL_MAX_RESTORE_SECONDS="", DRILL_TIMESCALE_VERSION="")
         env.update(overrides)
         result = subprocess.run([sys.executable, str(SCRIPT)], env=env,
                                 capture_output=True, text=True, timeout=5)
@@ -67,6 +69,27 @@ class RestoreConfigPreflightTests(unittest.TestCase):
                 self.assertIn("backup source", result.stderr)
         self.assertEqual(self.run_check(GITHUB_EVENT_NAME="workflow_dispatch",
                                         BACKUP_URI="s3://fixture/daily/backup name-آزمایش.dump.age").returncode, 0)
+
+    def test_invalid_restore_budgets_and_version_fail_before_external_access(self):
+        for field, values in (
+                ("DRILL_MAX_SNAPSHOT_AGE_SECONDS", ("0", "2678401", "1.5", "PRIVATE_INVALID", "")),
+                ("DRILL_MAX_RESTORE_SECONDS", ("0", "3601", "01", "-1", "PRIVATE_INVALID")),
+                ("DRILL_TIMESCALE_VERSION", ("2.17", "2.17.1-dev", "PRIVATE_INVALID"))):
+            for value in values:
+                with self.subTest(field=field, value=value):
+                    result = self.run_check(**{field: value})
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(field, result.stderr)
+
+    def test_valid_restore_budgets_and_version(self):
+        for age, duration in (("1", "1"), ("2678400", "3600"), ("0000001", "")):
+            with self.subTest(age=age, duration=duration):
+                self.assertEqual(self.run_check(DRILL_MAX_SNAPSHOT_AGE_SECONDS=age,
+                                                DRILL_MAX_RESTORE_SECONDS=duration,
+                                                DRILL_TIMESCALE_VERSION="2.17.1").returncode, 0)
+        self.assertEqual(self.run_check(GITHUB_EVENT_NAME="workflow_dispatch",
+                                        BACKUP_URI="s3://fixture/dump",
+                                        DRILL_MAX_SNAPSHOT_AGE_SECONDS="").returncode, 0)
 
     def test_unexpected_event_is_rejected(self):
         self.assertNotEqual(self.run_check(GITHUB_EVENT_NAME="pull_request").returncode, 0)
