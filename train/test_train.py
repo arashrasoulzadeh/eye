@@ -1,8 +1,9 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from train.train import candidate_improved, load_batches, regression_metrics
+from train.train import candidate_improved, load_batches, regression_metrics, main
 
 
 class LoadBatchesTest(unittest.TestCase):
@@ -47,6 +48,57 @@ class CandidateImprovementTest(unittest.TestCase):
 
     def test_worse_outcome_score_is_not_an_improvement(self):
         self.assertFalse(candidate_improved(0.5, {"conversion": 0.2}, 0.6, {"conversion": 0.3}))
+
+
+class PreviousModelPreflightTest(unittest.TestCase):
+    def test_explicit_missing_previous_model_fails_before_training(self):
+        with tempfile.TemporaryDirectory() as directory:
+            missing = Path(directory) / "missing.json"
+            with patch("sys.argv", ["train.py", "--version", "candidate", "--previous", str(missing)]), \
+                    patch("train.train.load_batches") as load, \
+                    self.assertRaises(SystemExit) as error:
+                main()
+            self.assertEqual(error.exception.code, 2)
+            load.assert_not_called()
+
+    def test_invalid_previous_json_fails_before_training(self):
+        with tempfile.TemporaryDirectory() as directory:
+            invalid = Path(directory) / "invalid.json"
+            invalid.write_text("not JSON")
+            with patch("sys.argv", ["train.py", "--version", "candidate", "--previous", str(invalid)]), \
+                    patch("train.train.load_batches") as load, \
+                    self.assertRaises(SystemExit) as error:
+                main()
+            self.assertEqual(error.exception.code, 2)
+            load.assert_not_called()
+
+    def test_non_object_previous_json_fails_before_training(self):
+        with tempfile.TemporaryDirectory() as directory:
+            invalid = Path(directory) / "invalid.json"
+            invalid.write_text("[]")
+            with patch("sys.argv", ["train.py", "--version", "candidate", "--previous", str(invalid)]), \
+                    patch("train.train.load_batches") as load, \
+                    self.assertRaises(SystemExit) as error:
+                main()
+            self.assertEqual(error.exception.code, 2)
+            load.assert_not_called()
+
+    def test_first_release_can_omit_previous_model(self):
+        with patch("sys.argv", ["train.py", "--version", "first"]), \
+                patch("train.train.load_batches", side_effect=RuntimeError("reached data loading")) as load, \
+                self.assertRaisesRegex(RuntimeError, "reached data loading"):
+            main()
+        load.assert_called_once()
+
+    def test_valid_previous_model_reaches_data_loading(self):
+        with tempfile.TemporaryDirectory() as directory:
+            previous = Path(directory) / "previous.json"
+            previous.write_text('{"next": {}, "conversion": {}, "return": {}}')
+            with patch("sys.argv", ["train.py", "--version", "candidate", "--previous", str(previous)]), \
+                    patch("train.train.load_batches", side_effect=RuntimeError("reached data loading")) as load, \
+                    self.assertRaisesRegex(RuntimeError, "reached data loading"):
+                main()
+            load.assert_called_once()
 
 
 if __name__ == "__main__":
