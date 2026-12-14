@@ -137,6 +137,14 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.epochs <= 100:
         parser.error("--epochs must be between 1 and 100")
+    previous = None
+    if args.previous is not None:
+        try:
+            previous = json.loads(args.previous.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, ValueError):
+            parser.error("--previous must point to a readable JSON model object")
+        if not isinstance(previous, dict):
+            parser.error("--previous must point to a readable JSON model object")
     batches = load_batches(args.data)
     training, holdout = split_batches(batches)
     bundle = fit(training)
@@ -151,8 +159,7 @@ def main():
     if not bundle["next"] or accuracy <= 0:
         raise ValueError("Candidate has no predictive coverage on holdout")
     outcomes = outcome_metrics(bundle, holdout)
-    if args.previous and args.previous.exists():
-        previous = json.loads(args.previous.read_text())
+    if previous is not None:
         previous_accuracy = evaluate(previous, holdout)
         previous_outcomes = outcome_metrics(previous, holdout)
         regressions = regression_metrics(previous_accuracy, previous_outcomes, accuracy, outcomes)

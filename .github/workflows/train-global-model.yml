@@ -60,11 +60,13 @@ jobs:
           version="eye-model-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           previous=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             --jq '.[] | select(.draft == false and .prerelease == false) | select(any(.assets[]; .name == "eye-global-model.json")) | .tag_name')
+          previous_args=()
           if [[ -n "$previous" ]]; then
             gh release download "${previous%%$'\n'*}" -p eye-global-model.json -O previous.json
+            previous_args=(--previous previous.json)
           fi
           rm -f eye-global-model.json
-          python train/train.py --version "$version" --previous previous.json --epochs "$EPOCHS"
+          python train/train.py --version "$version" "${previous_args[@]}" --epochs "$EPOCHS"
           if [[ -f eye-global-model.json ]]; then
             gh release create "$version" eye-global-model.json --target "$GITHUB_SHA" \
               --title "Eye Intelligence $version" --notes "GRU weights, evaluation and schema are included in the model bundle." --latest=false
