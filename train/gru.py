@@ -1,4 +1,5 @@
 """CPU GRU training and portable inference weights (PyTorch reset/update/new gate order)."""
+import hashlib
 import random
 
 CONTEXT = 128
@@ -77,20 +78,37 @@ def export_model(model, vocab):
             "output_weight": flat(model.head.weight), "output_bias": flat(model.head.bias)}
 
 
+def split_validation_rows(rows):
+    """Reserve deterministic sequence groups from training, never the final holdout."""
+    groups = {row[0] for row in rows if len(row[0]) > 1}
+    if len(groups) < 5:
+        return rows, []
+    ordered = sorted(groups, key=lambda sequence: hashlib.sha256(repr(sequence).encode()).digest())
+    validation_groups = set(ordered[:len(ordered) // 5])
+    return ([row for row in rows if row[0] not in validation_groups],
+            [row for row in rows if row[0] in validation_groups])
+
+
 def fit_gru(rows, epochs, seed=42):
     import torch
     from torch import nn
     torch.set_num_threads(2)
     torch.manual_seed(seed)
+    rows, validation = split_validation_rows(rows)
     vocab = sorted({"other"} | {e for sequence, *_ in rows for e in sequence})
     if len(vocab) < 2:
         raise ValueError("GRU training needs at least two vocabulary events")
     x, y = examples(rows, vocab)
     if not x:
         raise ValueError("GRU training needs event transitions")
+    vx, vy = examples(validation, vocab)
+    if vx:
+        print(f"GRU checkpoint validation: {len(validation)} sessions, {len(vx)} transitions", flush=True)
+    else:
+        print("GRU checkpoint validation unavailable; selecting by training loss", flush=True)
     model = make_model(vocab)
     optimizer = torch.optim.AdamW(model.parameters(), lr=.001)
-    best, patience, weights = float("inf"), 0, None
+    best, patience, weights = None, 0, None
     for epoch in range(epochs):
         model.train()
         total = 0.
@@ -103,8 +121,17 @@ def fit_gru(rows, epochs, seed=42):
             total += loss.item()*len(targets)
         loss = total/len(x)
         print(f"GRU epoch {epoch+1}/{epochs}: training loss {loss:.5f}", flush=True)
-        if loss < best - 1e-4:
-            best, patience, weights = loss, 0, export_model(model, vocab)
+        if vx:
+            metrics = _evaluate_model_metrics(model, vx, vy)
+            nll = metrics["known_target_nll"]
+            score = (-metrics["next_event_accuracy"], nll if nll is not None else float("inf"))
+            print(f"GRU validation accuracy {-score[0]:.5f}, known-target NLL {score[1]:.5f}", flush=True)
+            improved = best is None or score < best
+        else:
+            score = loss
+            improved = best is None or score < best - 1e-4
+        if improved:
+            best, patience, weights = score, 0, export_model(model, vocab)
         else:
             patience += 1
             if patience >= 5:
@@ -139,11 +166,16 @@ def evaluate_gru_metrics(artifact, rows):
     Unknown targets are misses for top-k and calibration, but excluded from
     the conditional negative log likelihood because the model cannot emit them.
     """
-    import torch
     model = load_model(artifact)
     x, y = examples(rows, artifact["vocab"])
     if not x:
         raise ValueError("Holdout needs event transitions")
+    return _evaluate_model_metrics(model, x, y)
+
+
+def _evaluate_model_metrics(model, x, y):
+    import torch
+    model.eval()
     hits = top3_hits = known = 0
     nll = confidence_sum = 0.0
     bin_counts = [0] * 10
