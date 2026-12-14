@@ -17,7 +17,7 @@ import urllib.request
 
 from scheduled_export import (
     ExportError, NoRedirect, RETRY_CODES, day_bounds, export_url,
-    publish_daily, read_bounded_response, retry_delay,
+    publish_daily, read_bounded_response, retry_delay, strict_response_json,
 )
 
 KEYS = ("left_event", "left_kind", "right_event", "right_kind", "operation")
@@ -74,8 +74,8 @@ def fetch_metric(url, key, definition):
                     raise ExportError("unexpected report response")
                 raw = read_bounded_response(response, 65536)
                 try:
-                    data = json.loads(raw)
-                except (ValueError, UnicodeError):
+                    data = strict_response_json(raw)
+                except (ValueError, RecursionError):
                     raise ExportError("invalid metric JSON") from None
                 return validate_result(data, definition)
         except urllib.error.HTTPError as error:
