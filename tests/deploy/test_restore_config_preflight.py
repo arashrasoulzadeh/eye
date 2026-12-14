@@ -12,7 +12,7 @@ SCRIPT = ROOT / "deploy/backup/restore-config-preflight.py"
 class RestoreConfigPreflightTests(unittest.TestCase):
     def run_check(self, **overrides):
         env = dict(os.environ, GITHUB_EVENT_NAME="schedule",
-                   DRILL_DATABASE_URL="PRIVATE_DATABASE_FIXTURE",
+                   DRILL_DATABASE_URL="postgresql://drill:PRIVATE_PASSWORD@isolated.test/postgres?sslmode=verify-full",
                    DRILL_AGE_IDENTITY="PRIVATE_IDENTITY_FIXTURE",
                    BACKUP_AWS_ACCESS_KEY_ID="PRIVATE_ACCESS_FIXTURE",
                    BACKUP_AWS_SECRET_ACCESS_KEY="PRIVATE_SECRET_FIXTURE",
@@ -90,6 +90,31 @@ class RestoreConfigPreflightTests(unittest.TestCase):
         self.assertEqual(self.run_check(GITHUB_EVENT_NAME="workflow_dispatch",
                                         BACKUP_URI="s3://fixture/dump",
                                         DRILL_MAX_SNAPSHOT_AGE_SECONDS="").returncode, 0)
+
+    def test_invalid_database_targets_fail_before_external_access(self):
+        for url in (
+                "postgresql://drill@isolated.test/live",
+                "postgresql://drill@isolated.test/postgres?dbname=live",
+                "postgresql://drill@isolated.test/postgres?host=other",
+                "postgresql://drill@isolated.test/postgres?sslmode=require&sslmode=disable",
+                "postgresql://drill@isolated.test:99999/postgres",
+                "postgresql://drill@isolated.test:0/postgres",
+                "postgresql://drill@isolated.test,other/postgres",
+                "postgresql://drill@%2Ftmp/postgres",
+                "postgresql://drill@isolated.test/postgres\n",
+                "postgresql://drill@isolated.test/postgres#PRIVATE_FRAGMENT"):
+            with self.subTest(url=url):
+                result = self.run_check(DRILL_DATABASE_URL=url)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("DRILL_DATABASE_URL", result.stderr)
+
+    def test_valid_single_database_targets(self):
+        for url in (
+                "postgresql://drill:PRIVATE%40pass@isolated.test/postgres?sslmode=verify-full",
+                "postgres://drill@[::1]:5432/postgres?sslmode=disable",
+                "postgresql://isolated.test/postgres?application_name=restore%20drill&connect_timeout=10"):
+            with self.subTest(url=url):
+                self.assertEqual(self.run_check(DRILL_DATABASE_URL=url).returncode, 0)
 
     def test_unexpected_event_is_rejected(self):
         self.assertNotEqual(self.run_check(GITHUB_EVENT_NAME="pull_request").returncode, 0)
