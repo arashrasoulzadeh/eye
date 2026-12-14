@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import patch
-from train.gru import fit_gru, predict, load_model, evaluate_gru, examples, evaluate_gru_metrics, make_model, export_model, split_validation_rows
+from train.gru import fit_gru, predict, load_model, evaluate_gru, examples, evaluate_gru_metrics, make_model, export_model, split_validation_rows, batches
 
 
 class GRUTest(unittest.TestCase):
@@ -14,16 +14,40 @@ class GRUTest(unittest.TestCase):
         self.assertEqual(set(validation), set(split_validation_rows(list(reversed(rows)))[1]))
         self.assertEqual(split_validation_rows(rows[:4]), (rows[:4], []))
 
-    def test_checkpoint_prefers_validation_accuracy_over_lower_nll(self):
-        rows = [(("navigation", event), "", "", "", ("1",))
-                for event in ("engagement", "other", "error", "cart_add", "purchase_confirmed")] * 2
+    def test_validation_selects_epoch_budget_and_refits_full_training_partition(self):
+        rows = [(("navigation", "engagement", event), "", "", "", ("1", "2"))
+                for event in ("other", "error", "cart_add", "purchase_confirmed", "entry_point")] * 2
+        training, validation = split_validation_rows(rows)
         scores = [{"next_event_accuracy": 0.8, "known_target_nll": 1.0},
                   {"next_event_accuracy": 0.7, "known_target_nll": 0.1},
-                  {"next_event_accuracy": 0.8, "known_target_nll": 0.5}]
-        with patch("train.gru._evaluate_model_metrics", side_effect=scores), \
-                patch("train.gru.export_model", side_effect=["first", "third"]) as export:
-            self.assertEqual(fit_gru(rows, epochs=3), "third")
-        self.assertEqual(export.call_count, 2)
+                  {"next_event_accuracy": 0.8, "known_target_nll": 0.5},
+                  {"next_event_accuracy": 0.7, "known_target_nll": 0.01}]
+        with patch("train.gru._evaluate_model_metrics", side_effect=scores) as evaluate, \
+                patch("train.gru.make_model", wraps=make_model) as make, \
+                patch("train.gru.batches", wraps=batches) as batch:
+            artifact = fit_gru(rows, epochs=4)
+        self.assertEqual(evaluate.call_count, 4)
+        self.assertEqual(make.call_count, 2)
+        self.assertEqual(len(batch.call_args_list), 7)
+        self.assertEqual([len(call.args[0]) for call in batch.call_args_list],
+                         [len(training) * 2] * 4 + [len(rows) * 2] * 3)
+        self.assertEqual(artifact["vocab"], sorted({"other"} | {event for row in rows for event in row[0]}))
+        self.assertFalse({row[0] for row in training} & {row[0] for row in validation})
+
+    def test_validation_without_known_targets_falls_back_to_full_training(self):
+        rows = [(("navigation", event), "", "", "", ("1",))
+                for event in ("engagement", "error", "cart_add", "purchase_confirmed", "entry_point")] * 2
+        with patch("train.gru._evaluate_model_metrics") as evaluate, \
+                patch("train.gru.make_model", wraps=make_model) as make:
+            artifact = fit_gru(rows, epochs=2)
+        evaluate.assert_not_called()
+        self.assertEqual(make.call_count, 1)
+        self.assertEqual(artifact["vocab"], sorted({"other"} | {event for row in rows for event in row[0]}))
+
+    def test_refit_is_reproducible_with_same_seed(self):
+        rows = [(("navigation", "engagement", event), "", "", "", ("1", "2"))
+                for event in ("other", "error", "cart_add", "purchase_confirmed", "entry_point")] * 2
+        self.assertEqual(fit_gru(rows, epochs=2, seed=42), fit_gru(rows, epochs=2, seed=42))
 
     def test_examples_keep_gaps_and_bound_context(self):
         rows = [(("navigation", "engagement", "other"), "", "", "", ("1", "3"))]
