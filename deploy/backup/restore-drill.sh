@@ -26,10 +26,11 @@ fi
 
 # Verify the downloaded bytes, not a possibly absolute or malicious path
 # stored in the original checksum sidecar. Never print connection secrets.
-backup_format="$(python3 - <<'PY'
-import hashlib, hmac, os, re, shutil
+backup_format="$(python3 - "$(dirname -- "${BASH_SOURCE[0]}")" <<'PY'
+import hashlib, hmac, os, re, shutil, sys
 from pathlib import Path
-from urllib.parse import urlsplit, parse_qsl
+sys.path.insert(0, sys.argv[1])
+from restore_target import validate_restore_target
 version = os.environ.get("DRILL_TIMESCALE_VERSION", "")
 if version and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
     raise SystemExit("DRILL_TIMESCALE_VERSION must be a release version (major.minor.patch)")
@@ -60,16 +61,9 @@ if encrypted:
     if not identity or not Path(identity).is_file() or not os.access(identity, os.R_OK) or not shutil.which("age"):
         raise SystemExit("encrypted backup requires age CLI and readable drill identity")
 try:
-    url = urlsplit(os.environ["DRILL_DATABASE_URL"])
-    allowed = {"sslmode", "sslrootcert", "sslcert", "sslkey", "connect_timeout", "application_name"}
-    params = parse_qsl(url.query, keep_blank_values=True, strict_parsing=True)
-    if (url.scheme not in ("postgres", "postgresql") or not url.hostname
-            or url.path != "/postgres" or url.fragment
-            or any(key not in allowed for key, _ in params)
-            or len({key for key, _ in params}) != len(params)):
-        raise ValueError()
-except ValueError:
-    raise SystemExit("drill URL must identify a dedicated PostgreSQL server's /postgres maintenance database, without connection overrides") from None
+    validate_restore_target(os.environ["DRILL_DATABASE_URL"])
+except ValueError as error:
+    raise SystemExit(str(error)) from None
 print("age" if encrypted else "plain")
 PY
 )"

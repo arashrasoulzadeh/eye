@@ -5,6 +5,7 @@ import re
 import sys
 
 from backup_source import parse_backup_prefix, validate_backup_object
+from restore_target import validate_restore_target
 
 
 REQUIRED = {
@@ -22,6 +23,12 @@ def configuration_errors(env):
     if event not in ("schedule", "workflow_dispatch"):
         errors.append("Unsupported restore job event.")
         return errors
+    target = env.get("DRILL_DATABASE_URL", "")
+    if target.strip():
+        try:
+            validate_restore_target(target)
+        except ValueError as error:
+            errors.append(str(error))
     prefix = env.get("BACKUP_PREFIX_URI", "")
     try:
         if event == "schedule" and prefix:

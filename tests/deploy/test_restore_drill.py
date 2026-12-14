@@ -188,6 +188,18 @@ if name=="psql":
             self.assertNotEqual(self.run_drill(DRILL_DATABASE_URL=url).returncode,0)
         self.assertEqual(self.commands(),[])
 
+    def test_reject_ambiguous_network_targets(self):
+        self.checksum()
+        for url in (
+                "postgresql://drill@isolated.test:99999/postgres",
+                "postgresql://drill@isolated.test:0/postgres",
+                "postgresql://drill@isolated.test,other/postgres",
+                "postgresql://drill@%2Ftmp/postgres",
+                "postgresql://drill@isolated.test/postgres\n"):
+            with self.subTest(url=url):
+                self.assertNotEqual(self.run_drill(DRILL_DATABASE_URL=url).returncode, 0)
+                self.assertEqual(self.commands(), [])
+
     def test_reject_inherited_libpq_connection_overrides(self):
         self.checksum()
         for overrides in (
