@@ -49,3 +49,13 @@ func TestNaturalAnalyticsRejectsAmbiguousRequests(t *testing.T) {
 		}
 	})
 }
+
+func TestDecodeNaturalAnalyticsRequestPreservesExactScope(t *testing.T) {
+	for _, question := range []string{`How many events named \"view\"?`, `چند نشست دارای \"view\" بود؟`} {
+		raw := []byte(` {"question":"` + question + `","to_ts":50,"from_ts":0,"tenant\u005fid":"tenant-a"} `)
+		req, err := decodeNaturalAnalyticsRequest(raw)
+		if err != nil || req.TenantID != "tenant-a" || req.FromTS != 0 || req.ToTS != 50 || req.Question != strings.ReplaceAll(question, `\"`, `"`) {
+			t.Fatalf("unexpected result %+v: %v", req, err)
+		}
+	}
+}
