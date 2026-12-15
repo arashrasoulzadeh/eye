@@ -179,6 +179,8 @@ def main():
     parser.add_argument("--version", required=True)
     parser.add_argument("--previous", type=Path)
     parser.add_argument("--epochs", type=int, default=30)
+    parser.add_argument("--target-diagnostics", action="store_true",
+                        help="Log per-target holdout aggregates only with privacy-reviewed data")
     args = parser.parse_args()
     if not 1 <= args.epochs <= 100:
         parser.error("--epochs must be between 1 and 100")
@@ -194,10 +196,13 @@ def main():
     baseline = evaluate(bundle, holdout)
     validate_scores(baseline, {})
     bundle.update(schema=2, gru=fit_gru(training, args.epochs))
-    quality = evaluate_gru_metrics(bundle["gru"], holdout)
+    quality = evaluate_gru_metrics(bundle["gru"], holdout, target_diagnostics=args.target_diagnostics)
+    target_metrics = quality.pop("target_metrics", None)
     accuracy = quality["next_event_accuracy"]
     validate_scores(accuracy, {})
     print("GRU holdout quality: " + json.dumps(quality, sort_keys=True, allow_nan=False), flush=True)
+    if args.target_diagnostics:
+        print("GRU holdout target diagnostics (candidate): " + json.dumps(target_metrics, sort_keys=True, allow_nan=False), flush=True)
     if accuracy < baseline:
         print("GRU regressed against the transition baseline; no release will be created.")
         return
@@ -206,7 +211,12 @@ def main():
     outcomes = outcome_metrics(bundle, holdout)
     validate_scores(accuracy, outcomes)
     if previous is not None:
-        previous_accuracy = evaluate(previous, holdout)
+        if args.target_diagnostics and previous.get("schema") == 2:
+            previous_quality = evaluate_gru_metrics(previous["gru"], holdout, target_diagnostics=True)
+            previous_accuracy = previous_quality["next_event_accuracy"]
+            print("GRU holdout target diagnostics (previous): " + json.dumps(previous_quality["target_metrics"], sort_keys=True, allow_nan=False), flush=True)
+        else:
+            previous_accuracy = evaluate(previous, holdout)
         previous_outcomes = outcome_metrics(previous, holdout)
         regressions = regression_metrics(previous_accuracy, previous_outcomes, accuracy, outcomes)
         if regressions:
