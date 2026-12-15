@@ -29,3 +29,18 @@ describe("validateAskAnswer", () => {
     expect(validateAskAnswer(answer, { ...request, question: "\ufeff" + request.question })).toBeNull();
   });
 });
+
+describe("identified user counts", () => {
+  const result = { ...answer, kind: "users", count: 0 };
+  const english = 'How many identified users had "view"?';
+  const persian = 'چند کاربر دارای شناسه رویداد "view" داشتند؟';
+  it.each([english, persian])("accepts the exact user question %s", question => {
+    expect(validateAskAnswer(result, { ...request, question })).toEqual(result);
+    expect(validateAskAnswer(answer, { ...request, question })).toBeNull();
+  });
+  it("rejects a user count for a session question or another event", () => {
+    expect(validateAskAnswer(result, request)).toBeNull();
+    expect(validateAskAnswer({ ...result, event: "other" }, { ...request, question: english })).toBeNull();
+    expect(validateAskAnswer(result, { ...request, question: 'How many users had "view"?' })).toBeNull();
+  });
+});
