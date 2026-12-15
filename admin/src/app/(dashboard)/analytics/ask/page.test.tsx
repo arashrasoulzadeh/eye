@@ -59,3 +59,23 @@ describe("AskAnalyticsPage", () => {
     expect(screen.getByRole("button",{name:"طرح پرسش"})).toBeDisabled();
   });
 });
+
+describe("identified user question", () => {
+  afterEach(() => {vi.unstubAllGlobals();window.localStorage.removeItem("eye.admin.language");});
+  it("shows a separate definition for distinct stored user IDs", async () => {
+    const fetcher=vi.fn().mockResolvedValue({ok:true,json:async()=>({tenant_id:"tenant-a",from_ts:0,to_ts:3600000,kind:"users",event:"view",count:2})});
+    vi.stubGlobal("fetch",fetcher);
+    render(<AskAnalyticsPage/>);
+    fireEvent.click(screen.getByRole("button",{name:'How many identified users had "view"?'}));
+    fireEvent.click(screen.getByRole("button",{name:"Ask question"}));
+    const result=await screen.findByRole("status");
+    expect(result).toHaveTextContent("Distinct identified users");
+    expect(result).toHaveTextContent("User counts exclude empty user IDs and do not estimate distinct people.");
+    expect(fetcher).toHaveBeenCalledWith("/api/proxy/analytics/ask",expect.objectContaining({body:JSON.stringify({tenant_id:"tenant-a",from_ts:0,to_ts:3600000,question:'How many identified users had "view"?'})}));
+  });
+  it("offers the exact Persian identified-user question", () => {
+    window.localStorage.setItem("eye.admin.language","fa");
+    render(<LanguageProvider><AskAnalyticsPage/></LanguageProvider>);
+    expect(screen.getByRole("button",{name:'چند کاربر دارای شناسه رویداد "view" داشتند؟'})).toBeInTheDocument();
+  });
+});
