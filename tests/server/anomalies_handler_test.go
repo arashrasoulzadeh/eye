@@ -42,6 +42,15 @@ func TestAnomaliesHandlerReturnsFlaggedPairs(t *testing.T) {
 	if len(got) != 1 || got[0].TenantID != "t1" || got[0].EventName != "click" {
 		t.Fatalf("unexpected anomalies response: %+v", got)
 	}
+
+	evidence := got[0].Evidence
+	if evidence == nil || evidence.Latest.Bucket != 1500 || evidence.Latest.Count != 900 || evidence.Direction != "increase" || evidence.Threshold != 3.0 {
+		t.Fatalf("unexpected evidence: %+v", evidence)
+	}
+	if len(evidence.Baseline) != 3 { t.Fatalf("unexpected baseline: %+v", evidence.Baseline) }
+	for i, sample := range evidence.Baseline {
+		if sample.Bucket != int64(600 + 300*i) || sample.Count != 10 { t.Fatalf("incorrect baseline sample: %+v", sample) }
+	}
 }
 
 func TestAnomaliesHandlerReturnsEmptyArrayWhenNoneFlagged(t *testing.T) {
