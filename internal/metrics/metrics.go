@@ -73,7 +73,7 @@ var MLAnomalyScoreAverage = prometheus.NewGauge(prometheus.GaugeOpts{Name: "eye_
 var MLPredictionConfidenceAverage = prometheus.NewGauge(prometheus.GaugeOpts{Name: "eye_ml_prediction_confidence_average", Help: "Average prediction confidence across user intelligence snapshots."})
 var IntelligenceDriftScore = prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "eye_intelligence_drift_score", Help: "Latest model drift score by tenant and label."}, []string{"tenant", "label"})
 var IntelligenceCalibrationError = prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "eye_intelligence_calibration_error", Help: "Latest model calibration error by tenant and label."}, []string{"tenant", "label"})
-var IntelligenceHealth = prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "eye_intelligence_health", Help: "Latest model health: 1 healthy, 0.5 warning, 0 drifted."}, []string{"tenant", "label"})
+var IntelligenceHealth = prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "eye_intelligence_health", Help: "Latest model health: 1 healthy, 0.5 warning, 0 drifted or insufficient evidence."}, []string{"tenant", "label"})
 
 // Keep the process SLO snapshot coherent under concurrent request completions.
 // The lock covers only integer updates or reads, never database or network I/O.
