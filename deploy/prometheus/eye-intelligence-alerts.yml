@@ -20,7 +20,7 @@ groups:
           service: eye
         annotations:
           summary: "Eye intelligence model is unhealthy"
-          description: "Model {{ $labels.tenant }}/{{ $labels.label }} is drifted and should not be promoted."
+          description: "Model {{ $labels.tenant }}/{{ $labels.label }} has drifted or lacks sufficient evaluation evidence and should not be promoted."
 
       - alert: EyeIntelligenceCalibrationDegraded
         expr: eye_intelligence_calibration_error >= 0.2
