@@ -8,7 +8,7 @@ Copy .env.example to .env, replace placeholders and keep secrets outside Git. Co
 ./deploy/deploy.sh
 ```
 
-The script pulls prebuilt GHCR images. Pin image tags for reproducible deployments. PostgreSQL requires DB_DRIVER=postgres. Redis Streams can be enabled with docker-compose.redis.yml. Kubernetes manifests, Helm and Terraform are in deploy/.
+The script pulls prebuilt GHCR images. Pin image tags for reproducible deployments. The deployment script reports the expected commit and the server, collector and admin OCI revisions on each verification attempt. If publication has not completed or an image has a missing or mismatched label, it leaves running containers unchanged and refuses to deploy after the bounded retry loop. Wait for the matching image-publishing workflow to succeed rather than disabling revision verification. Once verified, Compose starts the already-pulled images without another pull. PostgreSQL requires DB_DRIVER=postgres. Redis Streams can be enabled with docker-compose.redis.yml. Kubernetes manifests, Helm and Terraform are in deploy/.
 
 `./deploy/install.sh` is an alias for the same deployment script: both select the PostgreSQL overlay when configured, verify image revisions by default, and wait for configured health checks. Neither entrypoint automatically backs up data, runs the external migration-only job, or guarantees rollback. Retain the previous images and verify a restorable backup before upgrading.
 
