@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 import csv
 import hashlib
 import json
+import math
 from pathlib import Path
 import sys
 
@@ -112,7 +113,51 @@ def outcome_metrics(bundle, rows):
     return {key: sum(values) / len(values) for key, values in errors.items() if values}
 
 
+def valid_unit_score(value):
+    return type(value) in (int, float) and 0 <= value <= 1
+
+
+def validate_scores(accuracy, outcomes):
+    if not valid_unit_score(accuracy):
+        raise ValueError("Invalid next-event accuracy")
+    if not isinstance(outcomes, dict) or any(not valid_unit_score(value) for value in outcomes.values()):
+        raise ValueError("Invalid outcome Brier scores")
+
+
+def load_previous_model(path):
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate JSON member")
+            result[key] = value
+        return result
+
+    def reject_constant(_):
+        raise ValueError("Nonfinite JSON constant")
+
+    def finite_float(value):
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("Nonfinite JSON number")
+        return number
+
+    previous = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object,
+                          parse_constant=reject_constant, parse_float=finite_float)
+    if not isinstance(previous, dict):
+        raise ValueError("Invalid model object")
+    for key in ("conversion", "return"):
+        probabilities = previous.get(key)
+        if not isinstance(probabilities, dict) or any(not valid_unit_score(value) for value in probabilities.values()):
+            raise ValueError("Invalid model probabilities")
+    return previous
+
+
 def regression_metrics(previous_accuracy, previous_outcomes, accuracy, outcomes):
+    validate_scores(previous_accuracy, previous_outcomes)
+    validate_scores(accuracy, outcomes)
+    if previous_outcomes.keys() != outcomes.keys():
+        raise ValueError("Incomparable outcome Brier scores")
     regressions = {}
     if accuracy < previous_accuracy:
         regressions["next_event_accuracy"] = {"previous": previous_accuracy, "candidate": accuracy}
@@ -140,25 +185,26 @@ def main():
     previous = None
     if args.previous is not None:
         try:
-            previous = json.loads(args.previous.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, ValueError):
-            parser.error("--previous must point to a readable JSON model object")
-        if not isinstance(previous, dict):
-            parser.error("--previous must point to a readable JSON model object")
+            previous = load_previous_model(args.previous)
+        except (OSError, ValueError, RecursionError):
+            parser.error("--previous must point to a readable, unambiguous JSON model object with valid probabilities")
     batches = load_batches(args.data)
     training, holdout = split_batches(batches)
     bundle = fit(training)
     baseline = evaluate(bundle, holdout)
+    validate_scores(baseline, {})
     bundle.update(schema=2, gru=fit_gru(training, args.epochs))
     quality = evaluate_gru_metrics(bundle["gru"], holdout)
     accuracy = quality["next_event_accuracy"]
-    print("GRU holdout quality: " + json.dumps(quality, sort_keys=True), flush=True)
+    validate_scores(accuracy, {})
+    print("GRU holdout quality: " + json.dumps(quality, sort_keys=True, allow_nan=False), flush=True)
     if accuracy < baseline:
         print("GRU regressed against the transition baseline; no release will be created.")
         return
     if not bundle["next"] or accuracy <= 0:
         raise ValueError("Candidate has no predictive coverage on holdout")
     outcomes = outcome_metrics(bundle, holdout)
+    validate_scores(accuracy, outcomes)
     if previous is not None:
         previous_accuracy = evaluate(previous, holdout)
         previous_outcomes = outcome_metrics(previous, holdout)
@@ -173,7 +219,7 @@ def main():
                               "outcome_brier_scores": outcomes,
                               "architecture": "gru", "max_epochs": args.epochs,
                               "training_sessions": len(training), "held_out_sessions": len(holdout)})
-    Path("eye-global-model.json").write_text(json.dumps(bundle, sort_keys=True) + "\n")
+    Path("eye-global-model.json").write_text(json.dumps(bundle, sort_keys=True, allow_nan=False) + "\n")
 
 
 if __name__ == "__main__":
