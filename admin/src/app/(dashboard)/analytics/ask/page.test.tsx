@@ -30,6 +30,28 @@ describe("AskAnalyticsPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Unsupported question.");
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
+  it.each([
+    {tenant_id:"tenant-b"}, {from_ts:1}, {to_ts:3600001},
+    {kind:"events"}, {kind:"unknown"}, {event:"other"}, {event:null},
+    {count:-1}, {count:0.5}, {count:"2"}, {count:Number.MAX_SAFE_INTEGER+1},
+  ])("rejects mismatched or invalid response %j",async(changes)=>{
+    const answer={tenant_id:"tenant-a",from_ts:0,to_ts:3600000,kind:"sessions",event:"view",count:2,...changes};
+    vi.stubGlobal("fetch",vi.fn().mockResolvedValue({ok:true,json:async()=>answer}));
+    render(<AskAnalyticsPage/>);
+    fireEvent.click(screen.getByRole("button",{name:'How many sessions had "view"?'}));
+    fireEvent.click(screen.getByRole("button",{name:"Ask question"}));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Analytics answer unavailable.");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+  it("accepts a zero-count Persian answer with the requested scope",async()=>{
+    window.localStorage.setItem("eye.admin.language","fa");
+    vi.stubGlobal("fetch",vi.fn().mockResolvedValue({ok:true,json:async()=>({tenant_id:"tenant-a",from_ts:0,to_ts:3600000,kind:"sessions",event:"view",count:0})}));
+    render(<LanguageProvider><AskAnalyticsPage/></LanguageProvider>);
+    fireEvent.click(screen.getByRole("button",{name:'چند نشست دارای "view" بود؟'}));
+    fireEvent.click(screen.getByRole("button",{name:"طرح پرسش"}));
+    expect(await screen.findByRole("status")).toHaveTextContent("tenant-a");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
   it("renders Persian questions and controls immediately",()=>{
     window.localStorage.setItem("eye.admin.language","fa");
     render(<LanguageProvider><AskAnalyticsPage/></LanguageProvider>);
