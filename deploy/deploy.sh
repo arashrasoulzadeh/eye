@@ -32,24 +32,52 @@ if [[ -n "${GHCR_TOKEN:-}" ]]; then
   printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USERNAME" --password-stdin
 fi
 
+echo "Pulling deployment images…"
 "${COMPOSE[@]}" pull --quiet
 
 # Never restart with a stale `latest` image when the registry is still
 # building the commit that was checked out on this server. The publish
 # workflow writes this OCI revision label for every service image.
+revision_matches() {
+  local revision="${1#sha-}"
+  [[ "$revision" == "$GITHUB_SHA" || "$revision" == "${GITHUB_SHA:0:7}" ]]
+}
+
+revision_display() {
+  local revision="${1#sha-}"
+  if [[ -z "$revision" || "$revision" == '<no value>' ]]; then
+    printf 'missing'
+  elif [[ "$revision" =~ ^[0-9a-f]{7,40}$ ]]; then
+    printf '%s' "${revision:0:12}"
+  else
+    printf 'invalid'
+  fi
+}
+
 if [[ "${WAIT_FOR_IMAGE:-true}" == "true" && -n "${GITHUB_SHA:-}" ]]; then
+  echo "Checking image revisions for ${GITHUB_SHA} before restarting services."
   for attempt in {1..60}; do
-    "${COMPOSE[@]}" pull --quiet server admin collector >/dev/null 2>&1 || true
+    if [[ "$attempt" -gt 1 ]]; then
+      echo "Refreshing application images (attempt $attempt/60)…"
+      if ! "${COMPOSE[@]}" pull --quiet server admin collector >/dev/null 2>&1; then
+        echo "Image refresh failed; checking locally available revisions." >&2
+      fi
+    fi
     server_revision="$(docker image inspect "${EYE_SERVER_IMAGE:-ghcr.io/arashrasoulzadeh/eye-server:latest}" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true)"
     collector_revision="$(docker image inspect "${EYE_COLLECTOR_IMAGE:-ghcr.io/arashrasoulzadeh/eye-collector:latest}" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true)"
     admin_revision="$(docker image inspect "${EYE_ADMIN_IMAGE:-ghcr.io/arashrasoulzadeh/eye-admin:latest}" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true)"
-    if [[ "$server_revision" == "$GITHUB_SHA" || "$server_revision" == "${GITHUB_SHA:0:7}" ]] && [[ "$collector_revision" == "$GITHUB_SHA" || "$collector_revision" == "${GITHUB_SHA:0:7}" ]] && [[ "$admin_revision" == "sha-${GITHUB_SHA}" || "$admin_revision" == "sha-${GITHUB_SHA:0:7}" ]]; then
+    printf 'Image revision check %s/60: server=%s collector=%s admin=%s\n' \
+      "$attempt" "$(revision_display "$server_revision")" \
+      "$(revision_display "$collector_revision")" "$(revision_display "$admin_revision")"
+    if revision_matches "$server_revision" && revision_matches "$collector_revision" && revision_matches "$admin_revision"; then
+      echo "Image revisions verified."
       break
     fi
     if [[ "$attempt" -eq 60 ]]; then
       echo "GHCR images are not published for commit $GITHUB_SHA yet; refusing stale deployment." >&2
       exit 1
     fi
+    echo "Waiting 10 seconds for matching images; running containers are unchanged."
     sleep 10
   done
 fi
@@ -60,7 +88,8 @@ if [[ -n "${MODEL_IMAGE:-}" ]]; then
 fi
 # This deliberately does not run `down`, `down -v`, prune, or remove volumes.
 # Compose recreates containers when the image changes while preserving volumes.
-if ! "${COMPOSE[@]}" up -d --no-build --wait --wait-timeout "${DEPLOY_HEALTH_TIMEOUT:-120}"; then
+echo "Starting services and waiting for health checks…"
+if ! "${COMPOSE[@]}" up -d --no-build --pull never --wait --wait-timeout "${DEPLOY_HEALTH_TIMEOUT:-120}"; then
   "${COMPOSE[@]}" ps
   "${COMPOSE[@]}" logs --tail=80 server admin collector >&2 || true
   echo "Eye services did not become healthy; inspect the logs before retrying." >&2
