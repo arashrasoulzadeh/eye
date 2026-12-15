@@ -1,0 +1,47 @@
+name: Restore Evidence Monitor
+
+on:
+  schedule:
+    - cron: "37 6 * * *"
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "deploy/backup/restore-health-check.py"
+      - "deploy/backup/restore-health-monitor.py"
+      - "tests/deploy/test_restore_health_monitor.py"
+      - ".github/workflows/restore-evidence-monitor.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Restore evidence monitor tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/deploy/test_restore_health_monitor.py -v
+
+  monitor:
+    name: Check latest scheduled restore evidence
+    needs: unit
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify scheduled restore evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAX_SNAPSHOT_AGE: ${{ vars.EYE_DRILL_MAX_SNAPSHOT_AGE_SECONDS || '172800' }}
+          MAX_RESTORE_ELAPSED: ${{ vars.EYE_DRILL_MAX_RESTORE_SECONDS || '3600' }}
+        run: |
+          set -euo pipefail
+          python3 deploy/backup/restore-health-monitor.py --repo "$GITHUB_REPOSITORY" \
+            --max-snapshot-age-seconds "$MAX_SNAPSHOT_AGE" \
+            --max-restore-elapsed-seconds "$MAX_RESTORE_ELAPSED" | tee -a "$GITHUB_STEP_SUMMARY"
