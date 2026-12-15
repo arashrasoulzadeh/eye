@@ -17,7 +17,7 @@ export function validateAskAnswer(value: unknown, request: AskRequest): AskAnswe
   const { tenant_id, from_ts, to_ts, kind, event, count } = result;
   if (tenant_id !== request.tenant || from_ts !== request.from || to_ts !== request.to ||
       (kind !== "events" && kind !== "sessions") || typeof event !== "string" ||
-      !event.trim() || /["\r\n\x00]/.test(event) ||
+      !/[^\p{White_Space}]/u.test(event) || /["\r\n\x00]/.test(event) ||
       typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) return null;
   // Match Go strings.TrimSpace rather than JavaScript's BOM-trimming semantics.
   const question = request.question.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
