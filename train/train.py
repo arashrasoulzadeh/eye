@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import random
 import sys
 
 if __package__:
@@ -47,9 +48,32 @@ def load_batches(folder):
     return [batches[key] for key in sorted(batches)]
 
 
+def sample_training_rows(rows, limit=10000):
+    """Bound training rows without selecting only an export's first tenants.
+
+    Canonical ordering makes the oversized-batch sample reproducible even if
+    the same rows arrive in a different CSV order. Repeated session rows
+    retain their multiplicity. Small batches retain their original ordering.
+    """
+    if limit < 1:
+        raise ValueError("Training row limit must be positive")
+    if len(rows) <= limit:
+        return rows
+    ordered = sorted(rows)
+    rng = random.Random(42)
+    selected = [ordered[index] for index in sorted(rng.sample(range(len(ordered)), limit))]
+    if not any(len(row[0]) > 1 for row in selected):
+        # A rare transition may otherwise be missed by the cap. Replace one
+        # singleton with an eligible transition, not with a holdout row.
+        transitions = [row for row in ordered if len(row[0]) > 1]
+        if transitions:
+            selected[-1] = rng.choice(transitions)
+    return selected
+
+
 def split_batches(batches):
     if len(batches) > 1:
-        return [row for batch in batches[:-1] for row in batch[:10000]], batches[-1][:10000]
+        return [row for batch in batches[:-1] for row in sample_training_rows(batch)], batches[-1][:10000]
     groups = defaultdict(list)
     for row in batches[0]:
         groups[row[0]].append(row)
@@ -62,7 +86,7 @@ def split_batches(batches):
     cutoff = min(max(1, len(sequences) // 5), transition_groups - 1)
     holdout = [row for sequence in sequences[:cutoff] for row in groups[sequence]]
     training = [row for sequence in sequences[cutoff:] for row in groups[sequence]]
-    return training[:10000], holdout[:10000]
+    return sample_training_rows(training), holdout[:10000]
 
 
 def fit(rows):
