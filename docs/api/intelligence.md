@@ -8,6 +8,12 @@ Behavior drift compares per-profile segment prevalence in the model's training b
 
 If either population is empty, the baseline is missing/invalid, or current tags are malformed, the evaluation records `Status: insufficient_data`. The JSON-encoded `Details` contains `drift_method: segment_prevalence_l1_capped`, `drift_available` and `current_profiles`. When unavailable, the stored numeric drift score is a placeholder, not a measured zero; the Prometheus drift series is removed and health is zero. Before promoting a behavior model, run a new evaluation under this method. Older evaluation records without its evidence marker and unavailable or drifted evaluations cannot authorize promotion. Existing promoted models are not automatically rolled back. This corrects behavior monitoring; it is not a new held-out predictor or a transactional snapshot of a concurrently changing population.
 
+## Supervised evaluation metrics
+
+The supervised evaluation runs the selected latest Gaussian Naive Bayes candidate directly on current matched feature snapshots, rather than reusing cached scores from previously applied models. Each non-denied tenant-scoped label row retains the existing one-vs-rest interpretation. Missing snapshots or empty, malformed or nonnumeric feature maps are excluded. Database failures, unsupported or invalid candidate parameters, nonfinite predictions and zero usable examples fail evaluation rather than writing misleading metrics.
+
+Accuracy, precision, recall and F1 use a 0.5 classification threshold. Brier score averages squared probability error over the successfully scored rows; ten-bin expected calibration error compares each bin's mean probability with its observed positive-label frequency, weighted by the bin's evaluated population. The JSON-encoded `Details` includes `supervised_method: current_candidate_labeled_rows`, `supervised_samples` and `eligible_label_rows`. These counts refer to label rows, not distinct people. Current labels and snapshots may overlap training data, so these are descriptive evaluation metrics, not independent held-out performance or a guarantee of calibration on future traffic. Historical evaluations are not recomputed and existing supervised promotion policy is unchanged.
+
 | Action | HTTP | Contract |
 |---|---|---|
 | `model-status` | GET | Installed and latest release |
