@@ -105,3 +105,9 @@ Open a development tenant’s detail page. Select the SDK guide, configure your 
 ### Advanced cohort preview
 
 On the Cohorts page, add up to five distinct event names and minimum counts, select all (AND) or any (OR), and preview the number of matching sessions in the global time range (maximum 31 days). The preview is an exploratory count of retained raw events, not a funnel. Enter a name and choose Save advanced cohort to persist the current fixed time bounds and conditions. Use Materialize to refresh membership immediately; the existing background job also recomputes it. A saved rule does not follow subsequent changes to the global time range. Legacy single-event rules remain supported. An oversized or failed advanced refresh preserves the previous membership snapshot.
+
+## Investigating an anomaly
+
+Open `/anomalies` and expand **Investigation evidence** next to a flagged event. The panel shows the observed count, mean of the exact prior sampled buckets, detector threshold, UTC snapshot times and individual baseline counts. These are aggregate snapshot deltas for that tenant/event pair, not raw event timestamps or the global time-range selection. A flat baseline flags any deviation; the displayed z-score uses an epsilon in this special case, not a calibrated confidence.
+
+For increases, check traffic changes and recently added or duplicated instrumentation. For decreases flagged against a flat baseline, check SDK delivery, collector health and disabled instrumentation. These are suggested checks, not inferred or proven causes. Confirm the explanation against independent operational evidence. Re-sampling the same bucket now computes its full delta against the preceding bucket; this does not repair historical samples, remove all sampling artifacts or guarantee multi-replica sampling coordination. Older servers without evidence show an unavailable message.

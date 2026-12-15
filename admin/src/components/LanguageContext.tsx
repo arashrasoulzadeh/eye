@@ -465,6 +465,19 @@ const TRANSLATIONS: Record<string, string> = {
   "Replay result": "نتیجهٔ بازپخش",
   "Newly admitted": "پذیرفته‌شدهٔ جدید",
   "Not admitted (duplicate, quota or validation)": "پذیرفته‌نشده (تکراری، سهمیه یا اعتبارسنجی)",
+  "Investigation evidence": "شواهد بررسی",
+  "Investigation evidence unavailable.": "شواهد بررسی در دسترس نیست.",
+  "Observed count": "شمار مشاهده‌شده",
+  "Baseline mean": "میانگین مبنا",
+  "Z-score threshold": "آستانه امتیاز Z",
+  "Flat baseline: any change is flagged by the current detector.": "مبنای ثابت: آشکارساز فعلی هر تغییری را علامت‌گذاری می‌کند.",
+  "Aggregate snapshot times (UTC)": "زمان‌های نمونه‌برداری تجمیعی (UTC)",
+  "Latest snapshot": "آخرین نمونه",
+  "Suggested investigation": "بررسی پیشنهادی",
+  "Check traffic changes and recently added or duplicated instrumentation.": "تغییرات ترافیک و ابزارگذاری تازه یا تکراری را بررسی کنید.",
+  "Check SDK delivery, collector health and disabled instrumentation.": "ارسال SDK، سلامت گردآورنده و ابزارگذاری غیرفعال را بررسی کنید.",
+  "Suggested checks are hypotheses, not confirmed causes or confidence probabilities.": "بررسی‌های پیشنهادی فرضیه‌اند، نه علت‌های تأییدشده یا احتمال اطمینان.",
+  "Anomalies use a rolling z-score. Filter and sort requests are sent to the API. Investigation evidence shows sampled counts, not a confirmed root cause.": "ناهنجاری‌ها از امتیاز Z متحرک استفاده می‌کنند. درخواست‌های فیلتر و مرتب‌سازی به API ارسال می‌شوند. شواهد بررسی شمار نمونه‌ها را نشان می‌دهد، نه علت ریشه‌ای تأییدشده.",
 };
 function initialLanguage(): Language {
   if (typeof window === "undefined") return "en";

@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"log/slog"
-	"math"
 	"sort"
 	"strings"
 	"time"
@@ -12,19 +11,6 @@ import (
 
 	"github.com/arashrasoulzadeh/eye/internal/model"
 )
-
-// MetricSample is one periodic, per-bucket snapshot of how many events a
-// (tenant, event_name) pair received — the delta of the Phase 7
-// AggregateCount running total since the previous sample. AggregateCount
-// itself is a lifetime total (see its doc comment), so a rolling window of
-// recent *deltas* needs its own small table; this is that table.
-type MetricSample struct {
-	TenantID   string `gorm:"primaryKey"`
-	EventName  string `gorm:"primaryKey"`
-	Bucket     int64  `gorm:"primaryKey"` // unix seconds, truncated to the sampling interval
-	Count      int64  // delta since the previous sample, i.e. this bucket's count
-	Cumulative int64  // the AggregateCount total this sample was taken against
-}
 
 // AnomalyService periodically samples AggregateCount into MetricSample
 // buckets and flags the latest bucket as anomalous via z-score against the
@@ -47,7 +33,7 @@ func NewAnomalyService(db *gorm.DB) *AnomalyService {
 
 // Sample takes one snapshot for every distinct (tenant_id, event_name) that
 // has any AggregateCount rows, recording the delta since each pair's most
-// recent prior sample (0 the first time a pair is seen). bucket should be a
+// recent earlier bucket (the full cumulative count on the first sample). bucket should be a
 // stable, truncated timestamp (the caller's sampling tick), so repeated
 // calls within the same tick are idempotent overwrites rather than
 // duplicate buckets.
@@ -67,7 +53,9 @@ func (a *AnomalyService) Sample(bucket time.Time) error {
 	bucketSec := bucket.Unix()
 	for _, r := range rows {
 		var prev MetricSample
-		err := a.DB.Where("tenant_id = ? AND event_name = ?", r.TenantID, r.EventName).
+		// Re-sampling the current bucket must retain its full delta, not
+		// subtract the current bucket from itself.
+		err := a.DB.Where("tenant_id = ? AND event_name = ? AND bucket < ?", r.TenantID, r.EventName, bucketSec).
 			Order("bucket DESC").First(&prev).Error
 		prevCumulative := int64(0)
 		if err == nil {
@@ -107,59 +95,11 @@ func (a *AnomalyService) Sample(bucket time.Time) error {
 	return nil
 }
 
-// Anomaly describes one (tenant, event_name) pair whose latest sampled
-// bucket is statistically unusual relative to its own recent history.
-type Anomaly struct {
-	TenantID  string  `json:"tenant_id"`
-	EventName string  `json:"event_name"`
-	Count     int64   `json:"count"`
-	Mean      float64 `json:"mean"`
-	StdDev    float64 `json:"stddev"`
-	ZScore    float64 `json:"z_score"`
-}
-
-// DetectZScore is the pure, DB-free statistical core: given a history of
-// prior bucket counts (oldest first) and the latest bucket's count, it
-// reports whether latest is more than threshold standard deviations above
-// the mean of history. Needs at least 2 history points to compute a
-// meaningful stddev; with fewer, it never flags (insufficient history, not a
-// false positive).
-func DetectZScore(history []int64, latest int64, threshold float64) (anomalous bool, mean, stddev, z float64) {
-	if len(history) < 2 {
-		return false, 0, 0, 0
-	}
-	var sum float64
-	for _, h := range history {
-		sum += float64(h)
-	}
-	mean = sum / float64(len(history))
-	var variance float64
-	for _, h := range history {
-		d := float64(h) - mean
-		variance += d * d
-	}
-	variance /= float64(len(history))
-	stddev = math.Sqrt(variance)
-	if stddev == 0 {
-		// A latest value different from an otherwise perfectly flat history
-		// is an enormous number of stddevs away; report it as such without
-		// an actual +Inf (not JSON-representable — encoding/json errors out
-		// on it, which would otherwise silently empty the /anomalies
-		// response body) by substituting a tiny epsilon for the zero stddev.
-		if float64(latest) != mean {
-			const epsilon = 1e-9
-			return true, mean, 0, (float64(latest) - mean) / epsilon
-		}
-		return false, mean, 0, 0
-	}
-	z = (float64(latest) - mean) / stddev
-	return z > threshold, mean, stddev, z
-}
-
 // CurrentAnomalies evaluates every (tenant, event_name) pair with enough
 // sampled history and returns the ones whose latest bucket is currently
 // flagged.
 func (a *AnomalyService) CurrentAnomalies() ([]Anomaly, error) {
+	if a.WindowSize < 2 { return []Anomaly{}, nil }
 	type pair struct {
 		TenantID  string
 		EventName string
@@ -172,21 +112,11 @@ func (a *AnomalyService) CurrentAnomalies() ([]Anomaly, error) {
 	for _, p := range pairs {
 		var samples []MetricSample
 		if err := a.DB.Where("tenant_id = ? AND event_name = ?", p.TenantID, p.EventName).
-			Order("bucket ASC").Find(&samples).Error; err != nil {
+			Order("bucket DESC").Limit(a.WindowSize+1).Find(&samples).Error; err != nil {
 			return nil, err
 		}
-		if len(samples) < a.WindowSize+1 {
-			continue
-		}
-		latest := samples[len(samples)-1]
-		historyStart := len(samples) - 1 - a.WindowSize
-		history := make([]int64, 0, a.WindowSize)
-		for _, s := range samples[historyStart : len(samples)-1] {
-			history = append(history, s.Count)
-		}
-		flagged, mean, stddev, z := DetectZScore(history, latest.Count, a.ZThreshold)
-		if flagged {
-			out = append(out, Anomaly{TenantID: p.TenantID, EventName: p.EventName, Count: latest.Count, Mean: mean, StdDev: stddev, ZScore: z})
+		if finding, flagged := anomalyFromSamples(samples, a.WindowSize, a.ZThreshold); flagged {
+			out = append(out, finding)
 		}
 	}
 	return out, nil
@@ -207,10 +137,15 @@ func (a *AnomalyService) CurrentAnomaliesPage(filter, direction string, limit, o
 			filtered = append(filtered, item)
 		}
 	}
-	sort.Slice(filtered, func(i, j int) bool { return filtered[i].ZScore > filtered[j].ZScore })
-	if direction == "asc" {
-		sort.Slice(filtered, func(i, j int) bool { return filtered[i].ZScore < filtered[j].ZScore })
-	}
+	sort.Slice(filtered, func(i, j int) bool {
+		left, right := filtered[i], filtered[j]
+		if left.ZScore == right.ZScore {
+			if left.TenantID == right.TenantID { return left.EventName < right.EventName }
+			return left.TenantID < right.TenantID
+		}
+		if direction == "asc" { return left.ZScore < right.ZScore }
+		return left.ZScore > right.ZScore
+	})
 	total := len(filtered)
 	if limit <= 0 || limit > 100 {
 		limit = 10
