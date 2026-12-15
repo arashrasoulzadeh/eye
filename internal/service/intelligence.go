@@ -164,44 +164,15 @@ func (s *UserIntelligenceService) EvaluateLatest(tenantID, label string, now tim
 			*target = value
 		}
 	}
+	var supervisedSamples, eligibleLabelRows int
 	if label != "behavior" {
-		var labels []model.UserIntelligenceLabel
-		if err := s.DB.Where("tenant_id = ? AND (decision IS NULL OR decision <> ?)", tenantID, "denied").Find(&labels).Error; err != nil {
+		quality, eligible, err := s.evaluateSupervisedQuality(trained)
+		if err != nil {
 			return evaluation, err
 		}
-		if len(labels) > 0 {
-			var brier float64
-			bins := make([][]float64, 10)
-			for _, labeled := range labels {
-				var snapshot model.UserIntelligence
-				if s.DB.Where("tenant_id = ? AND fingerprint = ?", tenantID, labeled.Fingerprint).First(&snapshot).Error != nil {
-					continue
-				}
-				var scores map[string]float64
-				_ = json.Unmarshal([]byte(snapshot.Scores), &scores)
-				probability := math.Max(0, math.Min(1, scores[label]))
-				actual := 0.0
-				if labeled.Label == label {
-					actual = 1
-				}
-				brier += (probability - actual) * (probability - actual)
-				bin := int(probability * 10)
-				if bin == 10 {
-					bin = 9
-				}
-				bins[bin] = append(bins[bin], probability)
-			}
-			evaluation.BrierScore = brier / float64(len(labels))
-			for _, values := range bins {
-				if len(values) > 0 {
-					var sum float64
-					for _, value := range values {
-						sum += value
-					}
-					evaluation.CalibrationError += math.Abs(sum/float64(len(values))-0.5) * float64(len(values)) / float64(len(labels))
-				}
-			}
-		}
+		supervisedSamples, eligibleLabelRows = quality.Samples, eligible
+		evaluation.Accuracy, evaluation.Precision, evaluation.Recall, evaluation.F1 = quality.Accuracy, quality.Precision, quality.Recall, quality.F1
+		evaluation.BrierScore, evaluation.CalibrationError = quality.Brier, quality.ECE
 	}
 	var driftAvailable bool
 	var currentProfiles int64
@@ -259,6 +230,11 @@ func (s *UserIntelligenceService) EvaluateLatest(tenantID, label string, now tim
 		detailFields["drift_method"] = behaviorDriftMethod
 		detailFields["drift_available"] = driftAvailable
 		detailFields["current_profiles"] = currentProfiles
+	}
+	if label != "behavior" {
+		detailFields["supervised_method"] = "current_candidate_labeled_rows"
+		detailFields["supervised_samples"] = supervisedSamples
+		detailFields["eligible_label_rows"] = eligibleLabelRows
 	}
 	details, _ := json.Marshal(detailFields)
 	evaluation.Details = string(details)
