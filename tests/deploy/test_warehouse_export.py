@@ -221,7 +221,9 @@ class WarehousePostgresIntegration(unittest.TestCase):
                 inspect("DROP POLICY purge_fixture ON eye_warehouse.events")
                 inspect("ALTER TABLE eye_warehouse.events DISABLE ROW LEVEL SECURITY")
 
-            # Repeated purges affect only the exact endpoint and tenant, even for an old day.
+            # Repeated purges remove both old and current rows in the exact scope.
+            publish("https://eye.example", "a", old_day, dict(row, EventID="old-target", ClientTS=old_ts), 30)
+            self.assertEqual(inspect("SELECT count(*) FROM eye_warehouse.events"), "4")
             before = inspect("SELECT source_id || ':' || tenant_id || ':' || event_id FROM eye_warehouse.events WHERE event_id='old' ORDER BY 1")
             for _ in range(2):
                 warehouse.run_purge("https://eye.example/", "a", "https://eye.example/", "a", config)
