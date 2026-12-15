@@ -77,3 +77,64 @@ describe("Combobox", () => {
     expect(input).not.toBeDisabled();
   });
 });
+
+describe("Combobox selection-only mode", () => {
+  const tenants = [{ value: "", label: "All tenants" }, ...Array.from({ length: 125 }, (_, i) => ({
+    value: "tenant-" + i, label: "Company " + i,
+  }))];
+
+  it("filters by name or ID without committing until an option is selected", async () => {
+    const onChange = vi.fn();
+    render(<Combobox selectionOnly value="tenant-0" onChange={onChange} options={tenants} placeholder="Search tenants" />);
+    const input = screen.getByPlaceholderText("Search tenants");
+    await userEvent.click(input);
+    await userEvent.type(input, "  COMPANY 124  ");
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByText("Company 124")).toBeInTheDocument();
+    expect(screen.queryByText("Company 0")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByText("Company 124"));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith("tenant-124");
+  });
+
+  it("renders all loaded options in a scrollable list and permits all-tenant selection", async () => {
+    const onChange = vi.fn();
+    render(<Combobox selectionOnly value="tenant-124" onChange={onChange} options={tenants} placeholder="Search tenants" />);
+    const input = screen.getByPlaceholderText("Search tenants");
+    await userEvent.click(input);
+    expect(screen.getAllByRole("option")).toHaveLength(126);
+    expect(screen.getByText("Company 124")).toBeInTheDocument();
+    await userEvent.click(screen.getByText("All tenants"));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith("");
+  });
+
+  it("preserves selection on no match, repeated input clicks and Escape", async () => {
+    const onChange = vi.fn();
+    render(<Combobox selectionOnly value="tenant-0" onChange={onChange} options={tenants}
+      placeholder="Search tenants" emptyMessage="No results" />);
+    const input = screen.getByPlaceholderText("Search tenants");
+    await userEvent.click(input);
+    await userEvent.type(input, "not-a-tenant");
+    await userEvent.click(input);
+    expect(input).toHaveValue("not-a-tenant");
+    expect(screen.getByText("No results")).toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(input).toHaveValue("Company 0");
+  });
+
+  it("commits keyboard selection and respects disabled state", async () => {
+    const onChange = vi.fn();
+    const { rerender } = render(<Combobox selectionOnly value="" onChange={onChange} options={tenants} placeholder="Search tenants" />);
+    const input = screen.getByPlaceholderText("Search tenants");
+    fireEvent.focus(input);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith("tenant-0");
+    rerender(<Combobox selectionOnly disabled value="" onChange={onChange} options={tenants} placeholder="Search tenants" />);
+    expect(input).toBeDisabled();
+  });
+});

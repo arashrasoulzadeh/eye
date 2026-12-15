@@ -68,7 +68,7 @@ func (a *AdminService) ListTenantsQuery(filter, sort, direction string, limit, o
 		offset = 0
 	}
 	var ts []model.Tenant
-	if err := q.Order(sort + " " + direction).Offset(offset).Limit(limit).Find(&ts).Error; err != nil {
+	if err := q.Order(sort + " " + direction).Order("id ASC").Offset(offset).Limit(limit).Find(&ts).Error; err != nil {
 		return nil, err
 	}
 	return ts, nil

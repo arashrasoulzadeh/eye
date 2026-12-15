@@ -445,6 +445,8 @@ const TRANSLATIONS: Record<string, string> = {
   "Retention (hours)": "بازگشت (ساعت)", "Min count": "حداقل تعداد", Count: "تعداد", Conversion: "تبدیل", "Conversion rate": "نرخ تبدیل", "Completed sequence": "دنباله تکمیل‌شده", "Group workspace users and assign team-scoped roles.": "کاربران فضای کاری را گروه‌بندی و نقش‌های تیمی اختصاص دهید.",
   "Register and version event payload schemas per tenant.": "طرحواره‌های بار داده رویداد را برای هر تنانت ثبت و نسخه‌بندی کنید.", "Review administrative actions newest first. Filtering, sorting, and pagination are API-backed.": "اقدامات مدیریتی را از جدیدترین بررسی کنید. فیلتر، مرتب‌سازی و صفحه‌بندی از API انجام می‌شود.", "Review statistically unusual event volume detected from recent tenant history.": "حجم غیرعادی رویداد شناسایی‌شده از تاریخچه اخیر تنانت را بررسی کنید.",
   "Could not load tenants": "بارگیری تنانت‌ها ممکن نشد",
+  "Search tenants": "جست‌وجوی تنانت‌ها",
+  "Retry loading tenants": "تلاش دوباره برای بارگیری تنانت‌ها",
   "Server did not confirm the replay operation ID. Do not retry until all replicas are upgraded.": "سرور شناسهٔ عملیات بازپخش را تأیید نکرد. تا ارتقای همهٔ نمونه‌ها دوباره تلاش نکنید.",
   "Replay range exceeds 500 events or 16 MiB. Choose a smaller range.": "بازهٔ بازپخش از ۵۰۰ رویداد یا ۱۶ مِبی‌بایت بیشتر است. بازهٔ کوچک‌تری انتخاب کنید.",
   "Replay result is uncertain. Retry the same operation instead of starting another.": "نتیجهٔ بازپخش نامشخص است. به‌جای آغاز عملیات جدید، همان عملیات را تکرار کنید.",
