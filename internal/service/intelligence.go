@@ -241,7 +241,11 @@ func (s *UserIntelligenceService) EvaluateLatest(tenantID, label string, now tim
 	} else if evaluation.DriftScore >= 0.15 {
 		evaluation.Status = "warning"
 	}
-	metrics.IntelligenceDriftScore.WithLabelValues(tenantID, label).Set(evaluation.DriftScore)
+	if label == "behavior" && !driftAvailable {
+		metrics.IntelligenceDriftScore.DeleteLabelValues(tenantID, label)
+	} else {
+		metrics.IntelligenceDriftScore.WithLabelValues(tenantID, label).Set(evaluation.DriftScore)
+	}
 	metrics.IntelligenceCalibrationError.WithLabelValues(tenantID, label).Set(evaluation.CalibrationError)
 	health := 1.0
 	if evaluation.Status == "warning" {
@@ -534,9 +538,13 @@ func (s *UserIntelligenceService) trainUnsupervisedScope(tenantID string, now ti
 	}
 	segments := map[string]int{}
 	anomalies := 0
+	// Count the same scanned profiles that contribute the segment counts.
+	// The initial count only avoids event scans for empty training scopes.
+	snapshotCount = 0
 	var snapshotBatch []model.UserIntelligence
 	if err := query.FindInBatches(&snapshotBatch, intelligenceRefreshBatchSize, func(_ *gorm.DB, _ int) error {
 		for _, snapshot := range snapshotBatch {
+			snapshotCount++
 			tags, valid := behaviorProfileTags(snapshot.Tags)
 			if !valid {
 				return fmt.Errorf("behavior training requires valid profile tags")
@@ -551,6 +559,9 @@ func (s *UserIntelligenceService) trainUnsupervisedScope(tenantID string, now ti
 		return nil
 	}).Error; err != nil {
 		return model.IntelligenceModel{}, err
+	}
+	if snapshotCount == 0 {
+		return model.IntelligenceModel{}, fmt.Errorf("unsupervised training requires intelligence snapshots")
 	}
 	metrics := map[string]any{
 		"profiles":           snapshotCount,
