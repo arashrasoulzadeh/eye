@@ -33,7 +33,7 @@ func NewAnomalyService(db *gorm.DB) *AnomalyService {
 
 // Sample takes one snapshot for every distinct (tenant_id, event_name) that
 // has any AggregateCount rows, recording the delta since each pair's most
-// recent prior sample (0 the first time a pair is seen). bucket should be a
+// recent earlier bucket (the full cumulative count on the first sample). bucket should be a
 // stable, truncated timestamp (the caller's sampling tick), so repeated
 // calls within the same tick are idempotent overwrites rather than
 // duplicate buckets.
