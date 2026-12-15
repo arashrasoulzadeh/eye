@@ -197,3 +197,26 @@ func TestAnomalyServiceCurrentAnomaliesInsufficientHistoryNoFalsePositive(t *tes
 		t.Fatalf("expected no anomalies with insufficient history, got %+v", anomalies)
 	}
 }
+
+func TestAnomalyServiceSameBucketRefreshPreservesFullDelta(t *testing.T) {
+	db := newAnomalyTestDB(t)
+	svc := service.NewAnomalyService(db)
+	base := time.Unix(1000, 0)
+	if err := db.Create(&model.AggregateCount{TenantID:"t1", EventName:"click", Count:10}).Error; err != nil { t.Fatal(err) }
+	for _, fixture := range []struct{ offset time.Duration; cumulative, want int64 }{
+		{0, 10, 10}, {0, 10, 10}, {0, 15, 15},
+		{5*time.Minute, 30, 15}, {5*time.Minute, 30, 15},
+		{5*time.Minute, 32, 17}, {10*time.Minute, 40, 8},
+	} {
+		if err := db.Model(&model.AggregateCount{}).Where("tenant_id = ? AND event_name = ?", "t1", "click").Update("count", fixture.cumulative).Error; err != nil { t.Fatal(err) }
+		bucket := base.Add(fixture.offset)
+		if err := svc.Sample(bucket); err != nil { t.Fatal(err) }
+		var sample service.MetricSample
+		if err := db.Where("tenant_id = ? AND event_name = ? AND bucket = ?", "t1", "click", bucket.Unix()).First(&sample).Error; err != nil { t.Fatal(err) }
+		if sample.Count != fixture.want || sample.Cumulative != fixture.cumulative {
+			t.Fatalf("bucket=%d cumulative=%d: sample=%+v want delta=%d", bucket.Unix(), fixture.cumulative, sample, fixture.want)
+		}
+	}
+	var count int64
+	if err := db.Model(&service.MetricSample{}).Count(&count).Error; err != nil || count != 3 { t.Fatalf("buckets=%d err=%v", count, err) }
+}
