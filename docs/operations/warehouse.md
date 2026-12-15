@@ -20,3 +20,16 @@ Each batch is one transaction. The stable identity is SHA-256 of the configured 
 
 Keep the endpoint spelling and retention policy stable for each source and tenant. Destination retention runs only when a job succeeds; configure separate cleanup and monitoring for disabled jobs. Existing rows missing from a subsequent source snapshot are not deleted automatically. Late arrivals need backfill; source erasure requires independent deletion of destination rows and backups. Never use an old export to recreate erased data. Secure raw identifiers and payloads, and apply your warehouse's access controls. This connector does not provide exactly-once transport, a production recovery guarantee, or built-in admin scheduling.
 
+## Explicit tenant erasure in the warehouse
+
+For an approved **whole-tenant** erasure, first stop and drain every export/backfill job for that source and tenant, erase the source data as appropriate, and verify the exact destination database, original source endpoint spelling and tenant ID. The separate purge mode irreversibly removes every row in that source/tenant scope, including rows outside the current retention window. It is not a single-user or date-range erasure tool.
+
+```bash
+python3 deploy/warehouse_export.py --endpoint https://eye.example --tenant example \
+  --host warehouse.example --database analytics --user loader \
+  --purge-tenant --confirm-endpoint https://eye.example --confirm-tenant example
+```
+
+Both confirmation values must match exactly; date, retention and row-limit flags are rejected in purge mode. Only the destination credential is needed; the Eye source API is not contacted. The operation uses the same source hash and advisory lock as delivery, deletes only the selected source and tenant, and checks for remaining rows before commit. PostgreSQL's `row_security=off` makes queries fail if RLS would restrict them; it does not bypass policies or grant privileges. Use a properly authorized destination operator and independently verify the result. If the bounded transaction cannot be confirmed, keep jobs stopped and investigate before retrying the same scope. A repeated successful purge is idempotent while writers remain stopped.
+
+This operation does not delete source records, local exports, other endpoint aliases, replicas outside normal replication, logs or backups. It does not install a tombstone: a restarted or in-flight export can recreate data. Do not resume a job for an erased tenant; reconcile all copies under the applicable erasure policy. Production erasure requires independent verification and operator approval.
