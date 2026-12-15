@@ -83,6 +83,75 @@ class WarehouseExportTests(unittest.TestCase):
             fetch.assert_called_once_with("https://eye.example","fixture","a","",START,END,10)
             deliver.assert_called_once()
 
+    def test_purge_requires_exact_scope_confirmation_before_delivery(self):
+        with patch.object(warehouse, "deliver") as deliver, patch.object(warehouse, "fetch_rows") as fetch:
+            for endpoint, tenant, confirmed_endpoint, confirmed_tenant in (
+                    ("https://eye.example", "a", None, "a"),
+                    ("https://eye.example", "a", "https://other.example", "a"),
+                    ("https://eye.example", "a", "https://eye.example", "b"),
+                    ("https://eye.example", " ", "https://eye.example", " "),
+                    ("http://eye.example", "a", "http://eye.example", "a")):
+                with self.subTest(endpoint=endpoint, tenant=tenant, confirmed_tenant=confirmed_tenant):
+                    with self.assertRaises(warehouse.ExportError):
+                        warehouse.run_purge(endpoint, tenant, confirmed_endpoint, confirmed_tenant, {})
+            deliver.assert_not_called()
+            fetch.assert_not_called()
+
+    def test_purge_wire_is_scoped_and_uses_same_lock_without_source_fetch(self):
+        import hashlib
+        endpoint = "https://eye.example/base/"
+        tenant = "a'; DROP TABLE events; --"
+        with patch.object(warehouse, "deliver") as deliver, patch.object(warehouse, "fetch_rows") as fetch:
+            warehouse.run_purge(endpoint, tenant, endpoint, tenant, {})
+            fetch.assert_not_called()
+            deliver.assert_called_once()
+            script, config = deliver.call_args.args
+        self.assertNotIn(tenant.encode(), script)
+        wire = script.split(b"COPY eye_wire FROM STDIN;\n", 1)[1].split(b"\n\\.\n", 1)[0]
+        self.assertEqual(json.loads(base64.b64decode(wire)),
+                         {"source": hashlib.sha256(endpoint.rstrip("/").encode()).hexdigest(), "tenant": tenant})
+        self.assertIn(b"pg_advisory_xact_lock", script)
+        self.assertIn(b"SET LOCAL row_security = off;", script)
+        self.assertIn(b"event.source_id=batch.data->>'source' AND event.tenant_id=batch.data->>'tenant'", script)
+        self.assertIn(b"IF EXISTS", script)
+        self.assertIn(b"COMMIT;", script)
+        self.assertNotIn(b"INSERT INTO eye_warehouse.events", script)
+
+    def test_cli_rejects_mixed_modes_and_requires_explicit_purge(self):
+        base = ["warehouse_export.py", "--endpoint", "https://eye.example", "--tenant", "a",
+                "--host", "db.example", "--database", "warehouse", "--user", "loader"]
+        confirmation = ["--confirm-endpoint", "https://eye.example", "--confirm-tenant", "a"]
+        for extra in (confirmation, ["--purge-tenant"], ["--purge-tenant", *confirmation, "--day", "2026-12-07"],
+                      ["--purge-tenant", *confirmation, "--limit", "1"],
+                      ["--purge-tenant", *confirmation, "--retention-days", "7"]):
+            with self.subTest(extra=extra), patch("sys.argv", base + extra), \
+                    patch.object(warehouse, "destination") as destination, \
+                    patch.object(warehouse, "deliver") as deliver, patch.object(warehouse, "fetch_rows") as fetch:
+                with self.assertRaises(SystemExit) as error:
+                    warehouse.main()
+                self.assertNotEqual(error.exception.code, 0)
+                destination.assert_not_called()
+                deliver.assert_not_called()
+                fetch.assert_not_called()
+
+    def test_cli_purge_and_export_default_paths_remain_separate(self):
+        base = ["warehouse_export.py", "--endpoint", "https://eye.example", "--tenant", "a",
+                "--host", "db.example", "--database", "warehouse", "--user", "loader"]
+        confirmation = ["--confirm-endpoint", "https://eye.example", "--confirm-tenant", "a"]
+        with patch("sys.argv", base + ["--purge-tenant", *confirmation]), \
+                patch.object(warehouse, "destination"), patch.object(warehouse, "run_purge") as purge, \
+                patch.object(warehouse, "run_export") as export:
+            warehouse.main()
+            purge.assert_called_once()
+            self.assertEqual(purge.call_args.args[:4], ("https://eye.example", "a", "https://eye.example", "a"))
+            export.assert_not_called()
+        with patch("sys.argv", base), patch.object(warehouse, "destination"), \
+                patch.object(warehouse, "run_purge") as purge, patch.object(warehouse, "run_export", return_value=0) as export:
+            warehouse.main()
+            purge.assert_not_called()
+            export.assert_called_once()
+            self.assertEqual(export.call_args.args[5:7], (7, 1000))
+
 @unittest.skipUnless(os.environ.get("EYE_TEST_WAREHOUSE")=="1","requires disposable PostgreSQL fixture")
 class WarehousePostgresIntegration(unittest.TestCase):
     def test_scoped_idempotent_upsert_and_atomic_rollback(self):
@@ -129,6 +198,37 @@ class WarehousePostgresIntegration(unittest.TestCase):
             finally:
                 inspect("DROP TRIGGER reject_delete ON eye_warehouse.events")
                 inspect("DROP FUNCTION eye_warehouse.reject_delete()")
+
+            # A trigger silently suppressing deletes must not report a successful purge.
+            inspect("CREATE FUNCTION eye_warehouse.suppress_delete() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END;'")
+            inspect("CREATE TRIGGER suppress_delete BEFORE DELETE ON eye_warehouse.events FOR EACH ROW EXECUTE FUNCTION eye_warehouse.suppress_delete()")
+            try:
+                with patch.object(warehouse.time, "sleep"), self.assertRaises(warehouse.ExportError):
+                    warehouse.run_purge("https://eye.example", "a", "https://eye.example", "a", config)
+                self.assertEqual(inspect("SELECT count(*) FROM eye_warehouse.events"), "3")
+            finally:
+                inspect("DROP TRIGGER suppress_delete ON eye_warehouse.events")
+                inspect("DROP FUNCTION eye_warehouse.suppress_delete()")
+
+            # A restricted role must fail closed instead of treating hidden rows as erased.
+            inspect("ALTER TABLE eye_warehouse.events ENABLE ROW LEVEL SECURITY")
+            inspect("CREATE POLICY purge_fixture ON eye_warehouse.events TO loader USING (tenant_id='a')")
+            try:
+                with patch.object(warehouse.time, "sleep"), self.assertRaises(warehouse.ExportError):
+                    warehouse.run_purge("https://eye.example", "a", "https://eye.example", "a", config)
+                self.assertEqual(inspect("SELECT count(*) FROM eye_warehouse.events"), "3")
+            finally:
+                inspect("DROP POLICY purge_fixture ON eye_warehouse.events")
+                inspect("ALTER TABLE eye_warehouse.events DISABLE ROW LEVEL SECURITY")
+
+            # Repeated purges remove both old and current rows in the exact scope.
+            publish("https://eye.example", "a", old_day, dict(row, EventID="old-target", ClientTS=old_ts), 30)
+            self.assertEqual(inspect("SELECT count(*) FROM eye_warehouse.events"), "4")
+            before = inspect("SELECT source_id || ':' || tenant_id || ':' || event_id FROM eye_warehouse.events WHERE event_id='old' ORDER BY 1")
+            for _ in range(2):
+                warehouse.run_purge("https://eye.example/", "a", "https://eye.example/", "a", config)
+                self.assertEqual(inspect("SELECT count(*) FROM eye_warehouse.events"), "2")
+                self.assertEqual(inspect("SELECT source_id || ':' || tenant_id || ':' || event_id FROM eye_warehouse.events ORDER BY 1"), before)
 
 if __name__=="__main__":
     unittest.main()
