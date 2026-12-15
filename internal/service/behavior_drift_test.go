@@ -48,3 +48,20 @@ func TestBehaviorDriftRejectsUnavailableOrInvalidEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestBehaviorProfileTagsCountsEachSegmentOnce(t *testing.T) {
+	tags, ok := behaviorProfileTags(`["buyer","buyer","returning"]`)
+	if !ok || len(tags) != 2 || !tags["buyer"] || !tags["returning"] {
+		t.Fatalf("unexpected tags: %v valid=%t", tags, ok)
+	}
+	for _, raw := range []string{"", "null", "[]"} {
+		if tags, ok := behaviorProfileTags(raw); !ok || len(tags) != 0 {
+			t.Fatalf("empty tags %q rejected: %v %t", raw, tags, ok)
+		}
+	}
+	for _, raw := range []string{"malformed", `{"buyer":true}`, `[""]`, `[null]`, `[1]`} {
+		if _, ok := behaviorProfileTags(raw); ok {
+			t.Fatalf("invalid tags %q accepted", raw)
+		}
+	}
+}
