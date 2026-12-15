@@ -93,7 +93,8 @@ describe("Combobox selection-only mode", () => {
     expect(screen.getByText("Company 124")).toBeInTheDocument();
     expect(screen.queryByText("Company 0")).not.toBeInTheDocument();
     await userEvent.click(screen.getByText("Company 124"));
-    expect(onChange).toHaveBeenCalledExactlyOnceWith("tenant-124");
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith("tenant-124");
   });
 
   it("renders all loaded options in a scrollable list and permits all-tenant selection", async () => {
@@ -104,7 +105,8 @@ describe("Combobox selection-only mode", () => {
     expect(screen.getAllByRole("option")).toHaveLength(126);
     expect(screen.getByText("Company 124")).toBeInTheDocument();
     await userEvent.click(screen.getByText("All tenants"));
-    expect(onChange).toHaveBeenCalledExactlyOnceWith("");
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith("");
   });
 
   it("preserves selection on no match, repeated input clicks and Escape", async () => {
@@ -130,7 +132,8 @@ describe("Combobox selection-only mode", () => {
     fireEvent.focus(input);
     fireEvent.keyDown(input, { key: "ArrowDown" });
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(onChange).toHaveBeenCalledExactlyOnceWith("tenant-0");
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith("tenant-0");
     rerender(<Combobox selectionOnly disabled value="" onChange={onChange} options={tenants} placeholder="Search tenants" />);
     expect(input).toBeDisabled();
   });
