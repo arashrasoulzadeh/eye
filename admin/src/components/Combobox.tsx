@@ -130,6 +130,7 @@ export function Combobox({
               <button
                 type="button"
                 role={selectionOnly ? "option" : undefined}
+                tabIndex={selectionOnly ? -1 : undefined}
                 id={selectionOnly ? listId + "-" + i : undefined}
                 aria-selected={selectionOnly ? o.value === value : undefined}
                 onMouseDown={(e) => e.preventDefault()}
