@@ -155,3 +155,28 @@ func TestRotateKeyDoesNotOverwriteTenantStateOrRecreateDeletedTenant(t *testing.
 		})
 	}
 }
+
+func TestTenantPaginationStableForEqualNamesAndCreationTimes(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil { t.Fatal(err) }
+	repo := repository.New(db)
+	repo.Migrate()
+	admin := &service.AdminService{Repo: repo, Salt: "fixture"}
+	// Insert equal sort keys in reverse ID order to require a unique tie breaker.
+	for _, id := range []string{"tenant-d", "tenant-c", "tenant-b", "tenant-a"} {
+		row := model.Tenant{ID: id, Name: "Same name", APIKey: id, CreatedAt: time.Unix(100, 0).UTC()}
+		if err := db.Create(&row).Error; err != nil { t.Fatal(err) }
+	}
+	for _, sort := range []string{"name", "created"} {
+		for _, direction := range []string{"asc", "desc"} {
+			for offset := 0; offset < 4; offset += 2 {
+				rows, err := admin.ListTenantsQuery("", sort, direction, 2, offset)
+				if err != nil { t.Fatal(err) }
+				want := []string{"tenant-a", "tenant-b", "tenant-c", "tenant-d"}[offset:offset+2]
+				if len(rows) != len(want) || rows[0].ID != want[0] || rows[1].ID != want[1] {
+					t.Fatalf("sort=%s direction=%s offset=%d: unexpected page %+v", sort, direction, offset, rows)
+				}
+			}
+		}
+	}
+}
