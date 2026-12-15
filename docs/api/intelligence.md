@@ -30,3 +30,7 @@ Use `/intelligence/users` with admin authentication and the action query paramet
 | `refresh` | POST | Returns refreshed count |
 
 Without action, the handler lists users with limit. Run model-changing actions only with appropriate authorization.
+
+## Statistical anomaly evidence
+
+Admin-authenticated `GET /anomalies` and its existing `page=true` response retain the prior anomaly fields and add an optional `evidence` object for each flagged tenant/event pair. It contains `latest: {bucket, count}`, `baseline: [{bucket, count}, ...]` (oldest first), `threshold` and `direction` (`increase` or `decrease`). Bucket values are aggregate snapshot Unix seconds. The baseline is the exact rolling window used for the finding (five prior samples by default); per-pair reads are limited to that window plus the latest sample. The existing z-score detector is unchanged: positive deviations above threshold, or any change against a flat baseline. The evidence is not a causal explanation, confidence probability, real-time event series or global time-range query.
