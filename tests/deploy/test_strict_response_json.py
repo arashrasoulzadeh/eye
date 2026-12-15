@@ -52,6 +52,37 @@ class StrictResponseJSONTest(unittest.TestCase):
                 report.fetch_metric("https://eye.example/metric", "fixture", DEF)
             opener.return_value.open.assert_called_once()
 
+    def test_event_export_rejects_duplicate_response_headers(self):
+        start, _ = export.day_bounds(DAY)
+        body = json.dumps([{"EventID": "e1", "TenantID": "tenant-a", "ClientTS": start}]).encode()
+        for name, value in (("x-eye-export-complete", "false"),
+                            ("X-Eye-Export-Complete", "true"),
+                            ("Content-Type", "text/plain"),
+                            ("content-type", "application/json")):
+            with self.subTest(name=name, value=value), tempfile.TemporaryDirectory() as tmp:
+                response = self.response(body)
+                response.headers[name] = value
+                with patch.object(export.urllib.request, "build_opener") as opener:
+                    opener.return_value.open.return_value = response
+                    with self.assertRaisesRegex(export.ExportError, "complete export"):
+                        export.run_export("https://eye.example", "fixture", "tenant-a", "",
+                                          DAY, TODAY, Path(tmp), "json", 1, 7)
+                    opener.return_value.open.assert_called_once()
+                self.assertEqual(list(Path(tmp).glob("*.json")), [])
+
+    def test_metric_report_rejects_duplicate_content_type(self):
+        for value in ("text/plain", "application/json"):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as tmp:
+                response = self.response(b'{"left":2,"right":5,"value":40}')
+                response.headers["content-type"] = value
+                with patch.object(report.urllib.request, "build_opener") as opener:
+                    opener.return_value.open.return_value = response
+                    with self.assertRaisesRegex(report.ExportError, "unexpected report response"):
+                        report.run_report("https://eye.example", "fixture", "tenant-a", DEF,
+                                          DAY, TODAY, Path(tmp), "json", 7)
+                    opener.return_value.open.assert_called_once()
+                self.assertEqual(list(Path(tmp).glob("*.json")), [])
+
     def test_valid_json_preserves_unicode_and_exact_integer(self):
         start, end = export.day_bounds(DAY)
         row = {"EventID": "e1", "TenantID": "tenant-a", "ClientTS": start,

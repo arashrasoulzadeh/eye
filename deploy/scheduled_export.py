@@ -129,6 +129,13 @@ def read_bounded_response(response, limit):
     return data
 
 
+def is_json_response(response):
+    # Content-Type and completeness are singleton fields, not lists.
+    return (response.status == 200
+            and len(response.headers.get_all("Content-Type", [])) == 1
+            and response.headers.get_content_type() == "application/json")
+
+
 def strict_response_json(raw):
     """Reject ambiguous object members and numbers that cannot remain finite."""
     def unique_object(pairs):
@@ -161,8 +168,8 @@ def fetch_rows(endpoint, key, tenant, event, start, end, limit):
         try:
             request = urllib.request.Request(url, headers={"x-admin-key": key, "Accept": "application/json"})
             with opener.open(request, timeout=20) as response:
-                if (response.status != 200 or response.headers.get("X-Eye-Export-Complete") != "true"
-                        or response.headers.get_content_type() != "application/json"):
+                if (not is_json_response(response)
+                        or response.headers.get_all("X-Eye-Export-Complete", []) != ["true"]):
                     raise ExportError("server did not confirm a complete export")
                 data = read_bounded_response(response, MAX_BYTES)
                 try:
