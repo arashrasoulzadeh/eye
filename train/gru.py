@@ -7,6 +7,7 @@ EMBEDDING = 64
 HIDDEN = 64
 LAYERS = 3
 MAX_EXAMPLES = 50000
+MIN_TARGET_ROWS = 20
 
 
 def encode(vocab, events, gaps):
@@ -16,12 +17,15 @@ def encode(vocab, events, gaps):
             for i, event in enumerate(events)]
 
 
-def examples(rows, vocab, limit=MAX_EXAMPLES):
+def examples(rows, vocab, limit=MAX_EXAMPLES, *, target_metadata=None):
+    """Optionally collect target names and row indices in the same reservoir."""
     ids = {event: i for i, event in enumerate(vocab)}
     x, y = [], []
     rng = random.Random(42)
     seen = 0
-    for sequence, _, _, _, gaps in rows:
+    if target_metadata is not None:
+        target_metadata.clear()
+    for row_index, (sequence, _, _, _, gaps) in enumerate(rows):
         tokens = encode(vocab, sequence, gaps)
         for i in range(1, len(tokens)):
             seen += 1
@@ -33,8 +37,12 @@ def examples(rows, vocab, limit=MAX_EXAMPLES):
             if index == len(x):
                 x.append(context)
                 y.append(target)
+                if target_metadata is not None:
+                    target_metadata.append((sequence[i], row_index))
             else:
                 x[index], y[index] = context, target
+                if target_metadata is not None:
+                    target_metadata[index] = (sequence[i], row_index)
     return x, y
 
 
@@ -183,20 +191,21 @@ def predict(model, vocab, events, gaps):
         return model(torch.tensor([tokens]), torch.tensor([len(tokens)])).softmax(-1)[0].tolist()
 
 
-def evaluate_gru_metrics(artifact, rows):
+def evaluate_gru_metrics(artifact, rows, *, target_diagnostics=False):
     """Report quality over the same bounded deterministic holdout sample.
 
     Unknown targets are misses for top-k and calibration, but excluded from
     the conditional negative log likelihood because the model cannot emit them.
     """
     model = load_model(artifact)
-    x, y = examples(rows, artifact["vocab"])
+    metadata = [] if target_diagnostics else None
+    x, y = examples(rows, artifact["vocab"], target_metadata=metadata)
     if not x:
         raise ValueError("Holdout needs event transitions")
-    return _evaluate_model_metrics(model, x, y)
+    return _evaluate_model_metrics(model, x, y, target_metadata=metadata)
 
 
-def _evaluate_model_metrics(model, x, y):
+def _evaluate_model_metrics(model, x, y, *, target_metadata=None):
     import torch
     model.eval()
     hits = top3_hits = known = 0
@@ -204,6 +213,8 @@ def _evaluate_model_metrics(model, x, y):
     bin_counts = [0] * 10
     bin_confidence = [0.0] * 10
     bin_hits = [0] * 10
+    target_groups = {}
+    offset = 0
     with torch.no_grad():
         for tokens, lengths, targets in batches(x, y, list(range(len(x)))):
             logits = model(tokens, lengths)
@@ -213,7 +224,8 @@ def _evaluate_model_metrics(model, x, y):
             hits += correct.sum().item()
             # Stable tie ordering agrees with argmax and the Go vocabulary order.
             top = logits.argsort(dim=-1, descending=True, stable=True)[:, :min(3, logits.shape[-1])]
-            top3_hits += (top == targets[:, None]).any(-1).sum().item()
+            top3_correct = (top == targets[:, None]).any(-1)
+            top3_hits += top3_correct.sum().item()
             mask = targets >= 0
             known += mask.sum().item()
             nll -= log_probs[mask, targets[mask]].sum().item()
@@ -223,8 +235,20 @@ def _evaluate_model_metrics(model, x, y):
                 bin_confidence[bucket] += probability
                 bin_hits[bucket] += int(hit)
                 confidence_sum += probability
+            if target_metadata is not None:
+                for (event, row), is_known, hit, top3_hit in zip(
+                        target_metadata[offset:offset+len(targets)], mask.tolist(),
+                        correct.tolist(), top3_correct.tolist()):
+                    group = target_groups.setdefault(event, {"transitions": 0, "input_rows": set(),
+                                                             "known_targets": 0, "top1_hits": 0, "top3_hits": 0})
+                    group["transitions"] += 1
+                    group["input_rows"].add(row)
+                    group["known_targets"] += int(is_known)
+                    group["top1_hits"] += int(hit)
+                    group["top3_hits"] += int(top3_hit)
+                offset += len(targets)
     count = len(x)
-    return {
+    metrics = {
         "held_out_transitions": count,
         "known_target_transitions": known,
         "next_event_accuracy": hits / count,
@@ -234,6 +258,14 @@ def _evaluate_model_metrics(model, x, y):
         "mean_next_event_confidence": confidence_sum / count,
         "next_event_ece": sum(abs(c-h) for c, h in zip(bin_confidence, bin_hits)) / count,
     }
+    if target_metadata is not None:
+        # Suppress groups supported by too few input rows; repeated transitions
+        # in one session row cannot satisfy the threshold by themselves.
+        metrics["target_metrics"] = {
+            event: {**group, "input_rows": len(group["input_rows"])}
+            for event, group in target_groups.items() if len(group["input_rows"]) >= MIN_TARGET_ROWS
+        }
+    return metrics
 
 
 def evaluate_gru(artifact, rows):

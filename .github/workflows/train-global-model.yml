@@ -12,6 +12,10 @@ on:
         description: GRU training epochs (1–100)
         type: number
         default: 30
+      target_diagnostics:
+        description: Log per-target aggregates (only after approving training data for workflow-log visibility)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -56,6 +60,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EPOCHS: ${{ inputs.epochs || 30 }}
+          TARGET_DIAGNOSTICS: ${{ inputs.target_diagnostics || false }}
         run: |
           version="eye-model-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           previous=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
@@ -65,8 +70,12 @@ jobs:
             gh release download "${previous%%$'\n'*}" -p eye-global-model.json -O previous.json
             previous_args=(--previous previous.json)
           fi
+          diagnostic_args=()
+          if [[ "$TARGET_DIAGNOSTICS" == true ]]; then
+            diagnostic_args=(--target-diagnostics)
+          fi
           rm -f eye-global-model.json
-          python train/train.py --version "$version" "${previous_args[@]}" --epochs "$EPOCHS"
+          python train/train.py --version "$version" "${previous_args[@]}" "${diagnostic_args[@]}" --epochs "$EPOCHS"
           if [[ -f eye-global-model.json ]]; then
             gh release create "$version" eye-global-model.json --target "$GITHUB_SHA" \
               --title "Eye Intelligence $version" --notes "GRU weights, evaluation and schema are included in the model bundle." --latest=false
