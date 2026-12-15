@@ -26,6 +26,8 @@ jobs:
           done
       - name: Validate installation entrypoint
         run: python -m unittest discover -s tests/deploy -p test_install_entrypoint.py -v
+      - name: Validate deployment image revisions
+        run: python -m unittest discover -s tests/deploy -p test_deploy_image_revisions.py -v
       - name: Validate observability manifests
         run: |
           set -euo pipefail
