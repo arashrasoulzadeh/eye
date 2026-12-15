@@ -47,7 +47,7 @@ export function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
   const [moreOpen, setMoreOpen] = useState(false);
-  const { tenants, tenantId, setTenantId, loading } = useTenant();
+  const { tenants, tenantId, setTenantId, loading, error, refreshTenants } = useTenant();
   const { language } = useLanguage();
   const primary = NAV.slice(0, 12);
   const secondary = NAV.slice(12);
@@ -75,7 +75,16 @@ export function Sidebar() {
       </div>
       <div className="px-3 pb-4">
         <label className="mb-1 block px-2 text-[10px] font-medium uppercase tracking-wide text-fg-muted">{translate("Tenant scope", language)}</label>
-        <Combobox value={tenantId} onChange={setTenantId} options={[{ value: "", label: "All tenants" }, ...tenants.map((item) => ({ value: item.ID, label: item.Name }))]} placeholder={loading ? "Loading tenants…" : "All tenants"} maxVisible={6} />
+        <Combobox selectionOnly disabled={loading || error} ariaLabel={translate("Tenant scope", language)}
+          value={tenantId} onChange={setTenantId}
+          options={[{ value: "", label: translate("All tenants", language) }, ...tenants.map((item) => ({ value: item.ID, label: item.Name }))]}
+          placeholder={translate(loading ? "Loading tenants…" : "Search tenants", language)}
+          emptyMessage={translate("No results", language)} />
+        {loading && <p role="status" className="mt-1 px-2 text-xs text-fg-muted">{translate("Loading tenants…", language)}</p>}
+        {error && <div role="alert" className="mt-1 px-2 text-xs text-fg-muted">
+          {translate("Could not load tenants", language)}{" "}
+          <button type="button" onClick={refreshTenants} className="text-accent underline">{translate("Retry loading tenants", language)}</button>
+        </div>}
         <label className="mb-1 mt-3 block px-2 text-[10px] font-medium uppercase tracking-wide text-fg-muted">{translate("Global time", language)}</label>
         <TimeRangeSelector />
       </div>
