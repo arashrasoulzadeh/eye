@@ -8,7 +8,7 @@ import { useTenant } from "@/components/TenantContext";
 import { useTimeRange } from "@/components/TimeRangeContext";
 import { useLanguage, translate } from "@/components/LanguageContext";
 
-type Answer = { tenant_id: string; from_ts: number; to_ts: number; kind: "events" | "sessions"; event: string; count: number };
+import { validateAskAnswer, type AskAnswer } from "@/lib/ask-analytics";
 
 export default function AskAnalyticsPage() {
   const { tenantId, loading } = useTenant();
@@ -29,7 +29,7 @@ function QuestionEditor({tenant,from,to}:{tenant:string;from:number;to:number}) 
   const t = (key:string)=>translate(key,language);
   const [question,setQuestion]=useState("");
   const [busy,setBusy]=useState(false);
-  const [answer,setAnswer]=useState<Answer>();
+  const [answer,setAnswer]=useState<AskAnswer>();
   const [error,setError]=useState("");
   const valid=from>=0 && to>=from && to-from<=31*86400000;
   async function ask() {
@@ -37,7 +37,9 @@ function QuestionEditor({tenant,from,to}:{tenant:string;from:number;to:number}) 
     try {
       const response=await fetch("/api/proxy/analytics/ask",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tenant_id:tenant,from_ts:from,to_ts:to,question})});
       if(!response.ok){setError(response.status===400?"Unsupported question. Use one of the examples.":"Analytics answer unavailable.");return;}
-      setAnswer(await response.json() as Answer);
+      const result = validateAskAnswer(await response.json(), {tenant,from,to,question});
+      if (!result) {setError("Analytics answer unavailable.");return;}
+      setAnswer(result);
     } catch {setError("Analytics answer unavailable.");}
     finally {setBusy(false);}
   }
