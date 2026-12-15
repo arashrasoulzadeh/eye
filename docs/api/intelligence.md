@@ -2,6 +2,12 @@
 
 Use `/intelligence/users` with admin authentication and the action query parameter. Except for the first four actions, tenant_id is required. Methods below are intended usage; some handler branches do not enforce the method.
 
+## Behavior model evaluation and promotion
+
+Behavior drift compares per-profile segment prevalence in the model's training baseline with the current matching population: all profiles for the global model, only the selected tenant for a tenant model. Repeated tags count once per profile. Include both new and disappeared segments; sum the absolute differences in prevalence and cap at one. Overlapping segments are allowed, so this is not a probability or a significance test. Existing warning (0.15) and drifted (0.3) thresholds are unchanged.
+
+If either population is empty, the baseline is missing/invalid, or current tags are malformed, the evaluation records `Status: insufficient_data`. The JSON-encoded `Details` contains `drift_method: segment_prevalence_l1_capped`, `drift_available` and `current_profiles`. When unavailable, the stored numeric drift score is a placeholder, not a measured zero; the Prometheus drift series is removed and health is zero. Before promoting a behavior model, run a new evaluation under this method. Older evaluation records without its evidence marker and unavailable or drifted evaluations cannot authorize promotion. Existing promoted models are not automatically rolled back. This corrects behavior monitoring; it is not a new held-out predictor or a transactional snapshot of a concurrently changing population.
+
 | Action | HTTP | Contract |
 |---|---|---|
 | `model-status` | GET | Installed and latest release |
