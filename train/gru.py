@@ -17,11 +17,11 @@ def encode(vocab, events, gaps):
             for i, event in enumerate(events)]
 
 
-def examples(rows, vocab, limit=MAX_EXAMPLES, *, target_metadata=None):
+def examples(rows, vocab, limit=MAX_EXAMPLES, *, target_metadata=None, sample_seed=42):
     """Optionally collect target names and row indices in the same reservoir."""
     ids = {event: i for i, event in enumerate(vocab)}
     x, y = [], []
-    rng = random.Random(42)
+    rng = random.Random(sample_seed)
     seen = 0
     if target_metadata is not None:
         target_metadata.clear()
@@ -126,13 +126,22 @@ def _fit_gru(rows, epochs, seed, *, validation=None, fixed_epochs=False):
     vocab = _vocabulary(rows)
     if len(vocab) < 2:
         raise ValueError("GRU training needs at least two vocabulary events")
-    x, y = examples(rows, vocab)
+    x, y = examples(rows, vocab, limit=MAX_EXAMPLES)
     if not x:
         raise ValueError("GRU training needs event transitions")
     model = make_model(vocab)
     optimizer = torch.optim.AdamW(model.parameters(), lr=.001)
     best, patience, weights, selected_epochs = None, 0, None, 0
+    # When independent validation chooses the epoch budget (or that budget
+    # is being refit), expose the model to a fresh bounded reservoir each epoch.
+    # The loss-only fallback deliberately keeps a fixed sample so its
+    # training-loss checkpoint scores remain comparable. Evaluation retains
+    # the original sample seed and never sees these training reservoirs.
+    refresh_samples = ((validation is not None or fixed_epochs)
+                       and sum(max(0, len(row[0]) - 1) for row in rows) > MAX_EXAMPLES)
     for epoch in range(epochs):
+        if epoch and refresh_samples:
+            x, y = examples(rows, vocab, limit=MAX_EXAMPLES, sample_seed=42 + epoch)
         model.train()
         total = 0.
         for tokens, lengths, targets in batches(x, y, torch.randperm(len(x)).tolist()):
