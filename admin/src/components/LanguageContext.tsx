@@ -478,6 +478,10 @@ const TRANSLATIONS: Record<string, string> = {
   "Check SDK delivery, collector health and disabled instrumentation.": "ارسال SDK، سلامت گردآورنده و ابزارگذاری غیرفعال را بررسی کنید.",
   "Suggested checks are hypotheses, not confirmed causes or confidence probabilities.": "بررسی‌های پیشنهادی فرضیه‌اند، نه علت‌های تأییدشده یا احتمال اطمینان.",
   "Anomalies use a rolling z-score. Filter and sort requests are sent to the API. Investigation evidence shows sampled counts, not a confirmed root cause.": "ناهنجاری‌ها از امتیاز Z متحرک استفاده می‌کنند. درخواست‌های فیلتر و مرتب‌سازی به API ارسال می‌شوند. شواهد بررسی شمار نمونه‌ها را نشان می‌دهد، نه علت ریشه‌ای تأییدشده.",
+  "How many identified users had \"view\"?": "چند کاربر دارای شناسه رویداد \"view\" داشتند؟",
+  "Distinct identified users": "کاربران دارای شناسهٔ متمایز",
+  "Counts include retained, nonaggregated events only.": "فقط رویدادهای نگه‌داری‌شده و غیرتجمیعی شمارش می‌شوند.",
+  "User counts exclude empty user IDs and do not estimate distinct people.": "شمارش کاربران شناسه‌های خالی را حذف می‌کند و تعداد افراد متمایز را برآورد نمی‌کند.",
 };
 function initialLanguage(): Language {
   if (typeof window === "undefined") return "en";

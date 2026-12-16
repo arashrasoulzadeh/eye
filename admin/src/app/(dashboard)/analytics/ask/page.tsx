@@ -48,7 +48,7 @@ function QuestionEditor({tenant,from,to}:{tenant:string;from:number;to:number}) 
     <div className="space-y-3 p-4 text-sm">
       <p>{t("Supported question examples")}</p>
       <div className="flex flex-wrap gap-2">
-        {['How many events named "view"?','How many sessions had "view"?'].map(example=><Button key={example} type="button" variant="secondary" disabled={busy} onClick={()=>{setQuestion(t(example));setAnswer(undefined);setError("");}}>{t(example)}</Button>)}
+        {['How many events named "view"?','How many sessions had "view"?','How many identified users had "view"?'].map(example=><Button key={example} type="button" variant="secondary" disabled={busy} onClick={()=>{setQuestion(t(example));setAnswer(undefined);setError("");}}>{t(example)}</Button>)}
       </div>
       <form className="space-y-3" onSubmit={e=>{e.preventDefault();void ask();}}>
         <label className="block space-y-1">
@@ -61,10 +61,11 @@ function QuestionEditor({tenant,from,to}:{tenant:string;from:number;to:number}) 
       {error&&<p role="alert">{t(error)}</p>}
       {answer&&<div role="status" className="space-y-2 rounded border border-border p-3">
         <p className="text-xl font-semibold">{answer.count.toLocaleString(language)}</p>
-        <p>{t(answer.kind==="sessions"?"Distinct sessions":"Event count")} · <bdi>{answer.event}</bdi></p>
+        <p>{t(answer.kind==="users"?"Distinct identified users":answer.kind==="sessions"?"Distinct sessions":"Event count")} · <bdi>{answer.event}</bdi></p>
         <p>{t("Tenant ID")} · <bdi>{answer.tenant_id}</bdi></p>
         <p><bdi>{new Date(answer.from_ts).toLocaleString(language)}</bdi> – <bdi>{new Date(answer.to_ts).toLocaleString(language)}</bdi></p>
-        <p className="text-fg-muted">{t("Counts include retained, nonaggregated events only. Session counts exclude empty session IDs.")}</p>
+        <p className="text-fg-muted">{t(answer.kind==="users"?"Counts include retained, nonaggregated events only.":"Counts include retained, nonaggregated events only. Session counts exclude empty session IDs.")}</p>
+        {answer.kind==="users"&&<p className="text-fg-muted">{t("User counts exclude empty user IDs and do not estimate distinct people.")}</p>}
       </div>}
     </div>
   </Card>;

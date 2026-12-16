@@ -33,8 +33,10 @@ func parseNaturalQuestion(question string) (kind, event string, err error) {
 	for _, pattern := range []struct{ prefix, suffix, kind string }{
 		{`How many events named "`, `"?`, "events"},
 		{`How many sessions had "`, `"?`, "sessions"},
+		{`How many identified users had "`, `"?`, "users"},
 		{`چند رویداد با نام "`, `"؟`, "events"},
 		{`چند نشست دارای "`, `" بود؟`, "sessions"},
+		{`چند کاربر دارای شناسه رویداد "`, `" داشتند؟`, "users"},
 	} {
 		if !strings.HasPrefix(question,pattern.prefix) || !strings.HasSuffix(question,pattern.suffix) {continue}
 		value:=strings.TrimSuffix(strings.TrimPrefix(question,pattern.prefix),pattern.suffix)
@@ -55,6 +57,7 @@ func (a *AnalyticsService) AskNaturalAnalytics(ctx context.Context, req NaturalA
 	err=a.scopedAnalyticsRead(ctx,req.TenantID,func(db *gorm.DB)error{
 		q:=db.Model(&model.Event{}).Where("tenant_id = ? AND client_ts >= ? AND client_ts <= ? AND is_aggregated = ? AND event_name = ?",req.TenantID,req.FromTS,req.ToTS,false,event)
 		if kind=="sessions" {q=q.Where("session_id <> ?","").Distinct("session_id")}
+		if kind=="users" {q=q.Where("user_id <> ?","").Distinct("user_id")}
 		return q.Count(&result.Count).Error
 	})
 	if err!=nil {return NaturalAnalyticsResult{},err}

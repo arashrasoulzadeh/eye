@@ -2,7 +2,7 @@ export type AskAnswer = {
   tenant_id: string;
   from_ts: number;
   to_ts: number;
-  kind: "events" | "sessions";
+  kind: "events" | "sessions" | "users";
   event: string;
   count: number;
 };
@@ -16,14 +16,16 @@ export function validateAskAnswer(value: unknown, request: AskRequest): AskAnswe
   const result = value as Record<string, unknown>;
   const { tenant_id, from_ts, to_ts, kind, event, count } = result;
   if (tenant_id !== request.tenant || from_ts !== request.from || to_ts !== request.to ||
-      (kind !== "events" && kind !== "sessions") || typeof event !== "string" ||
+      (kind !== "events" && kind !== "sessions" && kind !== "users") || typeof event !== "string" ||
       !/[^\p{White_Space}]/u.test(event) || /["\r\n\x00]/.test(event) ||
       typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) return null;
   // Match Go strings.TrimSpace rather than JavaScript's BOM-trimming semantics.
   const question = request.question.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
   const expected = kind === "events"
     ? [`How many events named "${event}"?`, `چند رویداد با نام "${event}"؟`]
-    : [`How many sessions had "${event}"?`, `چند نشست دارای "${event}" بود؟`];
+    : kind === "sessions"
+      ? [`How many sessions had "${event}"?`, `چند نشست دارای "${event}" بود؟`]
+      : [`How many identified users had "${event}"?`, `چند کاربر دارای شناسه رویداد "${event}" داشتند؟`];
   if (!expected.includes(question)) return null;
   return { tenant_id: request.tenant, from_ts: request.from, to_ts: request.to, kind, event, count };
 }
