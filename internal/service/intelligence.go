@@ -286,70 +286,164 @@ func (s *UserIntelligenceService) Evaluations(tenantID, label string, limit int)
 	return evaluations, query.Find(&evaluations).Error
 }
 
-func (s *UserIntelligenceService) PromoteLatest(tenantID, label string, now time.Time) (model.IntelligenceModel, error) {
-	var candidate model.IntelligenceModel
-	if err := s.DB.Where("tenant_id = ? AND label = ?", tenantID, label).Order("version desc").First(&candidate).Error; err != nil {
-		return candidate, err
-	}
-	var evaluation model.IntelligenceEvaluation
-	if err := s.DB.Where("tenant_id = ? AND label = ? AND model_version = ?", tenantID, label, candidate.Version).Order("created_at desc").First(&evaluation).Error; err != nil {
-		return candidate, fmt.Errorf("model must be evaluated before promotion: %w", err)
-	}
-	if evaluation.Status == "drifted" {
-		return candidate, fmt.Errorf("model has drift score %.3f and cannot be promoted", evaluation.DriftScore)
-	}
-	if label == "behavior" {
-		var details struct {
-			Method string `json:"drift_method"`
-			Available bool `json:"drift_available"`
-		}
-		if (evaluation.Status != "healthy" && evaluation.Status != "warning") ||
-			json.Unmarshal([]byte(evaluation.Details), &details) != nil ||
-			details.Method != behaviorDriftMethod || !details.Available {
-			return candidate, fmt.Errorf("behavior model requires a current evaluation with sufficient drift evidence before promotion")
-		}
-	}
+// modelLifecycleScope locks existing model rows in a consistent order on
+// PostgreSQL. SQLite serializes writes; any conflicting transaction must fail
+// without leaving partially applied scores or partially changed statuses.
+// This does not lock future inserts or serialize external artifact application.
+func modelLifecycleScope(tx *gorm.DB, tenantID, label string) ([]model.IntelligenceModel, error) {
+	var models []model.IntelligenceModel
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("tenant_id = ? AND label = ?", tenantID, label).
+		Order("version desc, id asc").Find(&models).Error
+	return models, err
+}
+
+func activeLifecycleModel(models []model.IntelligenceModel) (model.IntelligenceModel, error) {
 	var active model.IntelligenceModel
-	if err := s.DB.Where("tenant_id = ? AND label = ? AND status = ?", tenantID, label, "promoted").First(&active).Error; err == nil && active.ID != candidate.ID {
-		_ = s.DB.Model(&active).Updates(map[string]any{"status": "rolled_back"})
-		candidate.ParentID = active.ID
-	}
-	candidate.Status = "promoted"
-	candidate.PromotedAt = &now
-	if err := s.DB.Model(&candidate).Updates(map[string]any{"status": candidate.Status, "promoted_at": candidate.PromotedAt, "parent_id": candidate.ParentID}).Error; err != nil {
-		return candidate, err
-	}
-	if label == "behavior" {
-		if err := s.ApplyBehaviorLayers(tenantID); err != nil {
-			return candidate, err
+	for _, m := range models {
+		if m.Status != "promoted" {
+			continue
 		}
-	} else if err := s.ApplyModel(candidate); err != nil {
-		return candidate, err
+		if active.ID != "" {
+			return model.IntelligenceModel{}, fmt.Errorf("multiple promoted models in scope")
+		}
+		active = m
 	}
-	return candidate, nil
+	return active, nil
+}
+
+func updateLifecycleModel(tx *gorm.DB, m model.IntelligenceModel, updates map[string]any) error {
+	result := tx.Model(&model.IntelligenceModel{}).
+		Where("id = ? AND tenant_id = ? AND label = ? AND status = ?", m.ID, m.TenantID, m.Label, m.Status).
+		Updates(updates)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return fmt.Errorf("model lifecycle state changed")
+	}
+	return nil
+}
+
+func (s *UserIntelligenceService) PromoteLatest(tenantID, label string, now time.Time) (model.IntelligenceModel, error) {
+	var promoted model.IntelligenceModel
+	err := s.DB.Transaction(func(tx *gorm.DB) error {
+		models, err := modelLifecycleScope(tx, tenantID, label)
+		if err != nil {
+			return err
+		}
+		if len(models) == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		candidate := models[0]
+		var evaluation model.IntelligenceEvaluation
+		if err := tx.Where("tenant_id = ? AND label = ? AND model_version = ?", tenantID, label, candidate.Version).
+			Order("created_at desc, id desc").First(&evaluation).Error; err != nil {
+			return fmt.Errorf("model must be evaluated before promotion: %w", err)
+		}
+		if evaluation.Status == "drifted" {
+			return fmt.Errorf("model has drift score %.3f and cannot be promoted", evaluation.DriftScore)
+		}
+		if label == "behavior" {
+			var details struct {
+				Method    string `json:"drift_method"`
+				Available bool   `json:"drift_available"`
+			}
+			if (evaluation.Status != "healthy" && evaluation.Status != "warning") ||
+				json.Unmarshal([]byte(evaluation.Details), &details) != nil ||
+				details.Method != behaviorDriftMethod || !details.Available {
+				return fmt.Errorf("behavior model requires a current evaluation with sufficient drift evidence before promotion")
+			}
+		}
+		active, err := activeLifecycleModel(models)
+		if err != nil {
+			return err
+		}
+		if active.ID == candidate.ID {
+			promoted = active
+			return nil
+		}
+		if candidate.Status != "candidate" && candidate.Status != "rolled_back" {
+			return fmt.Errorf("invalid candidate lifecycle status")
+		}
+		parentID := ""
+		if active.ID != "" {
+			if err := updateLifecycleModel(tx, active, map[string]any{"status": "rolled_back"}); err != nil {
+				return err
+			}
+			parentID = active.ID
+		}
+		if err := updateLifecycleModel(tx, candidate, map[string]any{"status": "promoted", "promoted_at": now, "parent_id": parentID}); err != nil {
+			return err
+		}
+		candidate.Status, candidate.PromotedAt, candidate.ParentID = "promoted", &now, parentID
+		scorer := &UserIntelligenceService{DB: tx}
+		if label == "behavior" {
+			if err := scorer.ApplyBehaviorLayers(tenantID); err != nil {
+				return err
+			}
+		} else if err := scorer.ApplyModel(candidate); err != nil {
+			return err
+		}
+		promoted = candidate
+		return nil
+	})
+	if err != nil {
+		return model.IntelligenceModel{}, err
+	}
+	return promoted, nil
 }
 
 func (s *UserIntelligenceService) Rollback(tenantID, label string) (model.IntelligenceModel, error) {
-	var active model.IntelligenceModel
-	if err := s.DB.Where("tenant_id = ? AND label = ? AND status = ?", tenantID, label, "promoted").First(&active).Error; err != nil {
-		return active, err
-	}
-	if active.ParentID == "" {
-		return active, fmt.Errorf("no previous promoted model is available")
-	}
-	var previous model.IntelligenceModel
-	if err := s.DB.Where("id = ?", active.ParentID).First(&previous).Error; err != nil {
-		return active, err
-	}
-	if err := s.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&active).Update("status", "rolled_back").Error; err != nil {
+	var restored model.IntelligenceModel
+	err := s.DB.Transaction(func(tx *gorm.DB) error {
+		models, err := modelLifecycleScope(tx, tenantID, label)
+		if err != nil {
 			return err
 		}
-		return tx.Model(&previous).Updates(map[string]any{"status": "promoted", "promoted_at": time.Now()}).Error
-	}); err != nil {
-		return active, err
+		active, err := activeLifecycleModel(models)
+		if err != nil {
+			return err
+		}
+		if active.ID == "" {
+			return gorm.ErrRecordNotFound
+		}
+		if active.ParentID == "" || active.ParentID == active.ID {
+			return fmt.Errorf("no previous promoted model is available")
+		}
+		var previous model.IntelligenceModel
+		for _, m := range models {
+			if m.ID == active.ParentID && m.Status == "rolled_back" && m.Version < active.Version {
+				previous = m
+				break
+			}
+		}
+		if previous.ID == "" {
+			return fmt.Errorf("previous model is not a rolled-back version in this scope")
+		}
+		now := time.Now()
+		if err := updateLifecycleModel(tx, active, map[string]any{"status": "rolled_back"}); err != nil {
+			return err
+		}
+		if err := updateLifecycleModel(tx, previous, map[string]any{"status": "promoted", "promoted_at": now}); err != nil {
+			return err
+		}
+		previous.Status, previous.PromotedAt = "promoted", &now
+		// Behavior layers have cumulative effects and cannot be inverted by
+		// simply reapplying a previous layer. Leave their existing metadata
+		// rollback semantics intact; supervised scores can be recomputed.
+		if label != "behavior" {
+			if err := (&UserIntelligenceService{DB: tx}).ApplyModel(previous); err != nil {
+				return err
+			}
+		}
+		restored = previous
+		return nil
+	})
+	if err != nil {
+		return model.IntelligenceModel{}, err
 	}
-	return previous, nil
+	return restored, nil
 }
 
 type LabelSuggestion struct {
@@ -778,7 +872,7 @@ func (s *UserIntelligenceService) ApplyModel(trained model.IntelligenceModel) er
 		return err
 	}
 	var rows []model.UserIntelligence
-	if err := s.DB.Where("tenant_id = ?", trained.TenantID).Find(&rows).Error; err != nil {
+	if err := s.DB.Where("tenant_id = ?", trained.TenantID).Order("id").Find(&rows).Error; err != nil {
 		return err
 	}
 	for _, row := range rows {
@@ -803,8 +897,14 @@ func (s *UserIntelligenceService) ApplyModel(trained model.IntelligenceModel) er
 				tags = append(tags, trained.Label)
 			}
 		}
-		encodedScores, _ := json.Marshal(scores)
-		encodedTags, _ := json.Marshal(tags)
+		encodedScores, err := json.Marshal(scores)
+		if err != nil {
+			return err
+		}
+		encodedTags, err := json.Marshal(tags)
+		if err != nil {
+			return err
+		}
 		if err := s.DB.Model(&row).Updates(map[string]any{"scores": string(encodedScores), "tags": string(encodedTags)}).Error; err != nil {
 			return err
 		}
