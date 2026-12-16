@@ -6,6 +6,13 @@ server:
   # Multi-replica operation requires external PostgreSQL with separate roles.
   terminationGracePeriodSeconds: 35
   resources: {}
+  # Experimental opt-in, after measuring shared DB and queue capacity.
+  # server.replicas becomes the HPA minimum; maximum and target are explicit.
+  autoscaling:
+    enabled: false
+    maxReplicas: 0
+    externalMetricName: ""
+    targetQueuePerReplica: 0
   adminKey: ""
   apiKeySalt: ""
   # Existing same-namespace Secret containing ADMIN_KEY and API_KEY_SALT.
