@@ -203,29 +203,37 @@ func (s *UserIntelligenceService) EvaluateLatest(tenantID, label string, now tim
 			}
 		}
 	}
+	var driftAvailable bool
+	var currentProfiles int64
 	if label == "behavior" {
+		query := s.DB.Model(&model.UserIntelligence{}).Select("id", "tags")
+		if tenantID != "" {
+			query = query.Where("tenant_id = ?", tenantID)
+		}
+		current := map[string]int64{}
+		validTags := true
 		var rows []model.UserIntelligence
-		if err := s.DB.Where("tenant_id = ?", tenantID).Find(&rows).Error; err != nil {
+		if err := query.FindInBatches(&rows, intelligenceRefreshBatchSize, func(_ *gorm.DB, _ int) error {
+			for _, row := range rows {
+				currentProfiles++
+				tags, valid := behaviorProfileTags(row.Tags)
+				if !valid {
+					validTags = false
+					continue
+				}
+				for tag := range tags {
+					current[tag]++
+				}
+			}
+			return nil
+		}).Error; err != nil {
 			return evaluation, err
 		}
-		current := map[string]float64{}
-		for _, row := range rows {
-			var tags []string
-			_ = json.Unmarshal([]byte(row.Tags), &tags)
-			for _, tag := range tags {
-				current[tag]++
-			}
+		if validTags {
+			evaluation.DriftScore, driftAvailable = calculateBehaviorDrift(trained.Metrics, currentProfiles, current)
 		}
-		var baseline map[string]any
-		_ = json.Unmarshal([]byte(trained.Metrics), &baseline)
-		segments, _ := baseline["segments"].(map[string]any)
-		if len(rows) > 0 && len(segments) > 0 {
-			var drift float64
-			for tag, count := range current {
-				expected, _ := segments[tag].(float64)
-				drift += math.Abs(count/float64(len(rows)) - expected/float64(len(rows)))
-			}
-			evaluation.DriftScore = math.Min(1, drift)
+		if !driftAvailable {
+			evaluation.Status = "insufficient_data"
 		}
 	}
 	if evaluation.DriftScore >= 0.3 {
@@ -233,16 +241,26 @@ func (s *UserIntelligenceService) EvaluateLatest(tenantID, label string, now tim
 	} else if evaluation.DriftScore >= 0.15 {
 		evaluation.Status = "warning"
 	}
-	metrics.IntelligenceDriftScore.WithLabelValues(tenantID, label).Set(evaluation.DriftScore)
+	if label == "behavior" && !driftAvailable {
+		metrics.IntelligenceDriftScore.DeleteLabelValues(tenantID, label)
+	} else {
+		metrics.IntelligenceDriftScore.WithLabelValues(tenantID, label).Set(evaluation.DriftScore)
+	}
 	metrics.IntelligenceCalibrationError.WithLabelValues(tenantID, label).Set(evaluation.CalibrationError)
 	health := 1.0
 	if evaluation.Status == "warning" {
 		health = 0.5
-	} else if evaluation.Status == "drifted" {
+	} else if evaluation.Status == "drifted" || evaluation.Status == "insufficient_data" {
 		health = 0
 	}
 	metrics.IntelligenceHealth.WithLabelValues(tenantID, label).Set(health)
-	details, _ := json.Marshal(map[string]any{"algorithm": trained.Algorithm, "model_version": trained.Version, "scope": map[bool]string{true: "tenant", false: "global"}[tenantID != ""], "brier_score": evaluation.BrierScore, "calibration_error": evaluation.CalibrationError})
+	detailFields := map[string]any{"algorithm": trained.Algorithm, "model_version": trained.Version, "scope": map[bool]string{true: "tenant", false: "global"}[tenantID != ""], "brier_score": evaluation.BrierScore, "calibration_error": evaluation.CalibrationError}
+	if label == "behavior" {
+		detailFields["drift_method"] = behaviorDriftMethod
+		detailFields["drift_available"] = driftAvailable
+		detailFields["current_profiles"] = currentProfiles
+	}
+	details, _ := json.Marshal(detailFields)
 	evaluation.Details = string(details)
 	if err := s.DB.Create(&evaluation).Error; err != nil {
 		return model.IntelligenceEvaluation{}, err
@@ -303,6 +321,17 @@ func (s *UserIntelligenceService) PromoteLatest(tenantID, label string, now time
 	}
 	if evaluation.Status == "drifted" {
 		return candidate, fmt.Errorf("model has drift score %.3f and cannot be promoted", evaluation.DriftScore)
+	}
+	if label == "behavior" {
+		var details struct {
+			Method string `json:"drift_method"`
+			Available bool `json:"drift_available"`
+		}
+		if (evaluation.Status != "healthy" && evaluation.Status != "warning") ||
+			json.Unmarshal([]byte(evaluation.Details), &details) != nil ||
+			details.Method != behaviorDriftMethod || !details.Available {
+			return candidate, fmt.Errorf("behavior model requires a current evaluation with sufficient drift evidence before promotion")
+		}
 	}
 	var active model.IntelligenceModel
 	if err := s.DB.Where("tenant_id = ? AND label = ? AND status = ?", tenantID, label, "promoted").First(&active).Error; err == nil && active.ID != candidate.ID {
@@ -509,12 +538,18 @@ func (s *UserIntelligenceService) trainUnsupervisedScope(tenantID string, now ti
 	}
 	segments := map[string]int{}
 	anomalies := 0
+	// Count the same scanned profiles that contribute the segment counts.
+	// The initial count only avoids event scans for empty training scopes.
+	snapshotCount = 0
 	var snapshotBatch []model.UserIntelligence
 	if err := query.FindInBatches(&snapshotBatch, intelligenceRefreshBatchSize, func(_ *gorm.DB, _ int) error {
 		for _, snapshot := range snapshotBatch {
-			var tags []string
-			_ = json.Unmarshal([]byte(snapshot.Tags), &tags)
-			for _, tag := range tags {
+			snapshotCount++
+			tags, valid := behaviorProfileTags(snapshot.Tags)
+			if !valid {
+				return fmt.Errorf("behavior training requires valid profile tags")
+			}
+			for tag := range tags {
 				segments[tag]++
 			}
 			if snapshot.AnomalyScore >= 0.7 {
@@ -524,6 +559,9 @@ func (s *UserIntelligenceService) trainUnsupervisedScope(tenantID string, now ti
 		return nil
 	}).Error; err != nil {
 		return model.IntelligenceModel{}, err
+	}
+	if snapshotCount == 0 {
+		return model.IntelligenceModel{}, fmt.Errorf("unsupervised training requires intelligence snapshots")
 	}
 	metrics := map[string]any{
 		"profiles":           snapshotCount,
