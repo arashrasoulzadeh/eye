@@ -222,3 +222,31 @@ Schedule the command after the previous UTC day has ended and queues have draine
 ### Advanced cohort upgrade
 
 The portable cohort schema now includes `rule_json`. Stop older server and cohort workers before enabling advanced cohort creation, take a verified backup, run migration-only mode for externally migrated PostgreSQL, and deploy the upgraded servers. Old workers do not understand versioned rules and can overwrite their membership incorrectly. Mixed-version materialization and downgrade with advanced rules present are unsupported. To roll back, first export or otherwise preserve advanced definitions and explicitly remove them and their membership through the upgraded application (or restore a compatible verified backup with a reconciled recovery point). Advanced rules have fixed windows of at most 31 days and a 20,000-member cap; refresh uses a ten-second budget and retains the previous snapshot on failure. Monitor refresh failures; large legacy cohort refreshes now also have a ten-second budget.
+
+### Experimental bounded queue autoscaling (Helm)
+
+The chart leaves autoscaling disabled by default. After measuring capacity on an isolated staging deployment, operators can explicitly enable an `autoscaling/v2` HPA with the following example values (illustrative, not recommended production settings):
+
+```yaml
+server:
+  replicas: 2
+  existingAuthSecret: eye-auth
+  existingDatabaseSecret: eye-db
+  databaseMigrationMode: external
+  enablePostgresRLS: true
+  resources:
+    requests: { cpu: 250m, memory: 256Mi }
+    limits: { cpu: "1", memory: 1Gi }
+  autoscaling:
+    enabled: true
+    maxReplicas: 4
+    externalMetricName: eye_staging_queue_depth
+    targetQueuePerReplica: 500
+```
+
+The existing multi-replica PostgreSQL, separate ingestion credential and RLS prerequisites still apply. The configured replica count becomes the minimum (at least two), the maximum must be greater than the minimum and at most ten, and the target must be an explicit positive integer no greater than 1,000,000. Positive CPU requests/limits in whole cores or millicores and memory requests/limits in Mi or Gi are required. Reserve capacity for the maximum number of pods **plus one rolling-update surge pod**, including all runtime/ingestion pools, background jobs and database connections.
+
+Install and validate an external metrics adapter separately. The configured metric name must return exactly one fresh, release-specific, nonnegative **total active durable queue depth**, not a per-pod average or a sum of replicas observing the same shared queue. For a single release, a suitably scoped maximum of fresh `stream_queue_depth` observations is one possible adapter input. Reject stale or missing observations rather than substituting zero; verify external metrics API behavior and permissions in staging. The HPA's AverageValue target divides the shared backlog across desired replicas. The chart does not install an adapter or promise a correct signal in your cluster.
+
+Scale-up is limited to one pod per minute with a 60-second stabilization window, and scale-down to one pod per five minutes with a 300-second stabilization window. Existing readiness, termination grace, disruption budget and topology spread remain; a PDB does not prevent HPA-driven scale-in. Admitted events remain in the durable queue, not necessarily drained before a pod stops. HPA-enabled Deployments omit `spec.replicas` to avoid resetting the live count at each Helm upgrade. On an existing release, plan and test the transition of replica ownership (including any transient API defaulting to one replica) before enabling or disabling the HPA. On disable, Helm resumes the explicit replica count. This is chart-level support, not validated production autoscaling, safe scale-in under real load, database HA or a throughput guarantee. Do not enable until staging has validated the metric, shared database capacity, scaling behavior and durability totals.
+
