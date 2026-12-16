@@ -46,3 +46,31 @@
 {{- fail "server.existingAuthSecret cannot be combined with inline adminKey or apiKeySalt" -}}
 {{- end -}}
 {{- end -}}
+
+{{- define "eye.validateAutoscaling" -}}
+{{- $hpa := .Values.server.autoscaling -}}
+{{- if not (kindIs "bool" $hpa.enabled) -}}
+{{- fail "server.autoscaling.enabled must be a boolean" -}}
+{{- end -}}
+{{- if $hpa.enabled -}}
+{{- $min := toString .Values.server.replicas -}}
+{{- $max := toString $hpa.maxReplicas -}}
+{{- $target := toString $hpa.targetQueuePerReplica -}}
+{{- if or (not (regexMatch "^[1-9][0-9]?$" $min)) (not (regexMatch "^[1-9][0-9]?$" $max)) (lt (int $min) 2) (le (int $max) (int $min)) (gt (int $max) 10) -}}
+{{- fail "queue autoscaling requires integer 2 <= server.replicas < server.autoscaling.maxReplicas <= 10" -}}
+{{- end -}}
+{{- if or (not (regexMatch "^[1-9][0-9]{0,6}$" $target)) (gt (int $target) 1000000) -}}
+{{- fail "server.autoscaling.targetQueuePerReplica must be an integer from 1 to 1000000" -}}
+{{- end -}}
+{{- if not (regexMatch "^[a-zA-Z_][a-zA-Z0-9_]{0,62}$" (toString $hpa.externalMetricName)) -}}
+{{- fail "server.autoscaling.externalMetricName must identify the release-specific external queue metric" -}}
+{{- end -}}
+{{- $requests := default (dict) .Values.server.resources.requests -}}
+{{- $limits := default (dict) .Values.server.resources.limits -}}
+{{- range $resources := list $requests $limits -}}
+{{- if or (not (regexMatch "^[1-9][0-9]{0,8}m?$" (toString $resources.cpu))) (not (regexMatch "^[1-9][0-9]{0,8}(Mi|Gi)$" (toString $resources.memory))) -}}
+{{- fail "queue autoscaling requires positive CPU (cores or millicores) and memory (Mi or Gi) requests and limits" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
