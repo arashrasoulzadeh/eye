@@ -205,7 +205,7 @@ class HelmRolloutTests(unittest.TestCase):
         ]
         for setting in (
             "server.replicas=1", "server.replicas=2.5",
-            "server.autoscaling.maxReplicas=1", "server.autoscaling.maxReplicas=11",
+            "server.autoscaling.maxReplicas=1", "server.autoscaling.maxReplicas=2", "server.autoscaling.maxReplicas=11",
             "server.autoscaling.maxReplicas=2.5", "server.autoscaling.targetQueuePerReplica=0",
             "server.autoscaling.targetQueuePerReplica=1000001",
             "server.autoscaling.targetQueuePerReplica=1.5",
