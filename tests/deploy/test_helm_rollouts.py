@@ -146,6 +146,79 @@ class HelmRolloutTests(unittest.TestCase):
         self.assertNotIn("tls", resource(docs, "Ingress", "fixture-eye")["spec"])
         self.assertFalse(any(d["kind"] == "Ingress" for d in render()))
 
+    def test_queue_autoscaling_is_opt_in_and_preserves_ha_controls(self):
+        default_docs = render(*HA)
+        self.assertEqual(resource(default_docs, "Deployment")["spec"]["replicas"], 2)
+        self.assertFalse(any(d["kind"] == "HorizontalPodAutoscaler" for d in default_docs))
+        args = [
+            *HA, "--set", "server.autoscaling.enabled=true",
+            "--set", "server.autoscaling.maxReplicas=4",
+            "--set", "server.autoscaling.externalMetricName=fixture_queue_depth",
+            "--set", "server.autoscaling.targetQueuePerReplica=500",
+            "--set-string", "server.resources.requests.cpu=250m",
+            "--set-string", "server.resources.requests.memory=256Mi",
+            "--set-string", "server.resources.limits.cpu=1",
+            "--set-string", "server.resources.limits.memory=1Gi",
+        ]
+        docs = render(*args)
+        deployment = resource(docs, "Deployment")["spec"]
+        self.assertNotIn("replicas", deployment)
+        hpa = resource(docs, "HorizontalPodAutoscaler")
+        self.assertEqual(hpa["apiVersion"], "autoscaling/v2")
+        spec = hpa["spec"]
+        self.assertEqual(spec["scaleTargetRef"], {
+            "apiVersion": "apps/v1", "kind": "Deployment", "name": "fixture-eye-server",
+        })
+        self.assertEqual(spec["minReplicas"], 2)
+        self.assertEqual(spec["maxReplicas"], 4)
+        self.assertEqual(spec["metrics"], [{
+            "type": "External", "external": {
+                "metric": {"name": "fixture_queue_depth"},
+                "target": {"type": "AverageValue", "averageValue": "500"},
+            },
+        }])
+        self.assertEqual(spec["behavior"]["scaleDown"]["stabilizationWindowSeconds"], 300)
+        self.assertEqual(spec["behavior"]["scaleDown"]["policies"], [
+            {"type": "Pods", "value": 1, "periodSeconds": 300},
+        ])
+        self.assertEqual(spec["behavior"]["scaleUp"]["policies"], [
+            {"type": "Pods", "value": 1, "periodSeconds": 60},
+        ])
+        pod = deployment["template"]["spec"]
+        self.assertGreaterEqual(pod["terminationGracePeriodSeconds"], 30)
+        self.assertTrue(pod["topologySpreadConstraints"])
+        self.assertEqual(resource(docs, "PodDisruptionBudget")["spec"]["maxUnavailable"], 1)
+        env = {entry["name"]: entry for entry in pod["containers"][0]["env"]}
+        self.assertEqual(env["REQUIRE_SCOPED_INGEST"]["value"], "true")
+        self.assertFalse(env["INGEST_DATABASE_URL"]["valueFrom"]["secretKeyRef"]["optional"])
+
+    def test_queue_autoscaling_rejects_unsafe_or_incomplete_config(self):
+        args = [
+            *HA, "--set", "server.autoscaling.enabled=true",
+            "--set", "server.autoscaling.maxReplicas=4",
+            "--set", "server.autoscaling.externalMetricName=fixture_queue_depth",
+            "--set", "server.autoscaling.targetQueuePerReplica=500",
+            "--set-string", "server.resources.requests.cpu=250m",
+            "--set-string", "server.resources.requests.memory=256Mi",
+            "--set-string", "server.resources.limits.cpu=1",
+            "--set-string", "server.resources.limits.memory=1Gi",
+        ]
+        for setting in (
+            "server.replicas=1", "server.replicas=2.5",
+            "server.autoscaling.maxReplicas=1", "server.autoscaling.maxReplicas=11",
+            "server.autoscaling.maxReplicas=2.5", "server.autoscaling.targetQueuePerReplica=0",
+            "server.autoscaling.targetQueuePerReplica=1000001",
+            "server.autoscaling.targetQueuePerReplica=1.5",
+            "server.autoscaling.externalMetricName=", "server.autoscaling.externalMetricName=invalid/name",
+            "server.databaseMigrationMode=startup", "server.enablePostgresRLS=false",
+            "server.resources.requests.cpu=", "server.resources.requests.memory=0Mi",
+            "server.resources.limits.cpu=0", "server.resources.limits.memory=",
+        ):
+            with self.subTest(setting=setting):
+                render(*args, "--set", setting, ok=False)
+        render(*HA, "--set", "server.autoscaling.enabled=true", ok=False)
+        render(*args, "--set-string", "server.autoscaling.enabled=true", ok=False)
+
     def test_single_replica_legacy_mode_remains_available(self):
         docs = render()
         spec = resource(docs, "Deployment")["spec"]
