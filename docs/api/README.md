@@ -402,3 +402,5 @@ const {top, me} = await eye.leaderboard("game");
 ```
 
 The Go client exposes ResolvePlayer(ctx, key, ticket) and Leaderboard(ctx, id, key, limit). Use one client per player. Point clients to the API server. Run database migrations before upgrading an external-mode runtime.
+
+For a mixed-version rollout, external mode can still serve analytics on the old schema when all ranking tables are absent. Ranking endpoints return 503 until migration, runtime grants and server restart. A partial schema fails startup validation.

@@ -337,8 +337,18 @@ func run(ctx context.Context) error {
 	mux.Handle("/questions", questionsHandler)
 	mux.Handle("/questions/", questionsHandler)
 	boards := rankings.Service{DB: db, Verify: verifyTenantKey, Scope: setTenantContext}
-	publicBoards := boards.Handler(false)
-	manageBoards := adminUserAuth(boards.Handler(true))
+	boardsReady := cfg.DBMigrationMode != "external" || db.Migrator().HasTable(&rankings.Board{})
+	var publicBoards, manageBoards http.Handler
+	if boardsReady {
+		publicBoards = boards.Handler(false)
+		manageBoards = adminUserAuth(boards.Handler(true))
+	} else {
+		logger.Warn("leaderboards unavailable until external database migration and restart")
+		publicBoards = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "leaderboards unavailable", http.StatusServiceUnavailable)
+		})
+		manageBoards = adminUserAuth(publicBoards)
+	}
 	mux.Handle("/leaderboards", publicBoards)
 	mux.Handle("/leaderboards/", publicBoards)
 	mux.Handle("/players/", publicBoards)
@@ -391,7 +401,7 @@ func run(ctx context.Context) error {
 
 	retentionCtx, cancelRetention := context.WithCancel(context.Background())
 	defer cancelRetention()
-	go boards.Run(retentionCtx)
+	if boardsReady { go boards.Run(retentionCtx) }
 	go storage.RunRetentionJob(retentionCtx, storage.NewTimescaleRepo(db), settingsSvc.CurrentRetention, time.Hour, logger)
 	go storage.RunIngestReceiptRetentionJob(retentionCtx, db, time.Duration(cfg.IngestReceiptRetentionHours)*time.Hour, logger)
 
