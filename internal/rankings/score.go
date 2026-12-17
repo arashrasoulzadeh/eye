@@ -62,7 +62,7 @@ type Snapshot struct {
 }
 
 func Models() []any {
- return []any{&Board{},&Player{},&Credential{},&Binding{},&Revision{},&Adjustment{},&Snapshot{}}
+ return []any{&Ticket{},&Attestation{},&Board{},&Player{},&Credential{},&Binding{},&Revision{},&Adjustment{},&Snapshot{}}
 }
 type Fact struct {
  Player,Name,Dims string
