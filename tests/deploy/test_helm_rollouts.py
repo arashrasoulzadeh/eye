@@ -215,7 +215,12 @@ class HelmRolloutTests(unittest.TestCase):
             "server.resources.limits.cpu=0", "server.resources.limits.memory=",
         ):
             with self.subTest(setting=setting):
-                render(*args, "--set", setting, ok=False)
+                # Helm processes --set-string after --set regardless of CLI order.
+                # Override resource fixtures with the same flag so invalid values reach the chart.
+                flag = "--set-string" if setting.startswith("server.resources.") else "--set"
+                error = render(*args, flag, setting, ok=False)
+                if flag == "--set-string":
+                    self.assertIn("queue autoscaling requires positive CPU", error)
         render(*HA, "--set", "server.autoscaling.enabled=true", ok=False)
         render(*args, "--set-string", "server.autoscaling.enabled=true", ok=False)
 
