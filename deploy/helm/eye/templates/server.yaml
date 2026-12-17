@@ -1,5 +1,6 @@
 {{- include "eye.validateDatabase" . }}
 {{- include "eye.validateAuth" . }}
+{{- include "eye.validateAutoscaling" . }}
 {{- if not (has .Values.server.schemaMode (list "off" "warn" "reject" "reject_versioned")) }}
 {{- fail "server.schemaMode must be off, warn, reject or reject_versioned" }}
 {{- end }}
@@ -17,7 +18,9 @@ kind: Deployment
 metadata:
   name: {{ include "eye.fullname" . }}-server
 spec:
+  {{- if not .Values.server.autoscaling.enabled }}
   replicas: {{ .Values.server.replicas }}
+  {{- end }}
   strategy:
     type: RollingUpdate
     rollingUpdate:
