@@ -14,6 +14,12 @@ The supervised evaluation runs the selected latest Gaussian Naive Bayes candidat
 
 Accuracy, precision, recall and F1 use a 0.5 classification threshold. Brier score averages squared probability error over the successfully scored rows; ten-bin expected calibration error compares each bin's mean probability with its observed positive-label frequency, weighted by the bin's evaluated population. The JSON-encoded `Details` includes `supervised_method: current_candidate_labeled_rows`, `supervised_samples` and `eligible_label_rows`. These counts refer to label rows, not distinct people. Current labels and snapshots may overlap training data, so these are descriptive evaluation metrics, not independent held-out performance or a guarantee of calibration on future traffic. Historical evaluations are not recomputed and existing supervised promotion policy is unchanged.
 
+## Model lifecycle consistency
+
+Promotion checks the latest evaluation and updates the previous/candidate statuses and the existing scoring operation in a single database transaction. An already promoted latest model is returned without applying its scores again. Rollback accepts only a previously rolled-back, lower-version parent within the same tenant and model label; a missing, self-referential, cross-scope or otherwise invalid parent is rejected. Supervised rollback re-scores current tenant profiles using the restored model's parameters in the same transaction. Failure of a status update or score application rolls back the transaction. Existing PostgreSQL model rows in the selected scope are locked in a consistent order, and ambiguous multiple-promoted states are rejected.
+
+This is not a full historical snapshot restore: existing heuristic/model tags do not have provenance to remove stale tags safely, and cumulative behavior-layer effects are not reversed by metadata rollback. Global behavior layers retain their existing application scope; concurrent model inserts, refresh jobs and external registry artifact application are not serialized by these locks. Separate global GRU release and registry policies are unchanged.
+
 | Action | HTTP | Contract |
 |---|---|---|
 | `model-status` | GET | Installed and latest release |
