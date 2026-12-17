@@ -2,6 +2,8 @@ package rankings
 
 import (
  "context"
+ "encoding/json"
+ "sort"
  "log/slog"
  "reflect"
  "time"
@@ -22,22 +24,59 @@ func (s Service) transaction(ctx context.Context,t string,fn func(*gorm.DB)error
  })
 }
 
-func compute(tx *gorm.DB,b Board,now time.Time)(Snapshot,error){
+func compute(tx *gorm.DB,b Board,now time.Time,persist bool)(Snapshot,error){
  loc,err:=time.LoadLocation(b.Timezone)
  if err!=nil{return Snapshot{},invalid}
  from,to:=window(b,now,loc)
  snap:=Snapshot{BoardID:b.ID,TenantID:b.TenantID,Version:b.Version,Updated:now,PeriodKey:from.Format(time.RFC3339Nano)}
+ rules,err:=json.Marshal([]any{b.Algorithm,b.Rules})
+ if err!=nil{return snap,err}
+ hash:=digest(string(rules))
  var facts []Fact
  names:=[]string{}
  for _,r:=range b.Rules {names=append(names,r.Event)}
  q:=tx.Table("events AS e").
-  Select("p.id AS player,e.event_name AS name,e.dims,e.ingest_ts AS at,CASE WHEN a.event_id IS NULL THEN false ELSE true END AS trusted").
+  Select("e.session_id,e.event_id,p.id AS player,e.event_name AS name,e.dims,e.ingest_ts AS at,CASE WHEN a.event_id IS NULL THEN false ELSE true END AS trusted").
   Joins("JOIN bindings AS b ON b.session_id=e.session_id AND b.tenant_id=e.tenant_id AND b.since<=e.ingest_ts").
   Joins("JOIN players AS p ON p.id=b.player AND p.tenant_id=b.tenant_id AND p.banned=false").
   Joins("LEFT JOIN attestations AS a ON a.event_id=e.event_id AND a.tenant_id=e.tenant_id").
-  Where("e.tenant_id=? AND e.event_name IN ? AND e.ingest_ts>=?",b.TenantID,names,from)
+  Joins("LEFT JOIN score_entries AS saved ON saved.tenant_id=e.tenant_id AND saved.board_id=? AND saved.rules_hash=? AND saved.event_id=e.event_id AND (saved.trusted=true OR a.event_id IS NULL)",b.ID,hash).
+  Where("saved.event_id IS NULL AND e.tenant_id=? AND e.event_name IN ? AND e.ingest_ts>=?",b.TenantID,names,from)
  if !to.IsZero(){q=q.Where("e.ingest_ts < ?",to)}
  if err:=q.Order("e.ingest_ts,e.event_id").Scan(&facts).Error;err!=nil{return snap,err}
+ entries:=make([]ScoreEntry,0,len(facts))
+ replaced:=map[string]bool{}
+ for i,f:=range facts {
+  facts[i].Values=contributions(b,f)
+  replaced[f.EventID]=true
+  entries=append(entries,ScoreEntry{TenantID:b.TenantID,BoardID:b.ID,RulesHash:hash,EventID:f.EventID,SessionID:f.SessionID,At:f.At,Trusted:f.Trusted,Values:facts[i].Values})
+ }
+ if persist && len(entries)>0 {
+  if err:=tx.Clauses(clause.OnConflict{Columns:[]clause.Column{{Name:"tenant_id"},{Name:"board_id"},{Name:"rules_hash"},{Name:"event_id"}},
+   DoUpdates:clause.AssignmentColumns([]string{"trusted","values"}),Where:clause.Where{Exprs:[]clause.Expression{clause.Expr{SQL:"excluded.trusted=true"}}}}).CreateInBatches(entries,80).Error;err!=nil{return snap,err}
+ }
+ type savedFact struct {
+  EventID,Player string
+  At time.Time
+  Contributions string
+ }
+ var saved []savedFact
+ sq:=tx.Table("score_entries AS s").Select("s.event_id,b.player,s.at,s.\"values\" AS contributions").
+  Joins("JOIN bindings AS b ON b.tenant_id=s.tenant_id AND b.session_id=s.session_id").
+  Joins("JOIN players AS p ON p.tenant_id=b.tenant_id AND p.id=b.player AND p.banned=false").
+  Where("s.tenant_id=? AND s.board_id=? AND s.rules_hash=? AND s.at>=?",b.TenantID,b.ID,hash,from)
+ if !to.IsZero(){sq=sq.Where("s.at < ?",to)}
+ if err:=sq.Scan(&saved).Error;err!=nil{return snap,err}
+ for _,row:=range saved {
+  if replaced[row.EventID] {continue}
+  f:=Fact{Player:row.Player,EventID:row.EventID,At:row.At}
+  if err:=json.Unmarshal([]byte(row.Contributions),&f.Values);err!=nil{return snap,err}
+  facts=append(facts,f)
+ }
+ sort.Slice(facts,func(i,j int)bool{
+  if facts[i].At.Equal(facts[j].At){return facts[i].EventID<facts[j].EventID}
+  return facts[i].At.Before(facts[j].At)
+ })
  rows:=Calculate(b,facts,loc)
  var changes []Adjustment
  aq:=tx.Table("adjustments AS x").Select("x.*").Joins("JOIN players AS p ON p.id=x.player AND p.tenant_id=x.tenant_id AND p.banned=false").
@@ -57,7 +96,7 @@ func compute(tx *gorm.DB,b Board,now time.Time)(Snapshot,error){
 }
 
 func refresh(tx *gorm.DB,b Board,now time.Time)(Snapshot,error){
- snap,err:=compute(tx,b,now)
+ snap,err:=compute(tx,b,now,true)
  if err!=nil{return snap,err}
  var old Snapshot
  result:=tx.Where("tenant_id=? AND board_id=? AND period_key=?",b.TenantID,b.ID,snap.PeriodKey).Find(&old)
@@ -95,4 +134,30 @@ func (s Service) Run(ctx context.Context){
   }
   select {case <-ctx.Done():return;case <-ticker.C:}
  }
+}
+
+// EraseSession runs in the analytics erasure transaction. Historical standings
+// lose the erased player's row. The next refresh restores remaining sessions.
+func EraseSession(tx *gorm.DB,t,sid string)error{
+ if !tx.Migrator().HasTable(&Binding{}) {return nil}
+ var binding Binding
+ q:=tx.Where("tenant_id=? AND session_id=?",t,sid).Find(&binding)
+ if q.Error!=nil || q.RowsAffected==0 {return q.Error}
+ if err:=tx.Where("tenant_id=? AND session_id=?",t,sid).Delete(&ScoreEntry{}).Error;err!=nil{return err}
+ if err:=tx.Where("tenant_id=? AND event_id IN (?)",t,tx.Table("events").Select("event_id").Where("tenant_id=? AND session_id=?",t,sid)).Delete(&Attestation{}).Error;err!=nil{return err}
+ if err:=tx.Delete(&binding).Error;err!=nil{return err}
+ var snapshots []Snapshot
+ if err:=tx.Where("tenant_id=?",t).Find(&snapshots).Error;err!=nil{return err}
+ for _,snap:=range snapshots {
+  rows:=[]Standing{}
+  for _,row:=range snap.Rows {
+   if row.Player!=binding.Player {row.Rank=len(rows)+1;rows=append(rows,row)}
+  }
+  if len(rows)!=len(snap.Rows) {
+   snap.Rows=rows
+   snap.Updated=time.Now().UTC()
+   if err:=tx.Save(&snap).Error;err!=nil{return err}
+  }
+ }
+ return nil
 }

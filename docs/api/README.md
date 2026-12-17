@@ -375,3 +375,30 @@ For the `LiveCounters` RPC, send `eye-live-counter-mode: committed` in addition 
 ### Administrator invitations
 
 Invitation acceptance is single-use and atomic across replicas. Changing the email, role or status of an invited administrator invalidates the previous token. An update that leaves the account invited issues a replacement when its identity or authorization changes, or the existing invitation has expired or is missing; the response includes `invitation_token` only when a new token is issued. Changing status away from invited clears the token. Treat invitation responses as sensitive and deliver replacements securely. Invitations do not bypass the configured identity provider or authorize tenant-scoped access.
+
+## Event leaderboards
+
+Select a tenant in the admin sidebar and open Leaderboards. Choose a fixed value or a numeric dimension from the last 250 samples per event. All matching rules apply. Preview before activating. Weeks start Monday in the selected timezone. Time windows use server ingestion time, with an exclusive end. Ties use ascending opaque player ID. A public board still requires the tenant API key.
+
+All routes require a single `tenant_id` query parameter. Use the existing admin credentials for management and `x-api-key` for player routes. Never ship admin credentials to clients. Send the player key in `Authorization: Bearer PLAYER_KEY`, never in dimensions or URLs.
+
+1. Call `POST /players/resolve` with `{"session_id":"s"}` before tracking. Persist the returned player_key and send it again when resolving a new session. A session binds to one player. Events before binding are excluded. Use a fresh session after changing accounts. A lost guest key cannot be recovered from a session ID.
+2. For Bazaar or another provider, the tenant backend must verify the login independently. It sends `{"Provider":"bazaar","Subject":"verified-id"}` to `POST /admin/leaderboards/ticket`. Exchange the single-use, two-minute identity_token alongside session_id at resolve or at `POST /players/link` with the guest bearer key. Save the returned key even after merging. Use GET or DELETE on `/players/me` to inspect the player or revoke this key.
+3. Track normally. For prize boards enable Trusted and have the admin backend independently validate the saved event before POSTing `{"EventID":"evt"}` to `/admin/leaderboards/attest`. A client-supplied source cannot attest an event.
+4. GET `/leaderboards/game/standings?tenant_id=t&limit=10` returns top and me even outside the first page. Unranked players have null rank. Use a board ID or slug. Other suffixes are around-me, periods and history. Pass period from periods to read a snapshot. Rank change compares the last distinct position. The worker starts a refresh cycle every 15 seconds. Flush acknowledges ingestion, not ranking completion.
+
+Create a board with POST /admin/leaderboards, list with GET and edit with PUT using the returned ID and Version. POST the same config to /admin/leaderboards/preview for a dry run. POST /admin/leaderboards/rebuild with id to refresh the current period. The event contribution ledger survives routine event expiry. Changing rules or algorithm requires retained raw events for rescoring. Explicit session erasure removes its contributions.
+
+```json
+{"Slug":"game","Name":"Weekly","Period":"weekly","Timezone":"Asia/Tehran","Active":true,"Algorithm":"SUM","Rules":[{"Event":"status_updated","Fixed":10,"DailyCap":10},{"Event":"game_finished","Field":"score","Maximum":10000}]}
+```
+
+```ts
+await eye.ensureSession(endpoint, apiKey);
+await eye.ensurePlayer();
+eye.track("status_updated");
+await eye.flush();
+const {top, me} = await eye.leaderboard("game");
+```
+
+The Go client exposes ResolvePlayer(ctx, key, ticket) and Leaderboard(ctx, id, key, limit). Use one client per player. Point clients to the API server. Run database migrations before upgrading an external-mode runtime.

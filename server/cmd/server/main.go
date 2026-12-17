@@ -337,12 +337,13 @@ func run(ctx context.Context) error {
 	mux.Handle("/questions", questionsHandler)
 	mux.Handle("/questions/", questionsHandler)
 	boards := rankings.Service{DB: db, Verify: verifyTenantKey, Scope: setTenantContext}
-	for _, path := range []string{"/leaderboards", "/leaderboards/", "/players/"} {
-		mux.Handle(path, boards.Handler(false))
-	}
-	for _, path := range []string{"/admin/leaderboards", "/admin/leaderboards/"} {
-		mux.Handle(path, adminUserAuth(boards.Handler(true)))
-	}
+	publicBoards := boards.Handler(false)
+	manageBoards := adminUserAuth(boards.Handler(true))
+	mux.Handle("/leaderboards", publicBoards)
+	mux.Handle("/leaderboards/", publicBoards)
+	mux.Handle("/players/", publicBoards)
+	mux.Handle("/admin/leaderboards", manageBoards)
+	mux.Handle("/admin/leaderboards/", manageBoards)
 	mux.Handle("/event-options", adminAuth(&handler.EventOptionsHandler{DB: db}))
 	// Phase 14: SSE bridge for the admin panel, since a browser can't speak
 	// gRPC directly — wraps the same liveCounters hub the LiveCounters gRPC

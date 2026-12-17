@@ -62,9 +62,28 @@ type Snapshot struct {
 }
 
 func Models() []any {
- return []any{&Ticket{},&Attestation{},&Board{},&Player{},&Credential{},&Binding{},&Revision{},&Adjustment{},&Snapshot{}}
+ return []any{&ScoreEntry{},&Ticket{},&Attestation{},&Board{},&Player{},&Credential{},&Binding{},&Revision{},&Adjustment{},&Snapshot{}}
+}
+// Persist only the numeric contribution and an opaque distinct-value digest.
+// Ownership follows the session binding, including after an account merge.
+type ScoreEntry struct {
+ TenantID string `gorm:"primaryKey"`
+ BoardID string `gorm:"primaryKey"`
+ RulesHash string `gorm:"primaryKey"`
+ EventID string `gorm:"primaryKey"`
+ SessionID string `gorm:"index"`
+ At time.Time
+ Trusted bool
+ Values []Contribution `gorm:"serializer:json"`
+}
+type Contribution struct {
+ Index int
+ Value float64
+ Key string
 }
 type Fact struct {
+ EventID,SessionID string
+ Values []Contribution `gorm:"-"`
  Player,Name,Dims string
  At time.Time
  Trusted bool
@@ -85,10 +104,8 @@ type accumulator struct {
 }
 func finite(n float64) bool { return !math.IsNaN(n) && math.Abs(n)<=1e12 }
 
-// Input is ordered by server ingestion time and event ID.
-func Calculate(b Board, facts []Fact, loc *time.Location) []Standing {
- players:=map[string]*accumulator{}
- for _,f:=range facts {
+func contributions(b Board,f Fact) []Contribution{
+  out:=[]Contribution{}
   var dims map[string]any
   _=json.Unmarshal([]byte(f.Dims),&dims)
   for i,r:=range b.Rules {
@@ -100,7 +117,9 @@ func Calculate(b Board, facts []Fact, loc *time.Location) []Standing {
     raw:=dims[r.Field]
     if raw==nil {continue}
     key=fmt.Sprint(raw)
-    if b.Algorithm!="UNIQUE_COUNT" {
+    if b.Algorithm=="UNIQUE_COUNT" {
+     key=digest(b.TenantID+"\x00"+key)
+    } else {
      n,err:=strconv.ParseFloat(key,64)
      if err!=nil || !finite(n) {continue}
      value=n
@@ -108,6 +127,22 @@ func Calculate(b Board, facts []Fact, loc *time.Location) []Standing {
    }
    if r.Multiplier!=0 {value*=r.Multiplier}
    if !finite(value) || r.Minimum!=0 && value<r.Minimum || r.Maximum!=0 && value>r.Maximum {continue}
+   if b.Algorithm!="UNIQUE_COUNT" {key=""}
+   out=append(out,Contribution{Index:i,Value:value,Key:key})
+  }
+  return out
+}
+
+// Input is ordered by server ingestion time and event ID.
+func Calculate(b Board, facts []Fact, loc *time.Location) []Standing {
+ players:=map[string]*accumulator{}
+ for _,f:=range facts {
+  values:=f.Values
+  if values==nil {values=contributions(b,f)}
+  for _,c:=range values {
+   i,value,key:=c.Index,c.Value,c.Key
+   if i<0 || i>=len(b.Rules){continue}
+   r:=b.Rules[i]
    a:=players[f.Player]
    if a==nil {
     a=&accumulator{unique:map[string]bool{},last:map[int]time.Time{},daily:map[string]float64{}}

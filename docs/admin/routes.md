@@ -13,6 +13,7 @@ These routes are derived from page files. Route existence does not imply access 
 | `/analytics/retention` | Retention analysis |
 | `/dimensions` | Dimension exploration |
 | `/query` | Read-only SQL explorer |
+| `/leaderboards` | Leaderboard rules, previews and moderation |
 | `/events` | Event browser |
 | `/events/[id]` | Event details |
 | `/sessions` | Session browser |

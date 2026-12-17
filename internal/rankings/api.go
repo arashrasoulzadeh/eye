@@ -130,7 +130,7 @@ func manage(tx *gorm.DB,t string,r *http.Request)(any,error){
   if decode(r,&b)!=nil || !valid(b){return nil,invalid}
   b.TenantID=t
   if path=="/preview" {
-   snap,err:=compute(tx,b,now)
+   snap,err:=compute(tx,b,now,false)
    return view(snap,"",10,false),err
   }
   if r.Method=="POST" {

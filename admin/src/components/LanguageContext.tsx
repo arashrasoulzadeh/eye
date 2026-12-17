@@ -6,7 +6,7 @@ export type Language = "en" | "fa";
 type LanguageContextValue = { language: Language; setLanguage: (language: Language) => void; isPersian: boolean };
 const LanguageContext = createContext<LanguageContextValue | null>(null);
 const STORAGE_KEY = "eye.admin.language";
-const TRANSLATIONS: Record<string, string> = {
+const BOARD_LABELS: Record<string, string> = {
   "Leaderboards": "جدول‌های رتبه‌بندی",
   "Select a tenant in the sidebar": "از نوار کناری یک تنانت انتخاب کنید",
   "Scoring event": "رویداد امتیازدهی",
@@ -66,6 +66,8 @@ const TRANSLATIONS: Record<string, string> = {
   "adjust": "اعمال تغییر",
   "ban": "مسدود کردن در تنانت",
   "unban": "رفع مسدودی در تنانت",
+};
+const TRANSLATIONS: Record<string, string> = {
   "Combine up to five event-count conditions. Previewing does not modify membership; saving keeps the current time bounds.": "تا پنج شرط شمارش رویداد را ترکیب کنید. پیش‌نمایش عضویت را تغییر نمی‌دهد؛ ذخیره‌سازی حدود زمانی فعلی را نگه می‌دارد.",
   "Advanced cohort name": "نام گروه پیشرفته",
   "Save advanced cohort": "ذخیره گروه پیشرفته",
@@ -569,7 +571,7 @@ export function useLanguage() {
 }
 
 export function translate(value: string, language: Language): string {
-  return language === "fa" ? TRANSLATIONS[value] || value : value;
+  return language === "fa" ? BOARD_LABELS[value] || TRANSLATIONS[value] || value : value;
 }
 
 export function translateText(value: string, language: Language): string {

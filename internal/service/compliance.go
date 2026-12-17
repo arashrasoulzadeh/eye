@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/arashrasoulzadeh/eye/internal/model"
+	"github.com/arashrasoulzadeh/eye/internal/rankings"
 	"gorm.io/gorm"
 )
 
@@ -36,6 +37,7 @@ func (c *ComplianceService) EraseSessionContext(ctx context.Context, sessionID s
 		}
 		tenantID := session.TenantID
 		if err := lockScoringErasure(tx, tenantID); err != nil { return err }
+		if err := rankings.EraseSession(tx,tenantID,sessionID); err != nil { return err }
 		if err := eraseSessionInference(tx, session); err != nil { return err }
 		owned := tx.Model(&model.IngestReceipt{}).Select("event_id").Where("tenant_id = ? AND session_id = ?", tenantID, sessionID)
 		if err := tx.Where("event_id IN (?)", owned).Delete(&model.PendingStreamEvent{}).Error; err != nil { return err }
