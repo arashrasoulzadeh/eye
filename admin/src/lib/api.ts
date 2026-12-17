@@ -140,6 +140,9 @@ function orderTenantsForScope(value: Tenant[]): Tenant[] {
 }
 
 export const api = {
+  boards: <T,>(tenant: string, action = "", body?: unknown, method = "POST", extra = "") =>
+    req<T>("admin/leaderboards" + action + "?tenant_id=" + encodeURIComponent(tenant) + extra,
+      body === undefined ? undefined : {method, body: JSON.stringify(body)}),
   metrics: () => req<Metrics>("metrics"),
 
   dashboardCache: (range?: { from_ts: number; to_ts: number; tenant_id?: string }) => req<DashboardCache>(`dashboard-cache${range ? `?from_ts=${range.from_ts}&to_ts=${range.to_ts}&tenant_id=${encodeURIComponent(range.tenant_id ?? "")}` : ""}`),

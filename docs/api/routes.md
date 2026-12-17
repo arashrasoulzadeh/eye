@@ -4,6 +4,11 @@ Extracted from server route registrations. Consult handlers for HTTP methods, re
 
 | Route | Authentication wrapper |
 |---|---|
+| `/leaderboards` | Tenant key and player credentials where required |
+| `/leaderboards/` | Tenant key and player credentials where required |
+| `/players/` | Tenant key and player credentials where required |
+| `/admin/leaderboards` | Admin or owner |
+| `/admin/leaderboards/` | Admin or owner |
 | `/healthz` | Public |
 | `/readyz` | Public |
 | `/admin-sessions` | See handler |

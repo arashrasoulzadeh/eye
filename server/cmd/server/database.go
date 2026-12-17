@@ -6,6 +6,7 @@ import (
 
 	"github.com/arashrasoulzadeh/eye/internal/config"
 	"github.com/arashrasoulzadeh/eye/internal/model"
+	"github.com/arashrasoulzadeh/eye/internal/rankings"
 	"github.com/arashrasoulzadeh/eye/internal/repository"
 	"github.com/arashrasoulzadeh/eye/internal/service"
 	"github.com/arashrasoulzadeh/eye/internal/storage"
@@ -20,7 +21,19 @@ func prepareDatabase(ctx context.Context, db *gorm.DB, cfg *config.Config) error
 	case "external":
 		if !cfg.IsPostgres() { return fmt.Errorf("external migration mode requires PostgreSQL") }
 		if err := storage.ValidatePostgresRuntimeRole(db, cfg.EnablePostgresRLS); err != nil { return err }
-		for _, m := range append(repository.SchemaModels(), &service.MetricSample{}, &model.AnalyticsView{}) {
+		models := append(repository.SchemaModels(), &service.MetricSample{}, &model.AnalyticsView{})
+		// During a rolling upgrade the previous release has no ranking tables.
+		// Once any of them exists, require the entire schema and all grants.
+		present := 0
+		for _, m := range rankings.Models() {
+			stmt := &gorm.Statement{DB: db}
+			if err := stmt.Parse(m); err != nil { return err }
+			var exists bool
+			if err := db.Raw("SELECT to_regclass(?) IS NOT NULL", stmt.Schema.Table).Scan(&exists).Error; err != nil { return err }
+			if exists { present++ }
+		}
+		if present > 0 { models = append(models, rankings.Models()...) }
+		for _, m := range models {
 			stmt := &gorm.Statement{DB: db}
 			if err := stmt.Parse(m); err != nil { return err }
 			// Check the actual model columns rather than only table existence.
@@ -44,7 +57,7 @@ func prepareDatabase(ctx context.Context, db *gorm.DB, cfg *config.Config) error
 		return nil
 	case "", "startup", "only":
 		if err := repository.New(db).Migrate(); err != nil { return err }
-		if err := db.AutoMigrate(&service.MetricSample{}, &model.AnalyticsView{}); err != nil { return err }
+		if err := db.AutoMigrate(append(rankings.Models(), &service.MetricSample{}, &model.AnalyticsView{})...); err != nil { return err }
 		if cfg.IsPostgres() {
 			if err := storage.ApplyPostgresFeatures(db); err != nil { return err }
 			if err := service.MigrateGlobalIntelligence(db); err != nil { return fmt.Errorf("migrate global intelligence: %w", err) }

@@ -103,7 +103,95 @@ function collectDeviceInfo(): Record<string, any> {
   return info;
 }
 
+export interface EyePlayer {
+  player_id: string;
+  player_key: string;
+  anonymous: boolean;
+  created: boolean;
+}
+export interface EyeStanding {
+  player_id: string;
+  score: number;
+  rank: number;
+  previous_rank?: number;
+  rank_change: number;
+}
+export interface EyeStandings {
+  top: EyeStanding[];
+  me: {player_id: string; rank: number | null; score: number; in_top: boolean; previous_rank?: number; rank_change?: number; gap_to_previous?: number | null} | null;
+  total_players: number;
+  period: string;
+  updated: string;
+  leaderboard: {id: string; slug: string; name: string; period: string; ascending: boolean; ends_at: string};
+}
+
 export class EyeClient {
+  private playerKey?: string;
+  private resolving?: Promise<EyePlayer>;
+
+  private async playerRequest<T>(path: string, method: string, body?: unknown, key?: string): Promise<T> {
+    if (!this.endpoint || !this.apiKey) throw new Error("[eye] missing API endpoint or tenant key");
+    const response = await fetch(this.endpoint.replace(/\/$/, "") + "/" + path +
+      (path.includes("?") ? "&" : "?") + "tenant_id=" + encodeURIComponent(this.tenantId), {
+      method, redirect: "error", cache: "no-store",
+      headers: {"x-api-key": this.apiKey, "Content-Type":"application/json", ...(key ? {Authorization:"Bearer " + key} : {})},
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    if (!response.ok) throw new Error("[eye] player request failed: " + response.status);
+    return response.json() as Promise<T>;
+  }
+
+  ensurePlayer(options: {playerKey?: string; identityToken?: string} = {}): Promise<EyePlayer> {
+    if (this.resolving) {
+      if (options.identityToken || options.playerKey) return Promise.reject(new Error("[eye] player resolution in progress"));
+      return this.resolving;
+    }
+    const task = this.resolvePlayer(options).finally(() => {this.resolving = undefined;});
+    this.resolving = task;
+    return task;
+  }
+
+  private async resolvePlayer(options: {playerKey?: string; identityToken?: string}): Promise<EyePlayer> {
+    if (!this.endpoint || !this.apiKey) throw new Error("[eye] call ensureSession first");
+    const generation = this.sessionGeneration;
+    const session = await this.ensureSession(this.endpoint, this.apiKey);
+    const storage = this.sessionStorageKey(this.endpoint) + ":player";
+    const key = options.playerKey || this.playerKey || (this.usePersistentSession ? readSession(storage) : null);
+    const result = await this.playerRequest<EyePlayer>(key && options.identityToken ? "players/link" : "players/resolve", "POST",
+      {session_id:session,identity_token:options.identityToken},key || undefined);
+    if (!result.player_key || generation !== this.sessionGeneration || session !== this.sessionId) throw new Error("[eye] invalid or superseded player");
+    this.playerKey = result.player_key;
+    if (this.usePersistentSession) persistSession(storage, result.player_key);
+    return result;
+  }
+
+  identifyPlayer(identityToken: string) {
+    return this.ensurePlayer({identityToken});
+  }
+
+  async logoutPlayer(): Promise<void> {
+    if (!this.endpoint || this.resolving) throw new Error("[eye] cannot change player during resolution");
+    const storage = this.sessionStorageKey(this.endpoint);
+    const key = this.playerKey || (this.usePersistentSession ? readSession(storage + ":player") : null);
+    if (key) await this.playerRequest("players/me", "DELETE", undefined, key);
+    this.playerKey = undefined;
+    this.sessionId = null;
+    this.sessionGeneration++;
+    if (this.usePersistentSession) {
+      persistSession(storage, null);
+      persistSession(storage + ":player", null);
+    }
+  }
+
+  async leaderboard(id: string, options: {limit?: number; aroundMe?: boolean; period?: string} = {}): Promise<EyeStandings> {
+    if (!id || id==="." || id==="..") throw new Error("[eye] invalid leaderboard");
+    const key = this.playerKey || (await this.ensurePlayer()).player_key;
+    const params = new URLSearchParams({limit:String(options.limit ?? 10)});
+    if (options.period) params.set("period",options.period);
+    return this.playerRequest<EyeStandings>("leaderboards/" + encodeURIComponent(id) + "/" +
+      (options.aroundMe ? "around-me" : "standings") + "?" + params, "GET", undefined, key);
+  }
+
   private buffer: Event[] = [];
   private readonly maxBufferSize: number;
   private readonly batchSize: number;

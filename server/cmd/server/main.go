@@ -16,6 +16,7 @@ import (
 	"github.com/arashrasoulzadeh/eye/internal/handler"
 	"github.com/arashrasoulzadeh/eye/internal/metrics"
 	"github.com/arashrasoulzadeh/eye/internal/model"
+	"github.com/arashrasoulzadeh/eye/internal/rankings"
 	"github.com/arashrasoulzadeh/eye/internal/observability"
 	"github.com/arashrasoulzadeh/eye/internal/repository"
 	"github.com/arashrasoulzadeh/eye/internal/service"
@@ -46,7 +47,7 @@ func cors(origins string, next http.Handler) http.Handler {
 			}
 		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type,x-api-key,x-admin-key")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type,x-api-key,x-admin-key,Authorization")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(204)
 			return
@@ -335,6 +336,24 @@ func run(ctx context.Context) error {
 	questionsHandler := adminAuth(&handler.QuestionsHandler{Svc: questionSvc})
 	mux.Handle("/questions", questionsHandler)
 	mux.Handle("/questions/", questionsHandler)
+	boards := rankings.Service{DB: db, Verify: verifyTenantKey, Scope: setTenantContext}
+	boardsReady := cfg.DBMigrationMode != "external" || db.Migrator().HasTable(&rankings.Board{})
+	var publicBoards, manageBoards http.Handler
+	if boardsReady {
+		publicBoards = boards.Handler(false)
+		manageBoards = adminUserAuth(boards.Handler(true))
+	} else {
+		logger.Warn("leaderboards unavailable until external database migration and restart")
+		publicBoards = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "leaderboards unavailable", http.StatusServiceUnavailable)
+		})
+		manageBoards = adminUserAuth(publicBoards)
+	}
+	mux.Handle("/leaderboards", publicBoards)
+	mux.Handle("/leaderboards/", publicBoards)
+	mux.Handle("/players/", publicBoards)
+	mux.Handle("/admin/leaderboards", manageBoards)
+	mux.Handle("/admin/leaderboards/", manageBoards)
 	mux.Handle("/event-options", adminAuth(&handler.EventOptionsHandler{DB: db}))
 	// Phase 14: SSE bridge for the admin panel, since a browser can't speak
 	// gRPC directly — wraps the same liveCounters hub the LiveCounters gRPC
@@ -382,6 +401,7 @@ func run(ctx context.Context) error {
 
 	retentionCtx, cancelRetention := context.WithCancel(context.Background())
 	defer cancelRetention()
+	if boardsReady { go boards.Run(retentionCtx) }
 	go storage.RunRetentionJob(retentionCtx, storage.NewTimescaleRepo(db), settingsSvc.CurrentRetention, time.Hour, logger)
 	go storage.RunIngestReceiptRetentionJob(retentionCtx, db, time.Duration(cfg.IngestReceiptRetentionHours)*time.Hour, logger)
 
