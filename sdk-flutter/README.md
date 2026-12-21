@@ -9,9 +9,20 @@ final eye = EyeClient(
   receiptAwareFlush: true,
 );
 await eye.ensureSession();
+final player = await eye.resolvePlayer();
 await eye.track('purchase', payload: {'amount': 10});
 await eye.flush();
+final standings = await eye.leaderboard('game', playerKey: player.key);
+print(standings.me?.score);
 ```
+
+## Player identity and leaderboards
+
+Call `resolvePlayer()` after creating the current session and before tracking events. Store the returned `player.key` in the application's private credential store; the SDK does not write bearer credentials into the analytics queue file. Pass that key to `leaderboard()` to receive the top rows and the player's `me` row, including a null rank and zero score before the player has a matching contribution.
+
+For a provider sign-in such as Bazaar, have a trusted tenant backend verify the provider account and mint a short-lived, single-use `identity_token` with `POST /admin/leaderboards/ticket`. Pass the token to `resolvePlayer(identityToken: token)` for a new identity, or pass both the saved guest key and token to link the guest with `resolvePlayer(playerKey: guestKey, identityToken: token)`. Save the returned player key, which can change after an account merge. Do not send raw provider account IDs to Eye.
+
+`flush()` confirms event admission, not leaderboard calculation. Active leaderboard snapshots refresh asynchronously on the server, so reload standings after the worker has processed the accepted event. Rules must match the exact event name and any configured dimension filters.
 
 Receipt-aware delivery is opt-in. The SDK sends up to 100 events from one session, verifies exact acceptance or queries receipt membership after ambiguous/partial admission, and persists removal of only confirmed IDs. Errors leave unresolved events in local storage for a later caller-controlled retry, including across restart. The default HTTP adapter bounds receipt response bodies; custom adapters may buffer bodies before validation. There is no automatic retry budget or cancellation contract for arbitrary transports.
 

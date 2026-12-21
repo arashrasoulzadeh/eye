@@ -31,3 +31,4 @@ jobs:
       - run: dart run test/eye_test.dart
       - run: dart run test/receipt_test.dart
       - run: dart run test/redirect_test.dart
+      - run: dart run test/leaderboard_test.dart

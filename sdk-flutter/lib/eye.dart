@@ -14,7 +14,12 @@ abstract class EyeTransport {
   Future<EyeResponse> post(String url, Map<String, dynamic> body, Map<String, String> headers);
 }
 
-class HttpEyeTransport implements EyeTransport {
+/// Optional read capability for transports used by player and leaderboard APIs.
+abstract class EyeReadTransport {
+  Future<EyeResponse> get(String url, Map<String, String> headers);
+}
+
+class HttpEyeTransport implements EyeTransport, EyeReadTransport {
   final HttpClient _client;
   final bool _receiptResponseLimit;
   HttpEyeTransport([HttpClient? client, this._receiptResponseLimit = false]) : _client = client ?? HttpClient();
@@ -37,6 +42,80 @@ class HttpEyeTransport implements EyeTransport {
     }
     return EyeResponse(response.statusCode, await response.transform(utf8.decoder).join(), retryAfter: response.headers.value(HttpHeaders.retryAfterHeader));
   }
+
+  @override
+  Future<EyeResponse> get(String url, Map<String, String> headers) async {
+    final request = await _client.getUrl(Uri.parse(url));
+    request.followRedirects = false;
+    headers.forEach(request.headers.set);
+    request.headers.set(HttpHeaders.acceptHeader, ContentType.json.mimeType);
+    final response = await request.close();
+    return EyeResponse(response.statusCode, await response.transform(utf8.decoder).join(), retryAfter: response.headers.value(HttpHeaders.retryAfterHeader));
+  }
+}
+
+class EyePlayer {
+  final String id;
+  final String key;
+  final bool anonymous;
+  final bool created;
+  const EyePlayer({required this.id, required this.key, required this.anonymous, required this.created});
+
+  factory EyePlayer.fromJson(Map<String, dynamic> json) => EyePlayer(
+    id: json['player_id'] as String? ?? '',
+    key: json['player_key'] as String? ?? '',
+    anonymous: json['anonymous'] as bool? ?? false,
+    created: json['created'] as bool? ?? false,
+  );
+}
+
+class EyeStanding {
+  final String playerId;
+  final int? rank;
+  final double score;
+  final int previousRank;
+  final int rankChange;
+  final bool inTop;
+  const EyeStanding({required this.playerId, required this.rank, required this.score, required this.previousRank, required this.rankChange, required this.inTop});
+
+  factory EyeStanding.fromJson(Map<String, dynamic> json) => EyeStanding(
+    playerId: json['player_id'] as String? ?? '',
+    rank: (json['rank'] as num?)?.toInt(),
+    score: (json['score'] as num?)?.toDouble() ?? 0,
+    previousRank: (json['previous_rank'] as num?)?.toInt() ?? 0,
+    rankChange: (json['rank_change'] as num?)?.toInt() ?? 0,
+    inTop: json['in_top'] as bool? ?? false,
+  );
+}
+
+class EyeStandings {
+  final List<EyeStanding> top;
+  final EyeStanding? me;
+  final int totalPlayers;
+  final String period;
+  final String leaderboardId;
+  final String leaderboardName;
+  const EyeStandings({required this.top, required this.me, required this.totalPlayers, required this.period, required this.leaderboardId, required this.leaderboardName});
+
+  factory EyeStandings.fromJson(Map<String, dynamic> json) {
+    final board = json['leaderboard'] is Map ? Map<String, dynamic>.from(json['leaderboard'] as Map) : const <String, dynamic>{};
+    return EyeStandings(
+      top: (json['top'] as List? ?? const []).whereType<Map>().map((row) => EyeStanding.fromJson(Map<String, dynamic>.from(row))).toList(growable: false),
+      me: json['me'] is Map ? EyeStanding.fromJson(Map<String, dynamic>.from(json['me'] as Map)) : null,
+      totalPlayers: (json['total_players'] as num?)?.toInt() ?? 0,
+      period: json['period'] as String? ?? '',
+      leaderboardId: board['id'] as String? ?? '',
+      leaderboardName: board['name'] as String? ?? '',
+    );
+  }
+}
+
+class EyeRequestException implements Exception {
+  final int statusCode;
+  final String operation;
+  const EyeRequestException(this.operation, this.statusCode);
+  @override
+  String toString() => 'Eye $operation failed: HTTP $statusCode';
 }
 
 class EyeDiagnostics {
@@ -187,6 +266,71 @@ class EyeClient {
     await _save({..._state,'sessionId':id});
     return id;
   });
+
+  Uri _playerUri(String path, [Map<String, String> query = const {}]) =>
+      Uri.parse('$endpoint/$path').replace(
+        queryParameters: {'tenant_id': tenantId, ...query},
+      );
+
+  /// Resolves the current session to a player and returns the player bearer key.
+  /// Persist that key in the application's private credential store.
+  ///
+  /// Pass an [identityToken] issued by a trusted tenant backend to resolve a
+  /// provider identity. When linking an existing guest, pass its [playerKey]
+  /// too; the server may return a replacement key after merging accounts.
+  Future<EyePlayer> resolvePlayer({String? playerKey, String? identityToken}) async {
+    final sessionId = await ensureSession();
+    final key = playerKey?.trim() ?? '';
+    final ticket = identityToken?.trim() ?? '';
+    final path = key.isNotEmpty && ticket.isNotEmpty ? 'players/link' : 'players/resolve';
+    final headers = <String, String>{'x-api-key': apiKey, 'accept': 'application/json'};
+    if (key.isNotEmpty) headers['Authorization'] = 'Bearer $key';
+    final body = <String, dynamic>{'session_id': sessionId};
+    if (ticket.isNotEmpty) body['identity_token'] = ticket;
+    final response = await transport.post(
+      _playerUri(path).toString(),
+      body,
+      headers,
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw EyeRequestException('player resolution', response.statusCode);
+    }
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic>) throw const FormatException('invalid player response');
+    final player = EyePlayer.fromJson(decoded);
+    if (player.id.isEmpty || player.key.isEmpty) throw const FormatException('player response omitted credentials');
+    return player;
+  }
+
+  /// Loads a leaderboard snapshot for [id]. Flush acknowledgement does not
+  /// imply that this snapshot has been refreshed by the server worker.
+  Future<EyeStandings> leaderboard(
+    String id, {
+    String? playerKey,
+    int limit = 10,
+    String? period,
+    bool aroundMe = false,
+  }) async {
+    if (id.isEmpty || id == '.' || id == '..') throw ArgumentError.value(id, 'id');
+    if (limit < 1 || limit > 100) throw ArgumentError.value(limit, 'limit');
+    if (transport is! EyeReadTransport) {
+      throw StateError('leaderboard requests require a transport with GET support');
+    }
+    final readTransport = transport as EyeReadTransport;
+    final query = <String, String>{'limit': '$limit'};
+    if (period != null && period.isNotEmpty) query['period'] = period;
+    final path = 'leaderboards/${Uri.encodeComponent(id)}/${aroundMe ? 'around-me' : 'standings'}';
+    final headers = <String, String>{'x-api-key': apiKey, 'accept': 'application/json'};
+    final key = playerKey?.trim() ?? '';
+    if (key.isNotEmpty) headers['Authorization'] = 'Bearer $key';
+    final response = await readTransport.get(_playerUri(path, query).toString(), headers);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw EyeRequestException('leaderboard request', response.statusCode);
+    }
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic>) throw const FormatException('invalid standings response');
+    return EyeStandings.fromJson(decoded);
+  }
 
   Future<void> track(String eventName, {Map<String,dynamic> payload = const {}, Map<String,dynamic> dims = const {}}) async {
     if (eventName.trim().isEmpty) throw ArgumentError('event name is required');
