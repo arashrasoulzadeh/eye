@@ -1,59 +1,51 @@
-# Eye — remaining work
+# Eye — TODO
 
-Canonical actionable backlog. Completed items are omitted; implementation history is in merged PRs and Git history. Originally reconciled against main through PR #74 (December 2, 2026), the historical PLAN.md, the completed phases.md checklist, documented limitations, and the proposed roadmap. Priorities are proposed, not release dates or guarantees.
+Single canonical backlog, reconciled against main on 2026-12-21, including merged PRs #344 and #345, the historical [PLAN.md](PLAN.md), retired [phases.md](phases.md), source inventory and current API/deployment documentation. Completed implementations are not tasks; remaining validation is explicitly identified. Priorities are proposed, not release dates. Follow [AGENTS.md](AGENTS.md): verify behavior, use TDD, run required checks, commit/push, merge only after validation, and remove completed checkboxes. Do not maintain parallel backlogs.
 
-Use TDD and the repository rules in [AGENTS.md](AGENTS.md) and [phases.md](phases.md). Before implementing, verify current behavior and avoid duplicating existing functionality. For each task, add appropriate tests, run required checks, commit and push, merge only when validated, then remove the completed checkbox. Keep confirmed gaps distinct from proposed enhancements and design decisions.
+## P0
 
-## P0 — Deployment, security and recovery
+- [ ] Verify production backup publication, independent object storage, scheduled isolated restore drills and evidence monitoring; reconcile events, pending queue, receipts and quotas and record actual RPO/RTO.
+- [ ] Execute production-like redundant proxy and database failover acceptance procedures; verify reconnect, discovery, retry/durability and recovery without assuming transparent TCP migration.
+- [ ] Verify deployed TLS, secrets, key rotation, audit attribution, tenant authorization and database role boundaries; remediate confirmed exposures and reduce shared privileged access where feasible.
+- [ ] Validate external migrations, scoped pools, readiness, runtime grants, schema enforcement, mixed-version restrictions and rollback against deployed configuration; reconcile stale documentation.
+- [ ] Verify privacy policy and SDK defaults across platforms, including identifiers, IP/UA, URL/title and automatic tracking; test erasure across raw, derived, exported and archived data, and close confirmed gaps.
 
-- [ ] Enable and verify existing scheduled PostgreSQL backup/restore drills with isolated targets and independent object storage; add representative data reconciliation and measured recovery time/point objectives, including pending events, receipts and quota state.
-- [ ] Validate redundant load-balancer failover and production service discovery; test loss of an active proxy without relying on transparent migration of existing TCP streams.
-- [ ] Reconcile documentation and deployed configuration for tenant scopes, migration mode, readiness, credential roles and production storage; test upgrades and rollback with mixed-version restrictions.
-- [ ] Review privacy defaults for identifiers, IP/user-agent collection, pseudonymization, erasure, retention and SDK automatic tracking; implement missing configurable controls and verify end-to-end deletion.
-- [ ] Audit repository and deployment secret handling, TLS, key rotation and authorization boundaries; verify no real secrets are tracked, and remediate any confirmed exposure without reproducing secret values.
+## P1
 
-## P1 — Measured scalability and operational quality
+- [ ] Run sustained staging workloads at 1,000+ offered events/s with independently paced multi-tenant producers; record confirmed throughput, loss, p50/p95/p99, retries, queue age, DB resources and exact durable totals.
+- [ ] Establish measured production SLOs and capacity targets; repeat fixed/adaptive drain and selective retry comparisons before changing defaults.
+- [ ] Run multi-hour soak, burst and fault-injection tests with receipt cleanup, retention, quotas, intelligence and concurrent queries.
+- [ ] Benchmark queries, dimensions, cohorts, funnels, aggregates and page-view grouping on millions of events; optimize indexes, cache invalidation and query plans based on evidence.
+- [ ] Validate materialized monthly quota accounting under large tenants, contention, concurrent drains, legacy replay and upgrades; verify all write paths and reconciliation.
+- [ ] Evaluate cluster-wide tenant/per-IP rate enforcement; verify replica coordination and failure behavior without confusing durable quotas with request rate limits.
+- [ ] Verify noisy-neighbor isolation across ingestion, drain, query, intelligence and connection pools.
+- [ ] Tune adaptive sampling and retry pressure using measured queue age/depth and admission capacity; preserve explicit load shedding and durability semantics.
+- [ ] Validate existing experimental Helm queue autoscaling under realistic workloads, including safe scale-in, resource limits and shared DB bottlenecks.
+- [ ] Verify production monitoring coverage and alert thresholds for SDK delivery, receipts, retry amplification, backlog age, restore evidence and user-facing SLOs; close measured gaps.
+- [ ] Validate tenant retention, compression, cold archival to S3-compatible storage, retrieval and deletion guarantees; implement missing lifecycle controls only after verification.
+- [ ] Evaluate tenant/time partitioning and high-cardinality dimension controls with representative data; preserve accurate segmentation.
+- [ ] Verify tenant-scoped query credentials, optional mTLS, key rotation/audit and SDK distribution/bundle budgets; close confirmed gaps.
+- [ ] Finish page-by-page minimal admin cleanup: simplify navigation and duplicate controls, standardize tables, filters, empty/loading/error states and responsive layouts without removing useful functionality; verify all routes, dark mode, keyboard access, Persian/English and RTL with visual and functional regression tests.
+- [ ] Verify Top Page Views end-to-end with real SDK payloads, privacy settings, tenant/time scopes and partial-result behavior; ensure labels are localized and grouping/count semantics are documented.
 
-- [ ] Run sustained staging workloads at 1,000+ offered events/s with independently paced producers, representative payloads, and multiple tenants; record confirmed throughput, loss, p50/p95/p99, retry counts, queue age, DB resource use and exact durability totals.
-- [ ] Establish production SLOs and capacity targets from representative staging results; repeat fixed versus adaptive drain and selective retry experiments with multiple runs before changing production defaults.
-- [ ] Add multi-hour soak/endurance and burst tests, including retention, receipt cleanup, quota updates, intelligence jobs and concurrent queries.
-- [ ] Benchmark query, dimension, cohort, funnel and aggregate performance on millions of events; optimize indexes, cache invalidation and query plans only where measured.
-- [ ] Profile large-tenant quota scans, materialized accounting, queue pressure and lock contention during admission/drain/cleanup; validate all write paths including legacy replay and upgrade behavior.
-- [ ] Evaluate and implement cluster-wide rate enforcement where needed (tenant and per-IP policy, replica coordination and failure behavior); existing per-process tenant limits and durable quotas are not global request limits.
-- [ ] Verify noisy-neighbor isolation across ingestion, drain, query, intelligence and connection pools, including one hot tenant and skewed workloads.
-- [ ] Tune adaptive sampling and retry pressure using measured queue age/depth, admission capacity and rejection reasons; preserve explicit load shedding and durability semantics.
-- [ ] Add bounded queue-pressure-driven horizontal autoscaling with safe scale-in, resource limits and documented thresholds; validate shared DB bottlenecks before increasing replica count.
-- [ ] Extend existing Prometheus/Grafana/alerting with SDK delivery, receipt lookup, retry amplification, backlog age, restore-drill health and user-facing SLOs where gaps remain.
-- [ ] Validate optional external stream infrastructure and partitioning against current durable PostgreSQL queue; adopt Kafka/Redpanda or another broker only if workload and operational evidence justify it.
+## P2
 
-## P1 — Historical design goals requiring verification or a decision
+- [ ] Extend Top Page Views with drill-down from smart groups to exact paths, distinct identified users and sessions, and explicit route templates or conservative dynamic-slug grouping; test accuracy and cardinality.
+- [ ] Extend existing calculated metrics, advanced cohort rules and report filters where current contracts fall short; avoid duplicating implemented analytics.
+- [ ] Evaluate customizable dashboards and tenant-scoped saved report sharing against existing questions, graphs and dashboard functionality; implement missing capabilities.
+- [ ] Extend existing scheduled calculated-metric reports, CSV/JSON exports and PostgreSQL warehouse delivery only for unmet scheduling, format, destination, authorization, retry or retention needs.
+- [ ] Improve onboarding, SDK integration guides and setup diagnostics; maintain Persian/English parity.
+- [ ] Expand existing restricted Ask Analytics grammar with validated tenant-scoped queries and transparent metric definitions; keep unsupported requests explicit.
+- [ ] Extend anomaly evidence with explainable root-cause suggestions, uncertainty and evidence links; distinguish correlation from causation.
+- [ ] Evaluate predictive churn/retention models against held-out data and existing inference models before release.
+- [ ] Improve automated insights and existing model evaluation, drift monitoring, promotion/rollback and training-data privacy where measured gaps remain.
+- [ ] Evaluate notification integrations against existing webhook, retry, dead-letter and SMTP support; add missing Slack/Teams or email workflows and delivery tests.
+- [ ] Audit existing Web, Go, Node, Python, Android, Swift, Flutter and React Native SDK parity, packaging and release automation; prioritize verified gaps rather than duplicate SDKs.
 
-- [ ] Evaluate per-tenant retention, compression, cold archival to S3-compatible storage, retrieval and deletion guarantees; implement or validate missing lifecycle capabilities.
-- [ ] Evaluate proposed tenant/time partitioning and high-cardinality dimension controls using real workload measurements; preserve accurate segmentation semantics.
-- [ ] Verify tenant-scoped query credentials, optional mTLS, key rotation/audit, and SDK package distribution/bundle-size targets; implement missing controls only after compatibility review.
-- [ ] Reassess the historical >100k events/s aspiration after staged capacity milestones; document a feasible architecture and cost model before committing to that target.
+## P3
 
-## P2 — Analytics and product improvements (proposed)
-
-- [ ] Extend existing cohorts, segmentation and reports with reusable calculated metrics and advanced filters; avoid duplicating current funnel/retention functionality.
-- [ ] Add customizable dashboards and saved report sharing with tenant-scoped access controls where not already implemented.
-- [ ] Add scheduled reports and exports (CSV/JSON and warehouse destinations), with tenant authorization, retry handling and retention.
-- [ ] Improve product onboarding, SDK integration guides and setup diagnostics; maintain Persian/English parity.
-- [ ] Add accessibility, responsive layouts and localization regression checks for new and existing admin workflows.
-
-## P2 — Intelligence enhancements (proposed)
-
-- [ ] Add natural-language analytics with validated tenant-scoped queries and transparent metric definitions.
-- [ ] Extend existing anomaly detection and intelligence with explainable root-cause suggestions, confidence and evidence links.
-- [ ] Evaluate predictive churn/retention models against held-out data, existing buyer/inference models and measurable quality thresholds before release.
-- [ ] Add actionable automated insights and model-quality/drift monitoring improvements where missing, with human review and clear uncertainty.
-- [ ] Improve model evaluation, rollout, rollback and training-data privacy verification; reuse existing offline registry and inference infrastructure.
-
-## P2 — Integrations, SaaS and enterprise (proposed; scope approval required)
-
-- [ ] Review historical internal-tool/no-billing constraint before pursuing SaaS; decide whether subscriptions, self-service onboarding and commercial plan metering belong in scope.
-- [ ] If SaaS is approved, implement subscriptions/billing, cumulative usage metering distinct from current-storage quotas, plan enforcement and customer usage views.
-- [ ] Extend existing webhook notifications with Slack/Teams and email integrations where needed; add delivery tests, credential isolation and dead-letter monitoring.
-- [ ] Assess existing SDKs and prioritize genuinely missing language integrations, packaging and release automation.
-- [ ] Assess current OIDC/role support and implement missing enterprise SAML SSO, SCIM provisioning, fine-grained RBAC and audit export controls according to customer needs.
-- [ ] Evaluate configurable data residency and region-specific deployments against the original single-region design; implement only with approved operational/privacy requirements.
+- [ ] Evaluate optional external streaming infrastructure and partitioning against the durable PostgreSQL queue; adopt Kafka/Redpanda or another broker only with measured justification.
+- [ ] Reassess the historical >100k events/s aspiration after staged capacity milestones; document feasible architecture and cost before committing.
+- [ ] Decide whether SaaS, self-service onboarding and commercial billing belong in scope given the historical internal-tool constraint; only if approved, add cumulative billing metering distinct from storage quotas, subscriptions and plan enforcement.
+- [ ] Assess existing OIDC and roles against actual enterprise needs; implement missing SAML SSO, SCIM, fine-grained RBAC and audit export controls only with scope approval.
+- [ ] Evaluate configurable data residency and regional deployments against the single-region design; implement only with approved operational/privacy requirements.
