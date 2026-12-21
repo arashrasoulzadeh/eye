@@ -4,7 +4,7 @@ export function Card({ children, className = "", ...rest }: HTMLAttributes<HTMLD
   return (
     <div
       {...rest}
-      className={`rounded-xl border border-border bg-surface shadow-sm ${className}`}
+      className={`rounded-lg border border-border bg-surface ${className}`}
     >
       {children}
     </div>
@@ -13,7 +13,7 @@ export function Card({ children, className = "", ...rest }: HTMLAttributes<HTMLD
 
 export function CardHeader({ title, action }: { title: ReactNode; action?: ReactNode }) {
   return (
-    <div className="flex items-center justify-between border-b border-border px-5 py-4">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
       <h2 className="text-sm font-semibold text-fg">{title}</h2>
       {action}
     </div>
@@ -22,9 +22,9 @@ export function CardHeader({ title, action }: { title: ReactNode; action?: React
 
 export function StatCard({ label, value, hint }: { label: string; value: ReactNode; hint?: string }) {
   return (
-    <Card className="px-5 py-4">
-      <p className="text-xs font-medium uppercase tracking-wide text-fg-muted">{label}</p>
-      <p className="mt-2 text-3xl font-semibold text-fg">{value}</p>
+    <Card className="px-4 py-3">
+      <p className="text-xs font-medium text-fg-muted">{label}</p>
+      <p className="mt-1 text-2xl font-semibold tabular-nums text-fg">{value}</p>
       {hint && <p className="mt-1 text-xs text-fg-muted">{hint}</p>}
     </Card>
   );

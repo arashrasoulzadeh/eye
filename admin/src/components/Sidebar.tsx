@@ -64,17 +64,17 @@ export function Sidebar() {
   }
 
   return (
-    <aside className="sticky top-0 flex h-screen w-56 shrink-0 flex-col overflow-visible border-r border-border bg-surface">
-      <div className="flex items-center justify-between gap-2 px-5 py-5">
+    <aside className="flex w-full shrink-0 flex-col border-b border-border bg-surface md:sticky md:top-0 md:h-screen md:w-56 md:border-b-0 md:border-e">
+      <div className="flex items-center justify-between gap-2 px-4 py-3">
         <div className="flex items-center gap-2">
         <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent text-sm font-bold text-accent-fg">
           e
         </div>
-        <span className="text-sm font-semibold text-fg">eye admin</span>
+        <span className="text-sm font-semibold text-fg">eye</span>
         </div>
         <LanguageSwitcher />
       </div>
-      <div className="px-3 pb-4">
+      <div className="px-3 pb-3">
         <label className="mb-1 block px-2 text-[10px] font-medium uppercase tracking-wide text-fg-muted">{translate("Tenant scope", language)}</label>
         <Combobox selectionOnly disabled={loading || error} ariaLabel={translate("Tenant scope", language)}
           value={tenantId} onChange={setTenantId}
@@ -89,15 +89,16 @@ export function Sidebar() {
         <label className="mb-1 mt-3 block px-2 text-[10px] font-medium uppercase tracking-wide text-fg-muted">{translate("Global time", language)}</label>
         <TimeRangeSelector />
       </div>
-      <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-3">
+      <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-3 max-md:max-h-52">
         {primary.map((item) => {
           const active = isActive(item.href);
           return (
             <Link
               key={item.href}
+              aria-current={active ? "page" : undefined}
               onClick={() => setMoreOpen(false)}
               href={item.href}
-              className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
+              className={`flex items-center gap-3 rounded-md px-3 py-1.5 text-sm transition-colors ${
                 active ? "bg-accent/10 text-accent font-medium" : "text-fg-muted hover:bg-surface-2 hover:text-fg"
               }`}
             >
@@ -106,23 +107,23 @@ export function Sidebar() {
             </Link>
           );
         })}
-        <button type="button" aria-expanded={moreOpen} onClick={() => setMoreOpen((open) => !open)} className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm ${secondaryActive ? "bg-accent/10 text-accent font-medium" : "text-fg-muted hover:bg-surface-2 hover:text-fg"}`}>
-          <span className="flex items-center gap-3"><span className="w-4 text-center text-xs">⋯</span>{translate("More", language)} <span className="text-xs text-fg-muted">({secondary.length})</span></span>
+        <button type="button" aria-expanded={moreOpen} onClick={() => setMoreOpen((open) => !open)} className={`flex w-full items-center justify-between rounded-md px-3 py-1.5 text-sm ${secondaryActive ? "bg-accent/10 text-accent font-medium" : "text-fg-muted hover:bg-surface-2 hover:text-fg"}`}>
+          <span className="flex items-center gap-3"><span className="w-4 text-center text-xs">⋯</span>{translate("More", language)} </span>
           <span className="text-xs">{moreOpen ? "▴" : "▾"}</span>
         </button>
-        {moreOpen && <div data-testid="sidebar-more-items" className="mt-1 border-l border-border pl-2">{secondary.map((item) => {
+        {moreOpen && <div data-testid="sidebar-more-items" className="mt-1 border-s border-border ps-2">{secondary.map((item) => {
           const active = isActive(item.href);
-          return <Link key={item.href} href={item.href} onClick={() => setMoreOpen(false)} className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${active ? "bg-accent/10 text-accent font-medium" : "text-fg-muted hover:bg-surface-2 hover:text-fg"}`}><span className="w-4 text-center text-xs">{item.icon}</span>{translate(item.label, language)}</Link>;
+          return <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined} onClick={() => setMoreOpen(false)} className={`flex items-center gap-3 rounded-md px-3 py-1.5 text-sm transition-colors ${active ? "bg-accent/10 text-accent font-medium" : "text-fg-muted hover:bg-surface-2 hover:text-fg"}`}><span className="w-4 text-center text-xs">{item.icon}</span>{translate(item.label, language)}</Link>;
         })}</div>}
       </nav>
       <div className="border-t border-border p-3">
-        <div className="mb-2 rounded-md bg-surface-2 px-3 py-2 text-[11px] text-fg-muted" title="Current release commit">
-          <div className="uppercase tracking-wide">Release</div>
+        <div className="mb-1 flex items-center justify-between gap-2 px-3 py-1 text-[11px] text-fg-muted" title="Current release commit">
+          <div className="text-fg-muted">Release</div>
           <code className="font-mono text-accent">{release}</code>
         </div>
         <button
           onClick={logout}
-          className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-fg-muted hover:bg-surface-2 hover:text-fg"
+          className="flex w-full items-center gap-3 rounded-md px-3 py-1.5 text-sm text-fg-muted hover:bg-surface-2 hover:text-fg"
         >
           <span className="w-4 text-center text-xs">↩</span>
           Log out
