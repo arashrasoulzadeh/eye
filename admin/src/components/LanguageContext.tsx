@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 
 export type Language = "en" | "fa";
 type LanguageContextValue = { language: Language; setLanguage: (language: Language) => void; isPersian: boolean };
@@ -68,6 +68,48 @@ const BOARD_LABELS: Record<string, string> = {
   "unban": "رفع مسدودی در تنانت",
 };
 const TRANSLATIONS: Record<string, string> = {
+  "Help": "راهنما",
+  "Close help": "بستن راهنما",
+  "Track ingestion volume, session activity and technical metrics for the selected scope.": "حجم دریافت رویدادها، فعالیت نشست‌ها و شاخص‌های فنی محدودهٔ انتخابی را بررسی کنید.",
+  "Live Stream polls recent events continuously. Start without filters for a broad view, then narrow by tenant, event, or time range.": "پخش زنده رویدادهای اخیر را پیوسته دریافت می‌کند. ابتدا همهٔ رویدادها و سپس تنانت، رویداد یا بازهٔ زمانی مشخصی را بررسی کنید.",
+  "Build shareable API-backed queries with event filters, grouping, aggregations, and relative or absolute time ranges.": "پرس‌وجوهای قابل اشتراک با فیلتر رویداد، گروه‌بندی، تجمیع و بازه‌های زمانی نسبی یا مطلق بسازید.",
+  "Use this page for a focused chart from a question and time range. Graph data is loaded from the API, not calculated only in the browser.": "نمودار یک پرسش را در بازهٔ زمانی مشخص بررسی کنید. داده‌های نمودار از API دریافت می‌شوند.",
+  "Tenants isolate customer data and API keys. Open a tenant for usage, quotas, rotation, and related sessions.": "تنانت‌ها داده و کلید API مشتریان را جدا می‌کنند. برای مصرف، سهمیه، چرخش کلید و نشست‌ها، تنانت را باز کنید.",
+  "Sessions are ordered newest first. Open a session to inspect its compact journey, metadata, and event timeline.": "نشست‌ها از جدید به قدیم مرتب‌اند. برای بررسی مسیر، فراداده و رویدادها، نشست را باز کنید.",
+  "Events are ordered newest first. Open an event for its complete payload, dimensions, source, and linked session.": "رویدادها از جدید به قدیم مرتب‌اند. هر رویداد را برای بررسی بار داده، ابعاد، منبع و نشست مرتبط باز کنید.",
+  "Alerts are server-evaluated rules. Test destinations carefully; failed deliveries are retried and eventually appear in Dead Letters.": "قوانین هشدار در سرور ارزیابی می‌شوند. مقصدها را با دقت آزمایش کنید؛ ارسال‌های ناموفق تکرار شده و در نهایت در صف خطا ظاهر می‌شوند.",
+  "Replay a relative or absolute event range into the ingest pipeline. Verify the tenant and range before starting because this creates downstream traffic.": "بازهٔ رویدادها را به صف دریافت بازپخش کنید. قبل از شروع تنانت و بازه را بررسی کنید، زیرا این کار ترافیک اضافی ایجاد می‌کند.",
+  "Schemas are versioned and immutable. Registering the same name creates a new version without rewriting historical events.": "طرحواره‌ها نسخه‌بندی‌شده و تغییرناپذیرند. ثبت نام یکسان نسخه‌ای تازه بدون بازنویسی رویدادهای تاریخی ایجاد می‌کند.",
+  "Cohorts store reusable membership rules. Materialize recomputes the current matching session snapshot.": "گروه‌ها قوانین عضویت قابل‌استفاده مجدد را ذخیره می‌کنند. مادی‌سازی نشست‌های منطبق فعلی را دوباره محاسبه می‌کند.",
+  "Events by hour (cached)": "رویدادها بر حسب ساعت (کش‌شده)",
+  "Events by tenant (cached, top 8)": "رویدادها بر حسب تنانت (۸ تنانت برتر، کش‌شده)",
+  "Navigation": "ناوبری",
+  "Analysis": "تحلیل",
+  "Activity": "فعالیت",
+  "Product": "محصول",
+  "Administration": "مدیریت",
+  "Search pages": "جست‌وجوی صفحات",
+  "Development": "توسعه",
+  "Compression & Storage": "فشرده‌سازی و ذخیره‌سازی",
+  "Could not log out. Try again.": "خروج ناموفق بود. دوباره تلاش کنید.",
+  "Time range expression": "عبارت بازه زمانی",
+  "Examples:": "نمونه‌ها:",
+  "Apply range": "اعمال بازه",
+  "Enter a valid range, for example last 4 minutes or last 7 days.": "بازه‌ای معتبر وارد کنید؛ مثلاً ۴ دقیقه یا ۷ روز اخیر.",
+  "Admin API key": "کلید API مدیر",
+  "Sign in": "ورود",
+  "Sign in with SSO": "ورود یکپارچه",
+  "Invalid API key.": "کلید API نامعتبر است.",
+  "Could not sign in. Try again.": "ورود ناموفق بود. دوباره تلاش کنید.",
+  "Could not copy values.": "کپی مقادیر ناموفق بود.",
+  "Copy to clipboard": "کپی در کلیپ‌بورد",
+  "Copied": "کپی شد",
+  "Copy values": "کپی مقادیر",
+  "Inspect row": "بررسی ردیف",
+  "Close row details": "بستن جزئیات ردیف",
+  "Page {page} of {pages}": "صفحهٔ {page} از {pages}",
+  "Prev": "قبلی",
+
   "Combine up to five event-count conditions. Previewing does not modify membership; saving keeps the current time bounds.": "تا پنج شرط شمارش رویداد را ترکیب کنید. پیش‌نمایش عضویت را تغییر نمی‌دهد؛ ذخیره‌سازی حدود زمانی فعلی را نگه می‌دارد.",
   "Advanced cohort name": "نام گروه پیشرفته",
   "Save advanced cohort": "ذخیره گروه پیشرفته",
@@ -544,25 +586,66 @@ const TRANSLATIONS: Record<string, string> = {
   "Counts include retained, nonaggregated events only.": "فقط رویدادهای نگه‌داری‌شده و غیرتجمیعی شمارش می‌شوند.",
   "User counts exclude empty user IDs and do not estimate distinct people.": "شمارش کاربران شناسه‌های خالی را حذف می‌کند و تعداد افراد متمایز را برآورد نمی‌کند.",
 };
-function initialLanguage(): Language {
+const SORTED_TRANSLATIONS = Object.entries(TRANSLATIONS).sort(([a], [b]) => b.length - a.length);
+
+const LANGUAGE_EVENT = "eye-admin-language-change";
+let transientLanguage: Language = "en";
+
+function currentLanguage(): Language {
   if (typeof window === "undefined") return "en";
-  const stored = window.localStorage.getItem(STORAGE_KEY);
-  return stored === "fa" || stored === "en" ? stored : "en";
+  try {
+    return window.localStorage.getItem(STORAGE_KEY) === "fa" ? "fa" : "en";
+  } catch {
+    return transientLanguage;
+  }
 }
 
+function subscribeLanguage(notify: () => void) {
+  window.addEventListener(LANGUAGE_EVENT, notify);
+  window.addEventListener("storage", notify);
+  return () => {
+    window.removeEventListener(LANGUAGE_EVENT, notify);
+    window.removeEventListener("storage", notify);
+  };
+}
+
+function updateLanguage(next: Language) {
+  transientLanguage = next;
+  try { window.localStorage.setItem(STORAGE_KEY, next); } catch { /* use the current browser session */ }
+  window.dispatchEvent(new Event(LANGUAGE_EVENT));
+}
+
+function serverLanguage(): Language { return "en"; }
+
 export function LanguageProvider({ children }: { children: React.ReactNode }) {
-  const [language, setLanguageState] = useState<Language>(initialLanguage);
+  // A static server render cannot read localStorage. Match the server
+  // snapshot during hydration, then immediately read the persisted language
+  // through useSyncExternalStore so React also updates accessibility props.
+  const language = useSyncExternalStore(subscribeLanguage, currentLanguage, serverLanguage);
   useEffect(() => {
-    document.documentElement.lang = language;
-    document.documentElement.dir = language === "fa" ? "rtl" : "ltr";
-    translateDocument(language);
-    if (language === "fa") {
-      const observer = new MutationObserver(() => translateDocument(language));
-      observer.observe(document.body, { childList: true, characterData: true, subtree: true });
-      return () => observer.disconnect();
+    // Do not display or translate the initial server snapshot for saved Persian.
+    if (language !== currentLanguage()) return;
+    const root = document.documentElement;
+    root.lang = language;
+    root.dir = language === "fa" ? "rtl" : "ltr";
+    let observer: MutationObserver | undefined;
+    function finish() {
+      translateDocument(language);
+      root.removeAttribute("data-eye-language-pending");
+      if (language === "fa") {
+        observer = new MutationObserver(() => translateDocument(language));
+        observer.observe(document.body, { childList: true, characterData: true, subtree: true });
+      }
     }
+    // Wait for React to commit the translated tree before applying legacy
+    // text fallback to pages that have not yet migrated to explicit labels.
+    const frame = requestAnimationFrame(finish);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+    };
   }, [language]);
-  const value = useMemo(() => ({ language, isPersian: language === "fa", setLanguage: (next: Language) => { setLanguageState(next); window.localStorage.setItem(STORAGE_KEY, next); } }), [language]);
+  const value = useMemo(() => ({ language, isPersian: language === "fa", setLanguage: updateLanguage }), [language]);
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
 }
 
@@ -576,7 +659,7 @@ export function translate(value: string, language: Language): string {
 
 export function translateText(value: string, language: Language): string {
   if (language !== "fa") return value;
-  return Object.entries(TRANSLATIONS).sort(([a], [b]) => b.length - a.length).reduce((current, [english, persian]) => current.split(english).join(persian), value);
+  return SORTED_TRANSLATIONS.reduce((current, [english, persian]) => current.split(english).join(persian), value);
 }
 
 const TEXT_TRANSLATIONS = new WeakMap<Text, { original: string; rendered: string }>();
@@ -598,5 +681,5 @@ function translateDocument(language: Language) {
 export function LanguageSwitcher() {
   const { language, setLanguage } = useLanguage();
   const next = language === "fa" ? "en" : "fa";
-  return <button type="button" aria-label={next === "fa" ? "Switch to Persian" : "Switch to English"} title={next === "fa" ? "فارسی" : "English"} onClick={() => setLanguage(next)} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-surface-2 hover:text-fg"><span aria-hidden="true">{next === "fa" ? "🇮🇷" : "🇬🇧"}</span>{next === "fa" ? "فارسی" : "English"}</button>;
+  return <button type="button" aria-label={next === "fa" ? "Switch to Persian" : "تغییر زبان به انگلیسی"} title={next === "fa" ? "فارسی" : "English"} onClick={() => setLanguage(next)} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-surface-2 hover:text-fg">{next === "fa" ? "فارسی" : "English"}</button>;
 }

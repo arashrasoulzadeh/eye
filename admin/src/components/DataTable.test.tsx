@@ -140,3 +140,27 @@ describe("recoverable empty table filters", () => {
     } finally {window.localStorage.removeItem("eye.admin.language");}
   });
 });
+
+describe("row detail accessibility", () => {
+  it("dismisses row details with Escape and returns keyboard focus", async () => {
+    const user = userEvent.setup();
+    render(<DataTable columns={columns} rows={rows(1)} rowKey={r=>r.id}/>);
+    const trigger = screen.getByRole("button", { name: "Inspect row r0" });
+    await user.click(trigger);
+    expect(screen.getByRole("button", { name: "Close row details" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
+  it("does not claim clipboard success when writing fails", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("denied"));
+    render(<DataTable columns={columns} rows={rows(1)} rowKey={r=>r.id}/>);
+    await user.click(screen.getByRole("button", { name: "Inspect row r0" }));
+    await user.click(screen.getByRole("button", { name: "Copy values" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not copy values.");
+    expect(screen.queryByText("Copied")).not.toBeInTheDocument();
+    vi.restoreAllMocks();
+  });
+});

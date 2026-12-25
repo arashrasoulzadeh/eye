@@ -1,13 +1,13 @@
 @import "tailwindcss";
 
 :root {
-  --bg: #f7f8fa;
+  --bg: #f6f7f9;
   --surface: #ffffff;
-  --surface-2: #f1f3f6;
-  --border: #e3e6eb;
-  --fg: #16181d;
-  --fg-muted: #6b7280;
-  --accent: #4f46e5;
+  --surface-2: #eef0f4;
+  --border: #e0e4ea;
+  --fg: #1d2735;
+  --fg-muted: #596575;
+  --accent: #4338ca;
   --accent-fg: #ffffff;
   --danger: #dc2626;
   --success: #16a34a;
@@ -16,10 +16,10 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0b0c0f;
-    --surface: #15171c;
-    --surface-2: #1c1f26;
-    --border: #2a2d35;
+    --bg: #101218;
+    --surface: #181c24;
+    --surface-2: #212631;
+    --border: #343a47;
     --fg: #e7e9ee;
     --fg-muted: #9aa0ab;
     --accent: #818cf8;
@@ -53,16 +53,35 @@
 body {
   background: var(--bg);
   color: var(--fg);
+  color-scheme: light dark;
+}
+
+html[data-eye-language-pending] body {
+  visibility: hidden;
 }
 
 html[lang="fa"] body {
   font-family: var(--font-vazirmatn), var(--font-geist-sans), sans-serif;
 }
 
-/* Guidance is consolidated into the top-right HelpIcon. Keep legacy page
-   disclosure panels out of the content flow while older pages migrate. */
-.admin-content details {
-  display: none;
+.admin-content h1 {
+  font-size: clamp(1.25rem, 1.1rem + .6vw, 1.625rem);
+  line-height: 1.35;
+  letter-spacing: -.025em;
+}
+
+html[lang="fa"] .admin-content h1 {
+  letter-spacing: normal;
+}
+
+/* Keep native disclosure functionality available on every page. */
+.admin-content details > summary {
+  cursor: pointer;
+}
+
+:where(button, a, summary, input, select, textarea):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 
 ::selection {

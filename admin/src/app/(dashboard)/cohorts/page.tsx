@@ -1,4 +1,5 @@
 "use client";
+import { useRequestGate } from "@/lib/request-gate";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, Cohort, Tenant, ApiError } from "@/lib/api";
 import { Card, CardHeader } from "@/components/Card";
@@ -20,7 +21,7 @@ export default function CohortsPage() {
   const [tenantId, setTenantId] = useState("");
   const activeTenant = useRef(tenantId);
   useLayoutEffect(() => { activeTenant.current = tenantId; }, [tenantId]);
-  const requestId = useRef(0);
+  const requestId = useRequestGate();
   useEffect(() => { if (globalTenant && globalTenant !== tenantId) setTenantId(globalTenant); }, [globalTenant, tenantId]);
   const [cohorts, setCohorts] = useState<Cohort[]>([]);
   const [resultTenant, setResultTenant] = useState("");
@@ -44,26 +45,26 @@ export default function CohortsPage() {
     }).catch((e) => push("error", e instanceof ApiError ? e.message : "Failed to load tenants"));
   }, [push]);
 
-  useEffect(() => { if (!tenantId) return; api.events.list({ tenant_id: tenantId, limit: 100, sort: "desc" }).then((events) => { const items = Array.isArray(events) ? events : []; setEventNameOptions([...new Set(items.map((event) => event.EventName))].map((value) => ({ value }))); }).catch((e) => push("error", e instanceof ApiError ? e.message : "Failed to load event names")); }, [push, tenantId]);
+  useEffect(() => { if (!tenantId) return; api.events.list({ tenant_id: tenantId, limit: 100, sort: "desc" }).then((events) => { const items = Array.isArray(events) ? events : []; setEventNameOptions([...new Set(items.map((event) => event.EventName))].map((value) => ({ value }))); }).catch((e) => push("error", e instanceof ApiError ? e.message : "Failed to load event names")); }, [push, tenantId, requestId]);
 
   const refresh = useCallback(async (query: TableQuery = { filter: "", sortKey: "created", sortDir: "desc", page: 0 }) => {
     if (!tenantId || activeTenant.current !== tenantId) return;
-    const id = ++requestId.current;
+    const id = requestId.begin();
     setLoading(true);
     try {
       const page = await api.cohorts.listPage(tenantId, { filter: query.filter, dir: query.sortDir, limit: 10, offset: query.page * 10 });
-      if (id !== requestId.current || activeTenant.current !== tenantId) return;
+      if (!requestId.isCurrent(id) || activeTenant.current !== tenantId) return;
       if (page.items.some(item => item.TenantID !== tenantId)) throw Error("cohort scope mismatch");
       setCohorts(page.items); setTotalCohorts(page.total); setResultTenant(tenantId);
     } catch (e) {
-      if (id === requestId.current && activeTenant.current === tenantId) push("error", e instanceof ApiError ? e.message : "Failed to load cohorts");
-    } finally { if (id === requestId.current && activeTenant.current === tenantId) setLoading(false); }
-  }, [push, tenantId]);
+      if (requestId.isCurrent(id) && activeTenant.current === tenantId) push("error", e instanceof ApiError ? e.message : "Failed to load cohorts");
+    } finally { if (requestId.isCurrent(id) && activeTenant.current === tenantId) setLoading(false); }
+  }, [push, tenantId, requestId]);
 
   useEffect(() => {
     void refresh();
-    return () => { requestId.current++; };
-  }, [refresh]);
+    return () => { requestId.invalidate(); };
+  }, [refresh, requestId]);
 
   async function create() {
     if (!name.trim() || !eventName.trim() || !tenantId) return;

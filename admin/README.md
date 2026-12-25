@@ -1,36 +1,26 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Eye admin
 
-## Getting Started
+Next.js admin console for the Eye analytics service. The app talks to the Go backend via its authenticated server-side proxy.
 
-First, run the development server:
+## Development
 
-```bash
+From this directory, install dependencies and start the app:
+
+```sh
+npm ci
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Set `ADMIN_API_KEY` to match the server and configure `BACKEND_URL` (defaults to `http://localhost:8080`). Start the backend from the repository root with `make server`, then open http://localhost:3000 and sign in.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Validation
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```sh
+npm test
+npm run lint
+npm run build
+```
 
-## Learn More
+The Playwright suite (`npm run test:e2e`) requires a running backend and admin console. See the [project setup guide](../docs/getting-started/README.md) and [admin guide](../docs/admin/README.md).
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+The route registry in `src/lib/navigation.ts` defines sidebar groups, page search and active route titles. Add new non-redirect dashboard routes there and provide their Persian labels in the shared language context.

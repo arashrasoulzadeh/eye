@@ -1,6 +1,7 @@
 "use client";
+import { useRequestGate } from "@/lib/request-gate";
 import { useTenant } from "@/components/TenantContext";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, DashboardCache } from "@/lib/api";
 import { StatCard, Card, CardHeader } from "@/components/Card";
 import { LineTrend, BarBreakdown } from "@/components/Chart";
@@ -9,14 +10,13 @@ import { previousPeriod } from "@/lib/funnel";
 import { DashboardEvents } from "@/components/DashboardEvents";
 import { translate, useLanguage } from "@/components/LanguageContext";
 import { Button } from "@/components/Button";
-import Link from "next/link";
 import { formatTimeRange, useTimeRange } from "@/components/TimeRangeContext";
 
 export default function Dashboard() {
   const { language } = useLanguage();
   const t = (text: string) => translate(text, language);
   const [snapshot, setSnapshot] = useState<{ tenantId: string; hours: string; cache: DashboardCache; previous: DashboardCache | null }>();
-  const request = useRef(0);
+  const request = useRequestGate();
   const { from: globalFrom, to: globalTo, hours } = useTimeRange();
   const [error, setError] = useState(""), [loading, setLoading] = useState(true);
   const timeRangeLabel = formatTimeRange(hours);
@@ -34,7 +34,7 @@ export default function Dashboard() {
 
   const load = useCallback(async () => {
     if (scopeLoading || !globalFrom || !globalTo) return;
-    const id = ++request.current;
+    const id = request.begin();
     setLoading(true);
     setError("");
     try {
@@ -42,18 +42,18 @@ export default function Dashboard() {
         api.dashboardCache({ tenant_id: tenantId, from_ts: globalFrom, to_ts: globalTo }),
         api.dashboardCache({ tenant_id: tenantId, ...previousPeriod(globalFrom, globalTo) }).catch(() => null),
       ]);
-      if (request.current === id) setSnapshot({ tenantId, hours, cache: data, previous: prior });
+      if (request.isCurrent(id)) setSnapshot({ tenantId, hours, cache: data, previous: prior });
     } catch (e) {
-      if (request.current === id) setError(e instanceof ApiError ? e.message : "Failed to load dashboard metrics");
+      if (request.isCurrent(id)) setError(e instanceof ApiError ? e.message : "Failed to load dashboard metrics");
     } finally {
-      if (request.current === id) setLoading(false);
+      if (request.isCurrent(id)) setLoading(false);
     }
-  }, [globalFrom, globalTo, tenantId, scopeLoading, hours]);
+  }, [globalFrom, globalTo, tenantId, scopeLoading, hours, request]);
 
   useEffect(() => {
     void load();
-    return () => { request.current++; };
-  }, [load]);
+    return () => { request.invalidate(); };
+  }, [load, request]);
   const hourlyAverage = cache?.events_by_hour?.length ? cache.events_by_hour.reduce((sum, point) => sum + point.value, 0) / cache.events_by_hour.length : 0;
   const cachedAtMs = cache ? (cache.cached_at < 100000000000 ? cache.cached_at * 1000 : cache.cached_at) : 0;
   const eventsPerMinute = hourlyAverage / 60;
@@ -82,7 +82,7 @@ export default function Dashboard() {
             </li>
           </ul>
         </div>
-        <div className="flex shrink-0 flex-wrap gap-2">
+        <div className="flex shrink-0 flex-wrap gap-2 print:hidden">
           <Button variant="secondary" onClick={() => window.print()}>{t("Print report")}</Button>
           <Button variant="secondary" onClick={downloadReport} disabled={!cache}>{t("Download CSV")}</Button>
           <Button variant="secondary" onClick={() => void load()} loading={loading}>{t("Refresh")}</Button>
@@ -106,13 +106,13 @@ export default function Dashboard() {
 
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
-          <CardHeader title="Events by hour (cached)" />
+          <CardHeader title={t("Events by hour (cached)")} />
           <div className="p-5">
             <LineTrend data={cache ? cache.events_by_hour : []} />
           </div>
         </Card>
         <Card>
-          <CardHeader title="Events by tenant (cached, top 8)" />
+          <CardHeader title={t("Events by tenant (cached, top 8)")} />
           <div className="p-5">
             <BarBreakdown data={cache ? cache.events_by_tenant : []} />
           </div>
@@ -134,28 +134,6 @@ export default function Dashboard() {
         </div>
       </details>
 
-      <Card className="mt-6">
-        <CardHeader title="Quick links" />
-        <div className="grid grid-cols-2 gap-3 p-5 sm:grid-cols-3">
-          {[
-            ["Manage tenants", "/tenants"],
-            ["Browse events", "/events"],
-            ["Funnels", "/analytics/funnel"],
-            ["Send a test event", "/test-event"],
-            ["Register a schema", "/schemas"],
-            ["View sessions", "/sessions"],
-          ].map(([label, href]) => (
-            <Link
-              key={href}
-              href={href}
-              className="rounded-lg border border-border px-3 py-2.5 text-sm text-fg hover:border-accent hover:text-accent"
-            >
-              {translate(label, language)}
-            </Link>
-          ))}
-        </div>
-      </Card>
-      <Card className="mt-6"><CardHeader title="Recommended next steps"/><div className="grid gap-3 p-5 sm:grid-cols-3"><Link href="/health" className="rounded-lg border border-border p-3 text-sm hover:border-accent"><p className="font-medium text-fg">Review system health</p><p className="mt-1 text-xs text-fg-muted">SLO, anomalies, alerts, and dead letters.</p></Link><Link href="/analytics" className="rounded-lg border border-border p-3 text-sm hover:border-accent"><p className="font-medium text-fg">Investigate trends</p><p className="mt-1 text-xs text-fg-muted">Open a shareable query for the current range.</p></Link><Link href="/stream" className="rounded-lg border border-border p-3 text-sm hover:border-accent"><p className="font-medium text-fg">Watch live traffic</p><p className="mt-1 text-xs text-fg-muted">Inspect the latest events and sessions.</p></Link></div></Card>
     </div>
   );
 }

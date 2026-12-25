@@ -1,23 +1,17 @@
 "use client";
-import { useState } from "react";
+
+import { translate, useLanguage } from "./LanguageContext";
+import { useClipboardFeedback } from "./useClipboardFeedback";
 
 export function CopyButton({ value, label }: { value: string; label?: string }) {
-  const [copied, setCopied] = useState(false);
+  const { language } = useLanguage();
+  const t = (text: string) => translate(text, language);
+  const { status, copy } = useClipboardFeedback(1200);
   return (
-    <button
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(value);
-        } catch {
-          // clipboard unavailable, ignore
-        }
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1200);
-      }}
+    <span className="inline-flex max-w-full flex-wrap items-baseline gap-1"><button type="button" onClick={() => void copy(value)}
       className="font-mono text-xs text-fg-muted hover:text-accent"
-      title="Copy to clipboard"
-    >
-      {copied ? "copied!" : label || value}
-    </button>
+      title={t("Copy to clipboard")}>
+      {status === "copied" ? t("Copied") : label || value}
+    </button>{status === "error" && <span role="alert" className="text-xs text-danger">{t("Could not copy values.")}</span>}</span>
   );
 }

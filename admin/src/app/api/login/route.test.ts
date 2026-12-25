@@ -55,3 +55,10 @@ describe("POST /api/login", () => {
     process.env.NODE_ENV = originalNodeEnv;
   });
 });
+
+it.each(["{", "null", "[]", '{"key":123}', "{}"])("rejects malformed or invalid login bodies without setting cookies: %s", async body => {
+  process.env.ADMIN_API_KEY = "configured-admin-key";
+  const response = await POST(new Request("http://localhost/api/login", { method: "POST", body }));
+  expect(response.status).toBe(400);
+  expect(response.headers.has("set-cookie")).toBe(false);
+});

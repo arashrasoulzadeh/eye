@@ -1,6 +1,7 @@
 "use client";
+import { useRequestGate } from "@/lib/request-gate";
 import { IntelligenceTags } from "@/components/IntelligenceTags";
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { translate, useLanguage } from "@/components/LanguageContext";
 import { api, Event, Tenant, Session, ApiError } from "@/lib/api";
@@ -48,7 +49,7 @@ function EventsExplorer({ initialEventName, query }: {
   const [searchDraft, setSearchDraft] = useState("");
   const [textSearch, setTextSearch] = useState("");
   const [searchError, setSearchError] = useState("");
-  const requestId = useRef(0);
+  const requestId = useRequestGate();
   const tenantId = query.get("tenant_id") ?? globalTenant;
   const [sessionId, setSessionId] = useState("");
   const [loading, setLoading] = useState(false);
@@ -80,7 +81,7 @@ function EventsExplorer({ initialEventName, query }: {
   const invalidSearch = !!textSearch && (!tenantId || globalFrom < 0 || globalTo < globalFrom || globalTo - globalFrom > 31 * 86400000 || new TextEncoder().encode(textSearch).length > 256);
   const load = useCallback(async () => {
     if (scopeLoading || !globalTo) return;
-    const id = ++requestId.current;
+    const id = requestId.begin();
     setSearchError("");
     setEvents([]); setTotalEvents(0);
     if (invalidSearch) { setLoading(false); return; }
@@ -97,20 +98,20 @@ function EventsExplorer({ initialEventName, query }: {
           limit: 10,
           offset: 0,
         });
-      if (id === requestId.current) { setEvents(page.items); setTotalEvents(page.total); }
+      if (requestId.isCurrent(id)) { setEvents(page.items); setTotalEvents(page.total); }
     } catch (e) {
-      if (id === requestId.current) {
+      if (requestId.isCurrent(id)) {
         if (textSearch) setSearchError("Could not search events.");
         else push("error", e instanceof ApiError ? e.message : "Failed to load events");
       }
     } finally {
-      if (id === requestId.current) setLoading(false);
+      if (requestId.isCurrent(id)) setLoading(false);
     }
-  }, [eventName, push, sessionId, tenantId, globalFrom, globalTo, scopeLoading, textSearch, invalidSearch]);
+  }, [eventName, push, sessionId, tenantId, globalFrom, globalTo, scopeLoading, textSearch, invalidSearch, requestId]);
 
   async function loadTable(query: TableQuery) {
     if (scopeLoading || !globalTo || invalidSearch) return;
-    const id = ++requestId.current;
+    const id = requestId.begin();
     setSearchError("");
     setLoading(true);
     try {
@@ -124,14 +125,14 @@ function EventsExplorer({ initialEventName, query }: {
         sort: query.sortDir,
         limit: 10,
         offset: query.page * 10,
-      }); if (id === requestId.current) { setEvents(page.items); setTotalEvents(page.total); }
+      }); if (requestId.isCurrent(id)) { setEvents(page.items); setTotalEvents(page.total); }
     } catch (e) {
-      if (id === requestId.current) {
+      if (requestId.isCurrent(id)) {
         if (textSearch) setSearchError("Could not search events.");
         else push("error", e instanceof ApiError ? e.message : "Failed to load events");
       }
     } finally {
-      if (id === requestId.current) setLoading(false);
+      if (requestId.isCurrent(id)) setLoading(false);
     }
   }
 
@@ -140,8 +141,8 @@ function EventsExplorer({ initialEventName, query }: {
     api.tenants.list().then(setTenants).catch((e) => push("error", e instanceof ApiError ? e.message : "Failed to load tenants"));
     if (scopeLoading || !globalTo) return;
     api.sessions.list({ tenant_id: tenantId, from_ts: globalFrom, to_ts: globalTo }).then((page) => setSessions(page.items)).catch((e) => push("error", e instanceof ApiError ? e.message : "Failed to load sessions"));
-    return () => { requestId.current++; };
-  }, [load, push, scopeLoading, tenantId, globalFrom, globalTo]);
+    return () => { requestId.invalidate(); };
+  }, [load, push, scopeLoading, tenantId, globalFrom, globalTo, requestId]);
 
   useEffect(() => { if (!scopeLoading && globalTo) api.eventOptions(tenantId, "", false, { from_ts: globalFrom, to_ts: globalTo }).then((options) => setEventNameOptions((Array.isArray(options) ? options : []).map((option) => ({ value: option.value })))).catch((e) => push("error", e instanceof ApiError ? e.message : "Failed to load event names")); }, [tenantId, push, globalFrom, globalTo, scopeLoading]);
 
