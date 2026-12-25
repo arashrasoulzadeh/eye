@@ -1,8 +1,8 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 
-import { translate, type Language } from "@/components/LanguageContext";
+import { translate, useLanguage, type Language } from "@/components/LanguageContext";
 
 export const TIME_RANGES = [
   { value: "0.0166667", label: "Last minute" },
@@ -68,31 +68,76 @@ export function useTimeRange() { return useContext(TimeRangeContext) || { hours:
 
 export function TimeRangeSelector() {
   const { hours, setHours } = useTimeRange();
+  const { language } = useLanguage();
+  const t = (value: string) => translate(value, language);
+  const panelId = useId();
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const field = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(false);
+
+  function close(restoreFocus = false) {
+    setOpen(false);
+    if (restoreFocus) trigger.current?.focus();
+  }
+
+  useEffect(() => {
+    if (!open) return;
+    field.current?.focus();
+    function outside(event: MouseEvent) {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    }
+    document.addEventListener("mousedown", outside);
+    return () => document.removeEventListener("mousedown", outside);
+  }, [open]);
+
   function apply(value: string) {
     const parsed = /^\d+(?:\.\d+)?$/.test(value.trim()) ? Number(value) : parseTimeRange(value);
-    if (!parsed || parsed < 1 / 60 || parsed > 2160 * 24) {
-      setError("Use a range like: last 4 minutes, last 2 hours, last 7 days, or last month");
+    if (!parsed || !Number.isFinite(parsed) || parsed < 1 / 60 || parsed > 2160 * 24) {
+      setError(true);
       return;
     }
-    setError("");
-    setOpen(false);
+    setError(false);
     setInput("");
     setHours(String(parsed));
+    close(true);
   }
-  return <div className="relative">
-    <button type="button" onClick={() => { setOpen((value) => !value); setError(""); }} className="flex w-full items-center justify-between rounded-lg border border-border bg-surface px-3 py-2 text-left text-sm text-fg hover:border-accent">
-      <span className="truncate">{formatTimeRange(hours)}</span><span className="ml-2 text-xs text-fg-muted">▾</span>
-    </button>
-    {open && <div className="absolute left-0 top-0 z-40 w-80 rounded-xl border border-border bg-surface p-3 shadow-xl">
-      <div className="mb-2 flex items-center justify-between"><span className="text-xs font-semibold text-fg">Global time range</span><button type="button" onClick={() => setOpen(false)} className="text-xs text-fg-muted">Esc</button></div>
-      <input autoFocus value={input} onChange={(event) => { setInput(event.target.value); setError(""); }} onKeyDown={(event) => { if (event.key === "Enter") apply(input); if (event.key === "Escape") setOpen(false); }} placeholder="last 4 minutes" className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-fg outline-none focus:border-accent focus:ring-2 focus:ring-accent/20" />
-      <p className="mt-2 text-[11px] text-fg-muted">Examples: last 1m · last 4 minutes · last 2h · last month · now-30m</p>
-      {error && <p className="mt-2 text-[11px] text-danger">{error}</p>}
-      <div className="mt-3 grid grid-cols-2 gap-1">{TIME_RANGES.map((range) => <button key={range.value} type="button" onClick={() => apply(range.value)} className="rounded-md px-2 py-1.5 text-left text-xs text-fg-muted hover:bg-surface-2 hover:text-accent">{range.label}</button>)}</div>
-      <button type="button" onClick={() => apply(input)} disabled={!input.trim()} className="mt-3 w-full rounded-lg bg-accent px-3 py-2 text-xs font-medium text-accent-fg disabled:opacity-50">Apply range</button>
-    </div>}
-  </div>;
+
+  return (
+    <div ref={root} className="relative" onKeyDown={event => {
+      if (open && event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        close(true);
+      }
+    }}>
+      <button ref={trigger} type="button" aria-expanded={open} aria-controls={panelId}
+        onClick={() => { setOpen(value => !value); setError(false); }}
+        className="flex w-full items-center justify-between gap-2 rounded-lg border bg-surface px-3 py-2 text-start text-sm text-fg hover:border-accent">
+        <span className="truncate">{formatTimeRange(hours, language)}</span><span aria-hidden="true" className="text-xs text-fg-muted">▾</span>
+      </button>
+      {open && <div id={panelId} className="absolute end-0 top-full z-40 mt-2 w-[min(20rem,calc(100vw-2rem))] rounded-xl border bg-surface p-3 shadow-xl md:start-0 md:end-auto">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-fg">{t("Global time range")}</span>
+          <button type="button" aria-label={t("Close")} onClick={() => close(true)} className="rounded px-2 py-1 text-xs text-fg-muted hover:bg-surface-2">Esc</button>
+        </div>
+        <input ref={field} dir="ltr" aria-label={t("Time range expression")} aria-invalid={error} value={input} onChange={event => { setInput(event.target.value); setError(false); }}
+          onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); apply(input); } }}
+          placeholder="last 4 minutes"
+          className="w-full rounded-lg border bg-surface px-3 py-2 text-sm text-fg outline-none focus:border-accent focus:ring-2 focus:ring-accent/20" />
+        <p className="mt-2 text-xs text-fg-muted">{t("Examples:")} <bdi dir="ltr">last 1m · last 2h · last month · now-30m</bdi></p>
+        {error && <p role="alert" className="mt-2 text-xs text-danger">{t("Enter a valid range, for example last 4 minutes or last 7 days.")}</p>}
+        <div className="mt-3 grid grid-cols-2 gap-1">
+          {TIME_RANGES.map(range => <button key={range.value} type="button" aria-pressed={Math.abs(Number(hours) - Number(range.value)) < 0.00001}
+            onClick={() => apply(range.value)} className="rounded-md px-2 py-2 text-start text-xs text-fg-muted hover:bg-surface-2 aria-pressed:bg-accent/10 aria-pressed:text-accent">
+            {t(range.label)}
+          </button>)}
+        </div>
+        <button type="button" onClick={() => apply(input)} disabled={!input.trim()}
+          className="mt-3 w-full rounded-lg bg-accent px-3 py-2 text-xs font-medium text-accent-fg disabled:opacity-50">{t("Apply range")}</button>
+      </div>}
+    </div>
+  );
 }

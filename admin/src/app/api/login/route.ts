@@ -1,7 +1,16 @@
 import { NextResponse } from "next/server";
 
 export async function POST(req: Request) {
-  const { key } = await req.json();
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ ok: false }, { status: 400 });
+  }
+  if (!body || typeof body !== "object" || !("key" in body) || typeof body.key !== "string" || !body.key) {
+    return NextResponse.json({ ok: false }, { status: 400 });
+  }
+  const { key } = body;
   const configuredAdminKey = process.env.ADMIN_API_KEY;
   if (configuredAdminKey && key === configuredAdminKey) {
     const res = NextResponse.json({ ok: true });

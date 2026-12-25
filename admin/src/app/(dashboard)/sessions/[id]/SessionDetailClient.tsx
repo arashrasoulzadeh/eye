@@ -1,4 +1,5 @@
 "use client";
+import { useRequestGate } from "@/lib/request-gate";
 import { useTenant } from "@/components/TenantContext";
 import { useTimeRange } from "@/components/TimeRangeContext";
 import { IntelligenceTags } from "@/components/IntelligenceTags";
@@ -48,14 +49,14 @@ export default function SessionDetailClient() {
   const [loadedScope, setLoadedScope] = useState("");
   const [streamStatus, setStreamStatus] = useState<DurableSessionStatus>("connecting");
   const [tableGeneration, setTableGeneration] = useState(0);
-  const tableRequest = useRef(0);
+  const tableRequest = useRequestGate();
   const journeyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (scopeLoading) return;
     let cancelled = false;
     async function load() {
-      tableRequest.current++;
+      tableRequest.invalidate();
       setLoading(true);
       setLoadError("");
       setEvents([]);
@@ -101,13 +102,13 @@ export default function SessionDetailClient() {
     void load();
     return () => {
       cancelled = true;
-      tableRequest.current++;
+      tableRequest.invalidate();
     };
-  }, [sessionId, push, tenantId, scopeLoading, from, to, scopeKey]);
+  }, [sessionId, push, tenantId, scopeLoading, from, to, scopeKey, tableRequest]);
 
   async function loadEventTable(query: TableQuery) {
     if (!session || loadedScope !== scopeKey || streamStatus === "resetting") return;
-    const request = ++tableRequest.current;
+    const request = tableRequest.begin();
     setTableLoading(true);
     try {
       const page = await api.events.listPage({
@@ -119,16 +120,16 @@ export default function SessionDetailClient() {
         offset: query.page * 10,
         sort: query.sortDir,
       });
-      if (request !== tableRequest.current) return;
+      if (!tableRequest.isCurrent(request)) return;
       setTableEvents(uniqueEvents(page.items.filter(e => e.TenantID === session.TenantID && e.SessionID === sessionId)));
       setEventTotal(page.total);
     } catch (e) {
-      if (request !== tableRequest.current) return;
+      if (!tableRequest.isCurrent(request)) return;
       const message = e instanceof ApiError ? e.message : "Failed to load session events";
       setLoadError(message);
       push("error", message);
     } finally {
-      if (request === tableRequest.current) setTableLoading(false);
+      if (tableRequest.isCurrent(request)) setTableLoading(false);
     }
   }
 
@@ -159,7 +160,7 @@ export default function SessionDetailClient() {
           setSession(freshSession);
           setDetailsVerified(true);
         }
-        tableRequest.current++;
+        tableRequest.invalidate();
         setTableEvents(uniqueEvents(tableRows));
         setEventTotal(total);
         setTableLoading(false);
@@ -167,7 +168,7 @@ export default function SessionDetailClient() {
       },
       onReset: () => {
         setDetailsVerified(false);
-        tableRequest.current++;
+        tableRequest.invalidate();
         setEvents([]);
         setTableEvents([]);
         setEventTotal(0);
@@ -183,7 +184,7 @@ export default function SessionDetailClient() {
       onStatus: setStreamStatus,
     });
     return stop;
-  }, [sessionId, resolvedTenant, resolvedSessionId, tenantId, scopeLoading, from, scopeKey, loadedScope, loading]);
+  }, [sessionId, resolvedTenant, resolvedSessionId, tenantId, scopeLoading, from, scopeKey, loadedScope, loading, tableRequest]);
 
   const deviceEntries = useMemo(() => {
     if (!session) return [];

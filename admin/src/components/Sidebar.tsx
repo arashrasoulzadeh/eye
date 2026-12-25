@@ -1,133 +1,124 @@
 "use client";
+
 import Link from "next/link";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Combobox } from "@/components/Combobox";
 import { useTenant } from "@/components/TenantContext";
 import { TimeRangeSelector } from "@/components/TimeRangeContext";
 import { LanguageSwitcher, translate, useLanguage } from "@/components/LanguageContext";
-
-const NAV = [
-  { href: "/dashboard", label: "Dashboard", icon: "⌂" },
-  { href: "/query", label: "Query Explorer", icon: "⌘" },
-  { href: "/dimensions", label: "Dimensions Explorer", icon: "▦" },
-  { href: "/stream", label: "Live Stream", icon: "◉" },
-  { href: "/analytics", label: "Analytics", icon: "▥" },
-  { href: "/analytics/funnel", label: "Funnels", icon: "↘" },
-  { href: "/analytics/retention", label: "Retention", icon: "↺" },
-  { href: "/health", label: "Health Center", icon: "♥" },
-  { href: "/tenants", label: "Tenants", icon: "◆" },
-  { href: "/sessions", label: "Sessions", icon: "⎘" },
-  { href: "/users", label: "Users", icon: "♙" },
-  { href: "/intelligence", label: "Intelligence", icon: "✦" },
-  { href: "/leaderboards", label: "Leaderboards", icon: "♜" },
-  { href: "/events", label: "Events", icon: "▤" },
-  { href: "/alerts", label: "Alerts", icon: "!" },
-  { href: "/operations", label: "Operations", icon: "⚑" },
-  { href: "/admin-users", label: "Admin Users", icon: "♙" },
-  { href: "/admin-teams", label: "Admin Teams", icon: "♧" },
-  { href: "/graphs", label: "Graphs", icon: "◒" },
-  { href: "/questions", label: "Questions", icon: "?" },
-  { href: "/test-event", label: "Test Event", icon: "▶" },
-  { href: "/cdn-test", label: "CDN Test", icon: "⧉" },
-  { href: "/schemas", label: "Schemas", icon: "{ }" },
-  { href: "/cohorts", label: "Cohorts", icon: "◔" },
-  { href: "/feature-flags", label: "Feature Flags", icon: "⚙" },
-  { href: "/compression", label: "Compression & Storage", icon: "▣" },
-  { href: "/aggregations", label: "Aggregations", icon: "Σ" },
-  { href: "/anomalies", label: "Anomalies", icon: "△" },
-  { href: "/audit-log", label: "Audit Log", icon: "≡" },
-  { href: "/dead-letters", label: "Dead Letters", icon: "!" },
-  { href: "/replay", label: "Replay", icon: "↻" },
-  { href: "/experiments", label: "Experiments", icon: "◈" },
-  { href: "/settings", label: "Settings", icon: "⚙" },
-  { href: "/slo", label: "SLO & Error Budget", icon: "◷" },
-];
+import { DASHBOARD, NAVIGATION_GROUPS, navigationItemForPath } from "@/lib/navigation";
 
 export function Sidebar() {
-  const pathname = usePathname();
+  const pathname = usePathname() || "/dashboard";
   const router = useRouter();
-  const [moreOpen, setMoreOpen] = useState(false);
+  const navId = useId();
+  const [mobile, setMobile] = useState<{ path: string; open: boolean }>();
+  const [selection, setSelection] = useState<{ path: string; group: string | null }>();
+  const [logoutError, setLogoutError] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const { tenants, tenantId, setTenantId, loading, error, refreshTenants } = useTenant();
   const { language } = useLanguage();
-  const primary = NAV.slice(0, 12);
-  const secondary = NAV.slice(12);
-  // Analytics has dedicated child routes. Keep the parent exact-match only so
-  // Funnel and Retention never appear selected at the same time as Analytics.
-  const isActive = (href: string) => pathname === href || (href !== "/analytics" && pathname?.startsWith(href + "/"));
-  const secondaryActive = secondary.some((item) => isActive(item.href));
+  const t = (value: string) => translate(value, language);
+  const current = navigationItemForPath(pathname);
+  const activeGroup = NAVIGATION_GROUPS.find(group => group.items.some(item => item.href === current?.href))?.label;
+  const expanded = selection?.path === pathname ? selection.group : activeGroup ?? null;
+  const mobileOpen = mobile?.path === pathname && mobile.open;
   const release = (process.env.NEXT_PUBLIC_RELEASE || "development").replace(/^sha-/, "").slice(0, 12);
 
   async function logout() {
-    await fetch("/api/logout", { method: "POST" });
-    router.push("/login");
+    setLoggingOut(true);
+    setLogoutError(false);
+    try {
+      const result = await fetch("/api/logout", { method: "POST" });
+      if (!result.ok) throw new Error("logout failed");
+      router.push("/login");
+    } catch {
+      setLogoutError(true);
+    } finally {
+      setLoggingOut(false);
+    }
+  }
+
+  function navLink(item: { href: string; label: string }) {
+    const active = current?.href === item.href;
+    return (
+      <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined}
+        onClick={() => setMobile({ path: pathname, open: false })}
+        className={`block rounded-md px-3 py-2 text-sm leading-5 transition-colors ${active
+          ? "bg-accent/10 font-medium text-accent"
+          : "text-fg-muted hover:bg-surface-2 hover:text-fg"}`}>
+        {t(item.label)}
+      </Link>
+    );
   }
 
   return (
-    <aside className="flex w-full shrink-0 flex-col border-b border-border bg-surface md:sticky md:top-0 md:h-screen md:w-56 md:border-b-0 md:border-e">
-      <div className="flex items-center justify-between gap-2 px-4 py-3">
-        <div className="flex items-center gap-2">
-        <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent text-sm font-bold text-accent-fg">
-          e
+    <aside className="relative z-10 flex w-full shrink-0 flex-col border-b bg-surface md:sticky md:top-0 md:h-dvh md:w-60 md:border-b-0 md:border-e print:hidden">
+      <div className="flex items-center justify-between gap-2 px-4 py-4">
+        <Link href="/dashboard" aria-label="Eye" className="flex items-center gap-2.5">
+          <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-lg bg-accent text-sm font-bold text-accent-fg">e</span>
+          <span className="text-base font-semibold tracking-tight text-fg">eye</span>
+        </Link>
+        <div className="flex items-center gap-1">
+          <LanguageSwitcher />
+          <button type="button" aria-controls={navId} aria-expanded={mobileOpen} onClick={() => setMobile({ path: pathname, open: !mobileOpen })}
+            className="rounded-md border px-2.5 py-1.5 text-xs font-medium text-fg md:hidden">
+            {t("Navigation")}
+          </button>
         </div>
-        <span className="text-sm font-semibold text-fg">eye</span>
-        </div>
-        <LanguageSwitcher />
       </div>
-      <div className="px-3 pb-3">
-        <label className="mb-1 block px-2 text-[10px] font-medium uppercase tracking-wide text-fg-muted">{translate("Tenant scope", language)}</label>
-        <Combobox selectionOnly disabled={loading || error} ariaLabel={translate("Tenant scope", language)}
-          value={tenantId} onChange={setTenantId}
-          options={[{ value: "", label: translate("All tenants", language) }, ...tenants.map((item) => ({ value: item.ID, label: item.Name }))]}
-          placeholder={translate(loading ? "Loading tenants…" : "Search tenants", language)}
-          emptyMessage={translate("No results", language)} />
-        {loading && <p role="status" className="mt-1 px-2 text-xs text-fg-muted">{translate("Loading tenants…", language)}</p>}
-        {error && <div role="alert" className="mt-1 px-2 text-xs text-fg-muted">
-          {translate("Could not load tenants", language)}{" "}
-          <button type="button" onClick={refreshTenants} className="text-accent underline">{translate("Retry loading tenants", language)}</button>
-        </div>}
-        <label className="mb-1 mt-3 block px-2 text-[10px] font-medium uppercase tracking-wide text-fg-muted">{translate("Global time", language)}</label>
-        <TimeRangeSelector />
-      </div>
-      <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-3 max-md:max-h-52">
-        {primary.map((item) => {
-          const active = isActive(item.href);
-          return (
-            <Link
-              key={item.href}
-              aria-current={active ? "page" : undefined}
-              onClick={() => setMoreOpen(false)}
-              href={item.href}
-              className={`flex items-center gap-3 rounded-md px-3 py-1.5 text-sm transition-colors ${
-                active ? "bg-accent/10 text-accent font-medium" : "text-fg-muted hover:bg-surface-2 hover:text-fg"
-              }`}
-            >
-              <span className="w-4 text-center text-xs">{item.icon}</span>
-              {translate(item.label, language)}
-            </Link>
-          );
-        })}
-        <button type="button" aria-expanded={moreOpen} onClick={() => setMoreOpen((open) => !open)} className={`flex w-full items-center justify-between rounded-md px-3 py-1.5 text-sm ${secondaryActive ? "bg-accent/10 text-accent font-medium" : "text-fg-muted hover:bg-surface-2 hover:text-fg"}`}>
-          <span className="flex items-center gap-3"><span className="w-4 text-center text-xs">⋯</span>{translate("More", language)} </span>
-          <span className="text-xs">{moreOpen ? "▴" : "▾"}</span>
-        </button>
-        {moreOpen && <div data-testid="sidebar-more-items" className="mt-1 border-s border-border ps-2">{secondary.map((item) => {
-          const active = isActive(item.href);
-          return <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined} onClick={() => setMoreOpen(false)} className={`flex items-center gap-3 rounded-md px-3 py-1.5 text-sm transition-colors ${active ? "bg-accent/10 text-accent font-medium" : "text-fg-muted hover:bg-surface-2 hover:text-fg"}`}><span className="w-4 text-center text-xs">{item.icon}</span>{translate(item.label, language)}</Link>;
-        })}</div>}
-      </nav>
-      <div className="border-t border-border p-3">
-        <div className="mb-1 flex items-center justify-between gap-2 px-3 py-1 text-[11px] text-fg-muted" title="Current release commit">
-          <div className="text-fg-muted">Release</div>
-          <code className="font-mono text-accent">{release}</code>
+      <div className="grid gap-3 border-b px-4 pb-4 sm:grid-cols-2 md:grid-cols-1">
+        <div className="min-w-0">
+          <label className="mb-1.5 block text-xs font-medium text-fg-muted">{t("Tenant scope")}</label>
+          <Combobox selectionOnly disabled={loading || error} ariaLabel={t("Tenant scope")}
+            value={tenantId} onChange={setTenantId}
+            options={[{ value: "", label: t("All tenants") }, ...tenants.map(item => ({ value: item.ID, label: item.Name }))]}
+            placeholder={t(loading ? "Loading tenants…" : "Search tenants")}
+            emptyMessage={t("No results")} />
+          {loading && <p role="status" className="mt-1 text-xs text-fg-muted">{t("Loading tenants…")}</p>}
+          {error && <div role="alert" className="mt-1 text-xs text-fg-muted">
+            {t("Could not load tenants")}{" "}
+            <button type="button" onClick={refreshTenants} className="text-accent underline">{t("Retry loading tenants")}</button>
+          </div>}
         </div>
-        <button
-          onClick={logout}
-          className="flex w-full items-center gap-3 rounded-md px-3 py-1.5 text-sm text-fg-muted hover:bg-surface-2 hover:text-fg"
-        >
-          <span className="w-4 text-center text-xs">↩</span>
-          Log out
-        </button>
+        <div className="min-w-0">
+          <label className="mb-1.5 block text-xs font-medium text-fg-muted">{t("Global time")}</label>
+          <TimeRangeSelector />
+        </div>
+      </div>
+      <div id={navId} className={`${mobileOpen ? "flex" : "hidden"} min-h-0 flex-1 flex-col md:flex`}>
+        <nav aria-label={t("Navigation")} className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 py-3 max-md:max-h-[45dvh]">
+          {navLink(DASHBOARD)}
+          {NAVIGATION_GROUPS.map((group, index) => {
+            const open = expanded === group.label;
+            const groupActive = activeGroup === group.label;
+            const groupId = `${navId}-group-${index}`;
+            return (
+              <div key={group.label}>
+                <button type="button" aria-expanded={open} aria-controls={groupId}
+                  onClick={() => setSelection({ path: pathname, group: open ? null : group.label })}
+                  className={`flex w-full items-center justify-between gap-2 rounded-md px-3 py-2 text-start text-sm font-medium hover:bg-surface-2 ${groupActive ? "text-accent" : "text-fg"}`}>
+                  <span>{t(group.label)}</span>
+                  <span aria-hidden="true" className="text-xs text-fg-muted">{open ? "−" : "+"}</span>
+                </button>
+                <div id={groupId} hidden={!open} className="ms-3 space-y-0.5 border-s ps-2">
+                  {group.items.map(navLink)}
+                </div>
+              </div>
+            );
+          })}
+        </nav>
+        <footer className="border-t px-4 py-3">
+          <button type="button" disabled={loggingOut} onClick={logout}
+            className="w-full rounded-md px-2 py-2 text-start text-sm text-fg-muted hover:bg-surface-2 hover:text-fg disabled:opacity-50">
+            {t("Log out")}
+          </button>
+          {logoutError && <p role="alert" className="px-2 text-xs text-danger">{t("Could not log out. Try again.")}</p>}
+          <div className="flex items-center justify-between gap-2 px-2 pt-2 text-xs text-fg-muted">
+            <span>{t("Release")}</span><code dir="ltr" className="truncate">{release === "development" ? t("Development") : release}</code>
+          </div>
+        </footer>
       </div>
     </aside>
   );

@@ -114,7 +114,8 @@ type ReportOption = { value: string; count: number; last_ts: number };
 function WorkspaceTrend({points,previous,onSelect}:{points:{label:string;value:number}[];previous?:{label:string;value:number}[];onSelect:(label:string)=>void}) {
  const [hover,setHover]=useState<number|null>(null);
  const [mode,setMode]=useState<"line"|"bar">("line");
- useEffect(()=>setHover(null),[points[0]?.label,points[points.length-1]?.label,points.length]);
+ const firstLabel=points[0]?.label, lastLabel=points[points.length-1]?.label;
+ useEffect(()=>setHover(null),[firstLabel,lastLabel,points.length]);
  const max=Math.max(1,...points.map(p=>p.value),...(previous??[]).map(p=>p.value));
  const x=(i:number)=>points.length===1?400:40+i*740/Math.max(1,points.length-1);
  const y=(v:number)=>185-v/max*155;
@@ -242,7 +243,7 @@ function GuidedAnalytics({ initialReport }: { initialReport?: string } = {}) {
     const body={tenant_id:tenantId,from_ts:detailFrom,to_ts:detailTo,types:selectedTypes,operation:"count",group:dimension,full_range:Boolean(dimension)};
     fetch("/api/proxy/query-explorer?mode=dimensions",{method:"POST",headers:{"Content-Type":"application/json"},signal:controller.signal,body:JSON.stringify(body)}).then(async r=>{if(!r.ok)throw Error("Dimension report unavailable");return r.json();}).then(r=>{if(!controller.signal.aborted)setDetails({key:detailKey,keys:r.keys??[],profiles:r.profiles??[],rows:r.rows??[],truncated:r.truncated});}).catch(e=>{if(!controller.signal.aborted)setDetails({key:detailKey,keys:[],rows:[],truncated:false,error:String(e.message)});});
     return ()=>controller.abort();
-  },[detailKey,tenantId,detailFrom,detailTo,typesKey,dimension,discover,scopeLoading,available,rows.length,showDimensions,validScope]);
+  },[detailKey,tenantId,detailFrom,detailTo,typesKey,dimension,discover,scopeLoading,available,rows.length,showDimensions,validScope,to]);
   const currentDetails=details?.key===detailKey?details:undefined;
   const currentTrend=trend?.key===trendKey?trend:undefined;
   const bucketSize=Number(hours)>168?86400000:3600000;
@@ -291,7 +292,7 @@ function GuidedAnalytics({ initialReport }: { initialReport?: string } = {}) {
     if(selectedTypes.length>100){setSummary({key:summaryKey,users:0,sessions:0,matched:0,identified_events:0,error:"Select one event for identity metrics."});setTrend({key:trendKey,points:[],truncated:false,error:"Select one event to view the trend."});return;}
     fetch("/api/proxy/query-explorer?mode=dimensions",{method:"POST",headers:{"Content-Type":"application/json"},signal:controller.signal,body:JSON.stringify({tenant_id:tenantId,from_ts:from,to_ts:to,types:selectedTypes,operation:"count",summary:true,cache_summary:!forceRefresh,include_trend:needsTrend,time_bucket:needsTrend?(Number(hours)>168?"day":"hour"):""})}).then(async r=>{if(!r.ok)throw Error("Identity metrics unavailable");return r.json();}).then(r=>{if(!controller.signal.aborted){setSummary({key:summaryKey,users:r.users,sessions:r.sessions,matched:r.matched,identified_events:r.identified_events});setTrend(needsTrend?{key:trendKey,points:(r.rows??[]).map((x:{group:string;value:number})=>({label:x.group,value:x.value})),truncated:r.truncated}:undefined);}}).catch(e=>{if(!controller.signal.aborted){setSummary({key:summaryKey,users:0,sessions:0,matched:0,identified_events:0,error:String(e.message)});setTrend({key:trendKey,points:[],truncated:false,error:String(e.message)});}});
     return ()=>controller.abort();
-  },[summaryKey,trendKey,tenantId,from,to,typesKey,hours,scopeLoading,available,validScope,needsTrend]);
+  },[summaryKey,trendKey,tenantId,from,to,typesKey,hours,scopeLoading,available,validScope,needsTrend,revision]);
   const priorKey=JSON.stringify([tenantId,from,to,typesKey,revision,hours]);
   const showTrend=widgets.includes("trend");
   useEffect(()=>{

@@ -1,65 +1,71 @@
 "use client";
+
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/Button";
-import { Input, Label } from "@/components/Input";
+import { Input } from "@/components/Input";
 import { Card } from "@/components/Card";
+import { LanguageProvider, LanguageSwitcher, translate, useLanguage } from "@/components/LanguageContext";
 
 export default function Login() {
+  return <LanguageProvider><LoginForm /></LanguageProvider>;
+}
+
+function LoginForm() {
   const [key, setKey] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const router = useRouter();
+  const { language } = useLanguage();
+  const t = (value: string) => translate(value, language);
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!key || loading) return;
     setError("");
     setLoading(true);
     try {
-      const res = await fetch("/api/login", {
+      const result = await fetch("/api/login", {
         method: "POST",
         body: JSON.stringify({ key }),
         headers: { "content-type": "application/json" },
       });
-      if (res.ok) {
+      if (result.ok) {
         router.push("/dashboard");
       } else {
-        setError("Invalid API key.");
+        setError(result.status === 401 ? "Invalid API key." : "Could not sign in. Try again.");
       }
+    } catch {
+      setError("Could not sign in. Try again.");
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-bg px-4">
-      <Card className="w-full max-w-sm p-7">
-        <div className="mb-6 flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-sm font-bold text-accent-fg">
-            e
+    <main className="flex min-h-dvh items-center justify-center bg-bg px-4 py-8">
+      <Card className="w-full max-w-sm p-7 sm:p-8">
+        <header className="mb-7 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span aria-hidden="true" className="flex size-9 items-center justify-center rounded-lg bg-accent text-sm font-bold text-accent-fg">e</span>
+            <h1 className="text-lg font-semibold tracking-tight text-fg">eye</h1>
           </div>
-          <span className="text-base font-semibold text-fg">eye admin</span>
-        </div>
+          <LanguageSwitcher />
+        </header>
         <form onSubmit={submit} className="space-y-4">
           <div>
-            <Label>Admin API key</Label>
-            <Input
-              type="password"
-              value={key}
-              onChange={(e) => setKey(e.target.value)}
-              placeholder="••••••••••••"
-              autoFocus
-            />
+            <label htmlFor="admin-api-key" className="mb-1.5 block text-sm font-medium text-fg">{t("Admin API key")}</label>
+            <Input id="admin-api-key" type="password" dir="ltr" autoComplete="current-password" required
+              value={key} onChange={event => { setKey(event.target.value); setError(""); }}
+              aria-invalid={Boolean(error)} aria-describedby={error ? "login-error" : undefined} />
           </div>
-          {error && <p className="text-sm text-danger">{error}</p>}
-          <Button type="submit" loading={loading} className="w-full">
-            Sign in
-          </Button>
+          {error && <p id="login-error" role="alert" className="text-sm text-danger">{t(error)}</p>}
+          <Button type="submit" loading={loading} disabled={!key} className="w-full">{t("Sign in")}</Button>
         </form>
         {process.env.NEXT_PUBLIC_OIDC_ENABLED === "true" && (
-          <a href="/api/oidc/start" className="mt-3 block rounded border border-border px-3 py-2 text-center text-sm text-fg">Sign in with SSO</a>
+          <a href="/api/oidc/start" className="mt-3 block rounded-lg border px-3 py-2 text-center text-sm font-medium text-fg hover:bg-surface-2">{t("Sign in with SSO")}</a>
         )}
       </Card>
-    </div>
+    </main>
   );
 }
