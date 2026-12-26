@@ -1,5 +1,5 @@
 "use client";
-import { PageHeader, Section, ControlInput, PageTitle } from "@/components/DesignSystem";
+import { PageHeader, Section, ControlInput, PageTitle, StatCard, Button, CopyButton, ConfirmDialog } from "@/components/DesignSystem";
 
 import { useTenant } from "@/components/TenantContext";
 import { useTimeRange } from "@/components/TimeRangeContext";
@@ -7,12 +7,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { api, Tenant, Session, Event, TenantUsage, ApiError } from "@/lib/api";
-import { StatCard } from "@/components/Card";
-import { Button } from "@/components/Button";
-import { CopyButton } from "@/components/CopyButton";
 import { EntityLink } from "@/components/EntityLink";
 import { DataTable, Column, TableQuery } from "@/components/DataTable";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { LineTrend, ChartPoint } from "@/components/Chart";
 import { LiveCounter } from "@/components/LiveCounter";
 import { SDKSetupDiagnostics } from "@/components/SDKSetupDiagnostics";

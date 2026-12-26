@@ -1,11 +1,7 @@
 "use client";
 import { useConfirm } from "@/components/useConfirm";
-import { Tabs } from "@/components/Tabs";
-import { Dialog } from "@/components/Dialog";
-import { PageHeader, Section, ControlInput, Notice } from "@/components/DesignSystem";
-import { SmartSelect as ControlSelect } from "@/components/SmartSelect";
+import { Tabs, Dialog, PageHeader, Section, ControlInput, Notice, SmartSelect as ControlSelect, Button, Card, Combobox, JsonView } from "@/components/DesignSystem";
 
-import { Button } from "@/components/Button";
 
 import { SavedReportRename } from "@/components/SavedReportRename";
 import { SavedReportShare, SharedReportGate } from "@/components/SharedReportGate";
@@ -15,10 +11,7 @@ import { IntelligenceTags } from "@/components/IntelligenceTags";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api, Event, GraphResult, Question, Tenant } from "@/lib/api";
-import { Card } from "@/components/Card";
-import { Combobox } from "@/components/Combobox";
 import { LineTrend, BarBreakdown, AreaTrend, PieBreakdown } from "@/components/Chart";
-import { JsonView } from "@/components/JsonView";
 import { useTenant } from "@/components/TenantContext";
 import { formatTimeRange, useTimeRange } from "@/components/TimeRangeContext";
 import Link from "next/link";

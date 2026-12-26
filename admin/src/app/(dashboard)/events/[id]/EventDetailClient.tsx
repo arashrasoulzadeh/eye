@@ -1,5 +1,5 @@
 "use client";
-import { Section, PageTitle } from "@/components/DesignSystem";
+import { Section, PageTitle, StatCard, Badge, JsonView } from "@/components/DesignSystem";
 
 import { useTenant } from "@/components/TenantContext";
 import { useTimeRange } from "@/components/TimeRangeContext";
@@ -7,10 +7,7 @@ import { IntelligenceTags } from "@/components/IntelligenceTags";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { api, Event, Tenant, Session, ApiError } from "@/lib/api";
-import { StatCard } from "@/components/Card";
-import { Badge } from "@/components/Badge";
 import { EntityLink } from "@/components/EntityLink";
-import { JsonView } from "@/components/JsonView";
 import { DataTable, Column, TableQuery } from "@/components/DataTable";
 
 export default function EventDetailClient() {

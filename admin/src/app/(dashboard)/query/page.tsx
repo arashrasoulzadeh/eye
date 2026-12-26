@@ -1,7 +1,6 @@
 "use client";
 
-import { ControlInput, ControlTextarea, Notice, PageTitle } from "@/components/DesignSystem";
-import { SmartSelect as ControlSelect } from "@/components/SmartSelect";
+import { ControlInput, ControlTextarea, Notice, PageTitle, SmartSelect as ControlSelect } from "@/components/DesignSystem";
 import { useState, useEffect, useRef } from "react";
 import {
   ResponsiveContainer,
@@ -18,6 +17,7 @@ import {
 import { useTenant } from "@/components/TenantContext";
 import { useTimeRange } from "@/components/TimeRangeContext";
 import { translate, useLanguage } from "@/components/LanguageContext";
+import { useRequestGate } from "@/lib/request-gate";
 
 type Result = { columns: string[]; rows: unknown[][]; truncated: boolean; duration_ms: number };
 const examples = [
@@ -74,6 +74,8 @@ export default function QueryPage() {
   const t = (key: string) => translate(key, language);
   const [sql, setSql] = useState(examples[0].sql);
   const [result, setResult] = useState<Result | null>(null);
+  const [resultScope, setResultScope] = useState("");
+  const gate = useRequestGate();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [scopedTime, setScopedTime] = useState(true);
@@ -232,6 +234,8 @@ export default function QueryPage() {
   const [history, setHistory] = useState<string[]>([]);
   const key = "eye.query." + tenantId;
   useEffect(() => {
+    gate.invalidate();
+    setBusy(false);
     try {
       const stored = JSON.parse(localStorage.getItem(key) || "{}");
       setHistory(Array.isArray(stored.history) ? stored.history : []);
@@ -250,8 +254,8 @@ export default function QueryPage() {
         if (!controller.signal.aborted && Array.isArray(data)) setProperties(data);
       })
       .catch(() => undefined);
-    return () => controller.abort();
-  }, [key, tenantId]);
+    return () => { controller.abort(); gate.invalidate(); };
+  }, [key, tenantId, gate]);
   function persist(h: string[]) {
     setHistory(h);
     try {
@@ -263,6 +267,8 @@ export default function QueryPage() {
   }
   async function run() {
     if (!tenantId || loading || busy || !sql.trim() || (scopedTime && !to)) return;
+    const request = gate.begin();
+    const scope = JSON.stringify([tenantId, sql, scopedTime, scopedTime ? from : 0, scopedTime ? to : 0]);
     setBusy(true);
     setError("");
     setResult(null);
@@ -282,12 +288,15 @@ export default function QueryPage() {
         }),
       });
       if (!response.ok) throw new Error(await response.text());
-      setResult((await response.json()) as Result);
+      const data = (await response.json()) as Result;
+      if (!gate.isCurrent(request)) return;
+      setResult(data);
+      setResultScope(scope);
       persist([sql, ...history.filter((item) => item !== sql)].slice(0, 30));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Query failed");
+      if (gate.isCurrent(request)) setError(e instanceof Error ? e.message : "Query failed");
     } finally {
-      setBusy(false);
+      if (gate.isCurrent(request)) setBusy(false);
     }
   }
   return (
@@ -479,7 +488,7 @@ export default function QueryPage() {
               )}
             </div>
           )}
-          <details open>
+          <details>
             <summary className="cursor-pointer text-sm font-medium">{t("Smart query examples")}</summary>
             <div className="mt-1 space-y-1">
               {smartExamples.map((e) => (
@@ -518,6 +527,9 @@ export default function QueryPage() {
       </div>
       {result && (
         <section className="space-y-3 rounded-xl border border-border bg-surface p-4">
+          {resultScope !== JSON.stringify([tenantId, sql, scopedTime, scopedTime ? from : 0, scopedTime ? to : 0]) && (
+            <Notice tone="warning">{t("Query or time range changed. Run again to update results.")}</Notice>
+          )}
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="font-semibold">{t("Results")}</h2>
             <span className="text-sm">

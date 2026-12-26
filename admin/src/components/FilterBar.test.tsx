@@ -1,6 +1,6 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { FilterBar } from "./FilterBar";
+import { FilterBar } from "./DesignSystem";
 
 it("shows active filters and clears them together", () => {
   const clear = vi.fn();

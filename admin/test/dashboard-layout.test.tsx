@@ -77,10 +77,12 @@ it("loads only the data used by the selected dashboard", async () => {
   });
   vi.mocked(api.dashboardCache).mockClear();
   render(<Dashboard />);
+  const dashboard = await screen.findByRole("combobox", { name: "Dashboard" });
+  fireEvent.focus(dashboard);
   await screen.findByRole("option", { name: "Events only" });
   expect(api.dashboardCache).not.toHaveBeenCalled();
   expect(screen.getByRole("heading", { name: "Top events by volume" })).toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText("Dashboard"), { target: { value: "empty" } });
+  fireEvent.click(screen.getByRole("option", { name: "Empty" }));
   expect(screen.getByText("This dashboard has no widgets yet.")).toBeInTheDocument();
   expect(window.location.search).toContain("dashboard=empty");
 });

@@ -92,6 +92,9 @@ html[lang="fa"] body {
 }
 
 @layer components {
+  .eye-data-table tr.eye-row-new > td {
+    background: color-mix(in srgb, var(--success) 16%, var(--surface));
+  }
   .eye-page-title {
     color: var(--fg);
     font-size: clamp(1.65rem, 1.35rem + 0.65vw, 2.15rem);
@@ -390,6 +393,9 @@ html[lang="fa"] .eye-surface-title {
     background: var(--surface);
     color: var(--fg);
     box-shadow: 0 16px 48px rgb(0 0 0 / 0.18);
+  }
+  .eye-command-panel.eye-dialog-compact {
+    max-width: 24rem;
   }
   .eye-command-search {
     display: flex;

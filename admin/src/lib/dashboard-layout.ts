@@ -90,10 +90,18 @@ export function widgetQueryConfig(type: WidgetType) {
     events: "SELECT COUNT(*) AS total FROM events",
     sessions: "SELECT COUNT(DISTINCT session_id) AS total FROM events",
     users: "SELECT COUNT(DISTINCT user_id) AS total FROM events",
+    online: "SELECT COUNT(DISTINCT session_id) AS total FROM events",
+    retention: "SELECT COUNT(DISTINCT session_id) AS total FROM events",
   };
   if (metrics[type]) return { ...config, visualization: "metric" as const, sql: metrics[type]!, y: 0 };
   if (type === "tenants") return { ...config, visualization: "bar" as const,
     sql: "SELECT tenant_id, COUNT(*) AS total FROM events GROUP BY tenant_id ORDER BY total DESC LIMIT 20" };
+  if (type === "trend") return { ...config, visualization: "line" as const,
+    sql: "SELECT timestamp, COUNT(*) AS total FROM events GROUP BY timestamp ORDER BY timestamp LIMIT 200" };
+  if (type === "technical") return { ...config, visualization: "table" as const,
+    sql: "SELECT source, COUNT(*) AS total FROM events GROUP BY source ORDER BY total DESC LIMIT 20" };
+  if (type === "funnel") return { ...config, visualization: "table" as const,
+    sql: "SELECT type, COUNT(*) AS total FROM events GROUP BY type ORDER BY total DESC LIMIT 20" };
   if (type === "top_events") return config;
   return config;
 }

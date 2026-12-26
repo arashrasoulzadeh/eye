@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
-import { PageHeader } from "@/components/DesignSystem";
-import { Tabs } from "@/components/Tabs";
+import { PageHeader, Tabs } from "@/components/DesignSystem";
 import { IntelligenceOverview } from "@/components/IntelligenceOverview";
 import { IntelligenceProfiles, IntelligenceTraining, IntelligenceModels, IntelligenceQuality } from "@/components/IntelligencePanels";
 import { JourneyGeneration } from "@/components/JourneyGeneration";

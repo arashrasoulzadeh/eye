@@ -1,10 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Section, PageHeader, Notice } from "@/components/DesignSystem";
-import { Button } from "@/components/Button";
-import { StatCard } from "@/components/Card";
-import { Badge } from "@/components/Badge";
+import { Section, PageHeader, Notice, Button, StatCard, Badge } from "@/components/DesignSystem";
 import { translate, useLanguage } from "@/components/LanguageContext";
 import { api } from "@/lib/api";
 import Link from "next/link";

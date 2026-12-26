@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Card } from "@/components/Card";
+import { Card } from "@/components/DesignSystem";
 import { Session } from "@/lib/api";
 
 type ConnState = "connecting" | "live" | "error";

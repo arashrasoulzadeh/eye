@@ -1,6 +1,6 @@
 import { cleanup, render, screen, fireEvent } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { Tabs } from "@/components/Tabs";
+import { Tabs } from "@/components/DesignSystem";
 
 afterEach(cleanup);
 

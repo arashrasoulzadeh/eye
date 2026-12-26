@@ -1,9 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { Dialog } from "./Dialog";
+import { Dialog, JsonView } from "./DesignSystem";
 import { IntelligenceTags } from "./IntelligenceTags";
-import { JsonView } from "./JsonView";
 import { translate, useLanguage } from "./LanguageContext";
 import type { Event } from "@/lib/api";
 

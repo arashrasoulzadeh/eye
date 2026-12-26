@@ -1,5 +1,5 @@
 "use client";
-import { PageHeader, Section } from "@/components/DesignSystem";
+import { PageHeader, Section, Badge } from "@/components/DesignSystem";
 
 import { useRequestGate } from "@/lib/request-gate";
 import { useTenant } from "@/components/TenantContext";
@@ -9,7 +9,6 @@ import { api, Session, ApiError } from "@/lib/api";
 
 import { DataTable, Column, TableQuery } from "@/components/DataTable";
 import { EntityLink } from "@/components/EntityLink";
-import { Badge } from "@/components/Badge";
 import { useToast } from "@/components/Toast";
 import { formatTimeRange, useTimeRange } from "@/components/TimeRangeContext";
 

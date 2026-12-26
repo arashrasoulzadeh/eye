@@ -1,11 +1,8 @@
 "use client";
-import { Section, PageHeader } from "@/components/DesignSystem";
+import { Section, PageHeader, StatCard, Button, Badge } from "@/components/DesignSystem";
 
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
-import { StatCard } from "@/components/Card";
-import { Button } from "@/components/Button";
-import { Badge } from "@/components/Badge";
 
 export default function SLOPage() {
   const [data, setData] = useState<Awaited<ReturnType<typeof api.slo>> | null>(null),

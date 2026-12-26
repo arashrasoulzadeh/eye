@@ -16,7 +16,8 @@ describe("AdvancedCohortPreview",()=>{
     fireEvent.change(screen.getByLabelText("Event name"),{target:{value:"view"}});
     fireEvent.click(screen.getByRole("button",{name:"Add event condition"}));
     fireEvent.change(screen.getAllByLabelText("Event name")[1],{target:{value:"buy"}});
-    fireEvent.change(screen.getByLabelText("Match conditions"),{target:{value:"any"}});
+    fireEvent.focus(screen.getByRole("combobox", { name: "Match conditions" }));
+    fireEvent.click(screen.getByRole("option", { name: /any/i }));
     fireEvent.click(screen.getByRole("button",{name:"Preview matching sessions"}));
     await screen.findByText("Matching session count: 3");
     expect(api.cohorts.preview).toHaveBeenCalledWith("tenant-a",100,200,"any",[{event:"view",min_count:1},{event:"buy",min_count:1}],expect.any(AbortSignal));

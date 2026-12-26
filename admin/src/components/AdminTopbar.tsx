@@ -2,7 +2,7 @@
 
 import { usePathname } from "next/navigation";
 import { pageHelp } from "@/lib/page-help";
-import { HelpIcon } from "@/components/HelpIcon";
+import { HelpIcon } from "@/components/DesignSystem";
 import { CommandPalette } from "@/components/CommandPalette";
 import { navigationItemForPath } from "@/lib/navigation";
 import { translate, useLanguage } from "@/components/LanguageContext";

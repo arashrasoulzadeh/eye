@@ -1,10 +1,9 @@
 "use client";
-import { PageHeader, Section, ControlTextarea } from "@/components/DesignSystem";
+import { PageHeader, Section, ControlTextarea, Button } from "@/components/DesignSystem";
 
 import { useState } from "react";
 import Link from "next/link";
 
-import { Button } from "@/components/Button";
 import { useTenant } from "@/components/TenantContext";
 import { useTimeRange } from "@/components/TimeRangeContext";
 import { useLanguage, translate } from "@/components/LanguageContext";

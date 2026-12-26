@@ -57,6 +57,8 @@ The dashboard now supports a 12-column draggable and resizable grid, a searchabl
 
 Review date 2026-12-26. Findings are based on the current route components and their shared controls. These are proposed improvements and verification tasks. Route names refer to `admin/src/app`, with authenticated routes under `(dashboard)`. The route coverage includes detail clients and legacy redirects. Validate behavior with populated data and different permissions before marking work complete.
 
+Completed in the latest admin update: shared UI primitives consolidated in DesignSystem.tsx, confirmation dialogs using the shared dialog, searchable shared selectors, grouped editable widget templates, live arrival highlighting, query result stale warnings, and retention percentage formatting and table descriptions. Remaining verification is tracked below.
+
 ### Shared design and interaction
 
 - [ ] Extend the shared filter bar and searchable selectors beyond Events and Live Stream. Events now supports URL-backed event, session and content filters, active chips and clear-all. Preserve free-text entry for genuinely new values.
@@ -83,7 +85,6 @@ Review date 2026-12-26. Findings are based on the current route components and t
 - [ ] `/query` — Collapse initially open SQL examples after first use; distinguish history, schema and suggestions. Verify time-scope wording, stale results and keyboard execution.
 - [ ] `/dimensions` — Reduce the number of simultaneously open discovery panels. Keep grouping, filters and display options near the result they affect; verify comparisons and drill-down after scope changes.
 - [ ] `/analytics/funnel` — Make the selected tenant and ordered stages explicit before running or pinning. Test reorder, duplicate stages, invalid pins and unsaved edits.
-- [ ] `/analytics/retention` — Verify cohort interval and scope labels and add an accessible summary for wide tables.
 - [ ] `/analytics/journeys` — Make path navigation and reset easy to discover. Verify truncated branches, empty paths and refresh when the tenant or time range changes.
 - [ ] `/analytics/calculated-metrics` — Put formula validation next to the definition, distinguish preview from saved metrics, and verify editing or deleting a definition used by a report.
 - [ ] `/analytics/ask` — Explain the supported question grammar near the input. Verify localized examples remain usable and show interpreted event, count definition and time scope clearly.

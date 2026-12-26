@@ -1,10 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { PageHeader, Section, Notice } from "@/components/DesignSystem";
-import { FormField } from "@/components/FormField";
-import { Input } from "@/components/Input";
-import { Button } from "@/components/Button";
+import { PageHeader, Section, Notice, FormField, Input, Button } from "@/components/DesignSystem";
 import { useToast } from "@/components/Toast";
 import { translate, useLanguage } from "@/components/LanguageContext";
 import { api, ApiError, type RuntimeSettings } from "@/lib/api";

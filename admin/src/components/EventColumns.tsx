@@ -1,9 +1,8 @@
 "use client";
 
-import { Badge } from "./Badge";
+import { Badge, JsonView } from "./DesignSystem";
 import { EntityLink } from "./EntityLink";
 import { IntelligenceTags } from "./IntelligenceTags";
-import { JsonView } from "./JsonView";
 import type { Column } from "./DataTable";
 import type { Event } from "@/lib/api";
 

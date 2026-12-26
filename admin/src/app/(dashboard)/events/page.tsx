@@ -1,5 +1,5 @@
 "use client";
-import { PageHeader, Section, ControlInput, Notice } from "@/components/DesignSystem";
+import { PageHeader, Section, ControlInput, Notice, FormField, FilterBar, SmartSelect, Button } from "@/components/DesignSystem";
 
 import { useRequestGate } from "@/lib/request-gate";
 import { Suspense, useCallback, useEffect, useState } from "react";
@@ -8,13 +8,9 @@ import { translate, useLanguage } from "@/components/LanguageContext";
 import { api, Event, Tenant, ApiError } from "@/lib/api";
 
 import { DataTable, TableQuery } from "@/components/DataTable";
-import { FormField } from "@/components/FormField";
-import { FilterBar } from "@/components/FilterBar";
 import { EventNameSelect } from "@/components/EventNameSelect";
 import { RemoteSelect } from "@/components/RemoteSelect";
-import { SmartSelect } from "@/components/SmartSelect";
 import { updateFilterUrl } from "@/lib/filter-url";
-import { Button } from "@/components/Button";
 import { useToast } from "@/components/Toast";
 import { useTenant } from "@/components/TenantContext";
 import { formatTimeRange, useTimeRange } from "@/components/TimeRangeContext";

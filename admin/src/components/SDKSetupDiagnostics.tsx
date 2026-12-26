@@ -4,7 +4,7 @@ import { ControlInput } from "@/components/DesignSystem";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { buildSDKProbe, classifySDKProbe, type SDKProbeResult } from "@/lib/sdk-setup";
-import { Card, CardHeader } from "./Card";
+import { Card, CardHeader } from "./DesignSystem";
 import { translate, useLanguage } from "./LanguageContext";
 
 const repository = "https://github.com/arashrasoulzadeh/eye/blob/main/";

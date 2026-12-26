@@ -1,13 +1,9 @@
 "use client";
-import { PageHeader, Section } from "@/components/DesignSystem";
+import { PageHeader, Section, FormField, Button, Input, Label, Select, CopyButton } from "@/components/DesignSystem";
 
-import { FormField } from "@/components/FormField";
 import { useEffect, useState } from "react";
 import { api, Tenant, ApiError } from "@/lib/api";
 
-import { Button } from "@/components/Button";
-import { Input, Label, Select } from "@/components/Input";
-import { CopyButton } from "@/components/CopyButton";
 import { useToast } from "@/components/Toast";
 import { useTenant } from "@/components/TenantContext";
 

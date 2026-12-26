@@ -1,10 +1,9 @@
 "use client";
-import { PageHeader, Section, Notice } from "@/components/DesignSystem";
+import { PageHeader, Section, Notice, StatCard } from "@/components/DesignSystem";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { api, ApiError } from "@/lib/api";
-import { StatCard } from "@/components/Card";
 import { translate, useLanguage } from "@/components/LanguageContext";
 import { useTenant } from "@/components/TenantContext";
 import { formatTimeRange, useTimeRange } from "@/components/TimeRangeContext";

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { api, type EventOption } from "@/lib/api";
-import { Card, CardHeader } from "@/components/Card";
+import { Card, CardHeader } from "@/components/DesignSystem";
 import { translate, useLanguage } from "@/components/LanguageContext";
 
 export function DashboardEvents({ tenantId, from, to, embedded = false }: { tenantId: string; from: number; to: number; embedded?: boolean }) {

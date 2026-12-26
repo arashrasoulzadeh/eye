@@ -1,13 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { PageHeader, Notice } from "@/components/DesignSystem";
-import { Button } from "@/components/Button";
+import { PageHeader, Notice, Button, FilterBar } from "@/components/DesignSystem";
 import { EventNameSelect } from "@/components/EventNameSelect";
-import { FilterBar } from "@/components/FilterBar";
 import { DataTable } from "@/components/DataTable";
 import { EventExplorer } from "@/components/EventExplorer";
 import { eventColumns } from "@/components/EventColumns";
+import { useRecentItems } from "@/components/useRecentItems";
 import { useTenant } from "@/components/TenantContext";
 import { useTimeRange } from "@/components/TimeRangeContext";
 import { translate, useLanguage } from "@/components/LanguageContext";
@@ -26,6 +25,7 @@ export default function StreamPage() {
   const [error, setError] = useState(false);
   const [updated, setUpdated] = useState(0);
   const lastScope = useRef("");
+  const { recent, observe } = useRecentItems();
   const columns = useMemo(() => eventColumns(setSelected, true), []);
 
   useEffect(() => {
@@ -47,7 +47,12 @@ export default function StreamPage() {
           tenant_id: tenantId || undefined, event_name: eventName || undefined,
           from_ts: end - (to - from), to_ts: end, sort: "desc", limit: 100, offset: 0,
         });
-        if (active) { setEvents(rows); setUpdated(Date.now()); setError(false); }
+        if (active) {
+          observe(scope, rows.map((row) => row.EventID));
+          setEvents(rows);
+          setUpdated(Date.now());
+          setError(false);
+        }
       } catch {
         if (active) setError(true);
       } finally {
@@ -59,7 +64,7 @@ export default function StreamPage() {
     }
     void poll();
     return () => { active = false; window.clearTimeout(timer); };
-  }, [running, tenantId, eventName, from, to, scopeLoading]);
+  }, [running, tenantId, eventName, from, to, scopeLoading, observe]);
 
   return (
     <div className="space-y-4">
@@ -77,6 +82,7 @@ export default function StreamPage() {
       </FilterBar>
       {error && running && <Notice tone="danger">{t("Could not load live events. Retrying while live.")}</Notice>}
       <DataTable columns={columns} rows={events} rowKey={(event) => event.EventID}
+        rowClassName={(event) => recent.has(event.EventID) ? "eye-row-new" : undefined}
         showFilter={false} showActions={false} loading={loading && !events.length}
         emptyMessage={t("No events match the current filters.")} pageSize={25} />
       {selected && <EventExplorer event={selected} onClose={() => setSelected(null)} />}
