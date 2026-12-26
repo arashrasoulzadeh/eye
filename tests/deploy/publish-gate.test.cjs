@@ -54,6 +54,7 @@ test("failed CI prevents promotion even when PostgreSQL succeeds", async () => {
 test("only verified candidates receive deployment tags", () => {
   const workflow = require("node:fs").readFileSync(".github/workflows/publish-images.yml", "utf8");
   const promotion = workflow.split("  promote:")[1].split("  release:")[0];
+  assert.match(promotion, /always\(\)/);
   assert.match(promotion, /needs\.validate-main\.result == 'success'/);
   assert.match(promotion, /needs\.publish\.result == 'success'/);
   assert.match(promotion, /candidate-\$TARGET_SHA/);
