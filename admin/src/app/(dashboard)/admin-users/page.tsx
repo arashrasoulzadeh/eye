@@ -144,7 +144,7 @@ export default function AdminUsersPage() {
           Refresh
         </Button>
       </div>
-      <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm">
+      <details className="eye-page-guide">
         <summary className="cursor-pointer font-medium text-fg">Admin user help</summary>
         <p className="mt-2 text-fg-muted">
           This directory stores authorization state. Authentication is handled by the configured admin key or

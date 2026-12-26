@@ -1,6 +1,7 @@
 "use client";
 import { Button } from "@/components/Button";
-import { ControlInput, ControlSelect, PageTitle } from "@/components/DesignSystem";
+import { ControlInput, PageTitle } from "@/components/DesignSystem";
+import { SmartSelect as ControlSelect } from "@/components/SmartSelect";
 import { useState } from "react";
 import { useTenant } from "@/components/TenantContext";
 import { api } from "@/lib/api";

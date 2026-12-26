@@ -86,7 +86,7 @@ export default function CdnTestPage() {
           </>
         }
       />
-      <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm">
+      <details className="eye-page-guide">
         <summary className="cursor-pointer font-medium text-fg">How to use this page</summary>
         <p className="mt-2 text-fg-muted">
           Use a disposable tenant, rotate its key, verify the endpoint and CDN script URL, then open the
@@ -100,7 +100,7 @@ export default function CdnTestPage() {
       <Section title="Test configuration" className="mt-6">
         <div className="space-y-3 p-5">
           <FormField label="Tenant">
-            <Select
+            <Select searchable
               value={tenantId}
               onChange={(e) => {
                 setTenantId(e.target.value);

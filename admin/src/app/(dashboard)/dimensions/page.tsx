@@ -1,5 +1,6 @@
 "use client";
-import { ControlInput, ControlSelect, Notice, PageTitle } from "@/components/DesignSystem";
+import { ControlInput, Notice, PageTitle } from "@/components/DesignSystem";
+import { SmartSelect as ControlSelect } from "@/components/SmartSelect";
 import { useState, useEffect, useRef } from "react";
 import {
   BarChart,
@@ -523,7 +524,7 @@ export default function DimensionsPage() {
             )}
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-medium">{t("Event types")}</span>
-              <ControlSelect
+              <ControlSelect searchable
                 className={control}
                 aria-label={t("Add event type")}
                 value=""
@@ -555,7 +556,7 @@ export default function DimensionsPage() {
             <div className="flex flex-wrap gap-3">
               <label className="text-xs">
                 {t("Group by")}{" "}
-                <ControlSelect className={control} value={group} onChange={(e) => setGroup(e.target.value)}>
+                <ControlSelect searchable className={control} value={group} onChange={(e) => setGroup(e.target.value)}>
                   <option value="">{t("Select dimension")}</option>
                   <option value="@event">{t("Event types")}</option>
                   {keys
@@ -567,7 +568,7 @@ export default function DimensionsPage() {
               </label>
               <label className="text-xs">
                 {t("Split by")}{" "}
-                <ControlSelect className={control} value={split} onChange={(e) => setSplit(e.target.value)}>
+                <ControlSelect searchable className={control} value={split} onChange={(e) => setSplit(e.target.value)}>
                   <option value="">{t("None")}</option>
                   <option value="@event">{t("Event types")}</option>
                   {keys.map((k) => (
@@ -605,7 +606,7 @@ export default function DimensionsPage() {
               {operation !== "count" && (
                 <label className="text-xs">
                   {t("Metric dimension")}{" "}
-                  <ControlSelect
+                  <ControlSelect searchable
                     className={control}
                     value={metric}
                     onChange={(e) => setMetric(e.target.value)}
@@ -723,7 +724,7 @@ export default function DimensionsPage() {
                 </button>
                 {filters.map((f, i) => (
                   <div key={i} className="flex gap-1">
-                    <ControlSelect
+                    <ControlSelect searchable
                       className={control}
                       aria-label={t("Filter dimension")}
                       value={f.key}
@@ -778,7 +779,7 @@ export default function DimensionsPage() {
                 </label>
                 <label className="text-xs">
                   {t("Compare tenant")}{" "}
-                  <ControlSelect
+                  <ControlSelect searchable
                     className={control}
                     value={comparisonTenant}
                     onChange={(e) => setComparisonTenant(e.target.value)}

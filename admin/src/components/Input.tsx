@@ -1,6 +1,7 @@
 "use client";
 import { InputHTMLAttributes, TextareaHTMLAttributes, forwardRef } from "react";
-import { ControlInput, ControlSelect, ControlTextarea } from "./DesignSystem";
+import { ControlInput, ControlTextarea } from "./DesignSystem";
+import { SmartSelect } from "./SmartSelect";
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(
   { className = "", ...rest },
@@ -17,6 +18,6 @@ export function Label({ children }: { children: React.ReactNode }) {
   return <label className="mb-1.5 block text-xs font-medium text-fg-muted">{children}</label>;
 }
 
-export function Select({ className = "", ...rest }: React.SelectHTMLAttributes<HTMLSelectElement>) {
-  return <ControlSelect {...rest} className={`w-full ${className}`} />;
+export function Select({ className = "", ...rest }: React.SelectHTMLAttributes<HTMLSelectElement> & { searchable?: boolean }) {
+  return <SmartSelect {...rest} className={`w-full ${className}`} />;
 }

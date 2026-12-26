@@ -61,7 +61,7 @@ export default function RetentionPage() {
             options={tenants.map((item) => ({ value: item.ID, label: item.Name }))}
             placeholder="Select tenant"
           />
-          <Combobox
+          <Combobox selectionOnly
             value={granularity}
             onChange={(value) => setGranularity(value as "daily" | "weekly")}
             options={[

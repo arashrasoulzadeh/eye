@@ -1,6 +1,7 @@
 "use client";
 
-import { ControlInput, ControlSelect, Notice, PageTitle } from "@/components/DesignSystem";
+import { ControlInput, Notice, PageTitle } from "@/components/DesignSystem";
+import { SmartSelect as ControlSelect } from "@/components/SmartSelect";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { useTenant } from "@/components/TenantContext";
@@ -9,6 +10,7 @@ import { translate, useLanguage } from "@/components/LanguageContext";
 import { Button } from "@/components/Button";
 import { DashboardEvents } from "@/components/DashboardEvents";
 import { PinnedFunnelCard } from "@/components/PinnedFunnelCard";
+import { CustomDashboardWidget } from "@/components/CustomDashboardWidget";
 import { DashboardWidgetFrame } from "@/components/DashboardWidgetFrame";
 import {
   api,
@@ -19,10 +21,20 @@ import {
   type DashboardWidget,
   type WidgetType,
 } from "@/lib/api";
-import { defaultDashboard, makeId, moveWidget, WIDGETS } from "@/lib/dashboard-layout";
+import {
+  defaultCustomConfig,
+  defaultDashboard,
+  makeId,
+  moveWidget,
+  moveWidgetTo,
+  WIDGETS,
+} from "@/lib/dashboard-layout";
 import { previousPeriod } from "@/lib/funnel";
 
-const LineTrend = dynamic(() => import("@/components/Chart").then((m) => m.LineTrend), { ssr: false });
+const LineTrend = dynamic(
+  () => import("@/components/Chart").then((m) => m.LineTrend),
+  { ssr: false },
+);
 export default function Dashboard() {
   const { language } = useLanguage();
   const t = (s: string) => translate(s, language);
@@ -54,12 +66,17 @@ export default function Dashboard() {
     setLayoutError("");
     try {
       const result = await api.dashboardLayouts.get();
-      const boards = result.dashboards.length ? result.dashboards : [defaultDashboard()];
+      const boards = result.dashboards.length
+        ? result.dashboards
+        : [defaultDashboard()];
       setLayouts({ ...result, dashboards: boards });
-      const requested = new URLSearchParams(window.location.search).get("dashboard");
+      const requested = new URLSearchParams(window.location.search).get(
+        "dashboard",
+      );
       setSelected(
         (id) =>
-          boards.find((b) => b.id === requested)?.id ?? (boards.some((b) => b.id === id) ? id : boards[0].id),
+          boards.find((b) => b.id === requested)?.id ??
+          (boards.some((b) => b.id === id) ? id : boards[0].id),
       );
       setReady(true);
     } catch {
@@ -77,14 +94,26 @@ export default function Dashboard() {
     window.history.replaceState(window.history.state, "", url);
   }, [ready, selected]);
 
-  const board = layouts.dashboards.find((b) => b.id === selected) ?? layouts.dashboards[0];
+  const board =
+    layouts.dashboards.find((b) => b.id === selected) ?? layouts.dashboards[0];
   const visible = draft ?? board;
-  const needsCache = visible.widgets.some((w) => w.type !== "top_events" && w.type !== "funnel");
-  const needsPrior = visible.widgets.some((w) => ["events", "sessions", "users"].includes(w.type));
+  const needsCache = visible.widgets.some(
+    (w) =>
+      w.type !== "top_events" && w.type !== "funnel" && w.type !== "custom",
+  );
+  const needsPrior = visible.widgets.some((w) =>
+    ["events", "sessions", "users"].includes(w.type),
+  );
   const key = JSON.stringify([tenantId, from, to, refresh]);
   const current = snapshot?.key === key ? snapshot : undefined;
   useEffect(() => {
-    if ((!ready && !layoutError) || scopeLoading || !from || !to || !needsCache) {
+    if (
+      (!ready && !layoutError) ||
+      scopeLoading ||
+      !from ||
+      !to ||
+      !needsCache
+    ) {
       setLoading(false);
       return;
     }
@@ -109,22 +138,40 @@ export default function Dashboard() {
       });
     if (needsPrior)
       api
-        .dashboardCache({ tenant_id: tenantId, ...previousPeriod(from, to), summary: true })
+        .dashboardCache({
+          tenant_id: tenantId,
+          ...previousPeriod(from, to),
+          summary: true,
+        })
         .then((value) => {
           prior = value;
-          if (active) setSnapshot((s) => (s?.key === key ? { ...s, prior } : s));
+          if (active)
+            setSnapshot((s) => (s?.key === key ? { ...s, prior } : s));
         })
         .catch(() => undefined);
     return () => {
       active = false;
     };
-  }, [ready, layoutError, scopeLoading, from, to, tenantId, key, needsCache, needsPrior]);
+  }, [
+    ready,
+    layoutError,
+    scopeLoading,
+    from,
+    to,
+    tenantId,
+    key,
+    needsCache,
+    needsPrior,
+  ]);
 
   async function persist(boards: DashboardLayout[], selection: string) {
     setSaving(true);
     setLayoutError("");
     try {
-      const result = await api.dashboardLayouts.save({ revision: layouts.revision, dashboards: boards });
+      const result = await api.dashboardLayouts.save({
+        revision: layouts.revision,
+        dashboards: boards,
+      });
       setLayouts(result);
       setSelected(selection);
       setDraft(null);
@@ -144,10 +191,30 @@ export default function Dashboard() {
     }
   }
   function updateWidget(id: string, patch: Partial<DashboardWidget>) {
-    setDraft((d) => d && { ...d, widgets: d.widgets.map((w) => (w.id === id ? { ...w, ...patch } : w)) });
+    setDraft(
+      (d) =>
+        d && {
+          ...d,
+          widgets: d.widgets.map((w) => (w.id === id ? { ...w, ...patch } : w)),
+        },
+    );
   }
   function addWidget(type: WidgetType) {
-    setDraft((d) => d && { ...d, widgets: [...d.widgets, { id: makeId(), type, size: WIDGETS[type].size }] });
+    setDraft(
+      (d) =>
+        d && {
+          ...d,
+          widgets: [
+            ...d.widgets,
+            {
+              id: makeId(),
+              type,
+              size: WIDGETS[type].size,
+              ...(type === "custom" ? { config: defaultCustomConfig() } : {}),
+            },
+          ],
+        },
+    );
     setCatalog(false);
   }
   function saveDraft() {
@@ -155,7 +222,10 @@ export default function Dashboard() {
     const clean = {
       ...draft,
       name: draft.name.trim(),
-      widgets: draft.widgets.map((w) => ({ ...w, title: w.title?.trim() || undefined })),
+      widgets: draft.widgets.map((w) => ({
+        ...w,
+        title: w.title?.trim() || undefined,
+      })),
     };
     void persist(
       layouts.dashboards.map((b) => (b.id === clean.id ? clean : b)),
@@ -169,17 +239,26 @@ export default function Dashboard() {
     void persist([...layouts.dashboards, next], next.id);
   }
   function duplicateBoard() {
-    const next = { ...board, id: makeId(), name: (board.name.slice(0, 73) + " (copy)").slice(0, 80) };
+    const next = {
+      ...board,
+      id: makeId(),
+      name: (board.name.slice(0, 73) + " (copy)").slice(0, 80),
+    };
     void persist([...layouts.dashboards, next], next.id);
   }
   function deleteBoard() {
-    if (layouts.dashboards.length < 2 || !window.confirm(t("Delete this dashboard?"))) return;
+    if (
+      layouts.dashboards.length < 2 ||
+      !window.confirm(t("Delete this dashboard?"))
+    )
+      return;
     const remaining = layouts.dashboards.filter((b) => b.id !== board.id);
     void persist(remaining, remaining[0].id);
   }
   const format = (n: number) => n.toLocaleString(language);
   const change = (type: WidgetType) => {
-    if (!current?.prior || !["events", "sessions", "users"].includes(type)) return "";
+    if (!current?.prior || !["events", "sessions", "users"].includes(type))
+      return "";
     const field = type as "events" | "sessions" | "users";
     const value = current.data[field],
       prior = current.prior[field];
@@ -190,7 +269,9 @@ export default function Dashboard() {
       maximumFractionDigits: 1,
     }).format((value - prior) / prior);
   };
-  const tenantLabel = tenantId ? tenants.find((x) => x.ID === tenantId)?.Name || tenantId : t("All tenants");
+  const tenantLabel = tenantId
+    ? tenants.find((x) => x.ID === tenantId)?.Name || tenantId
+    : t("All tenants");
   const average = useMemo(
     () =>
       current?.data.events_by_hour?.length
@@ -209,15 +290,21 @@ export default function Dashboard() {
       ["Online sessions", current.data.online_users ?? 0],
       [
         "Retention",
-        current.data.retention_rate == null ? "" : `${(current.data.retention_rate * 100).toFixed(1)}%`,
+        current.data.retention_rate == null
+          ? ""
+          : `${(current.data.retention_rate * 100).toFixed(1)}%`,
       ],
       ["Tenants", current.data.tenants],
       ["Events per hour", Math.round(average)],
     ];
     const csv = rows
-      .map((row) => row.map((v) => `"${String(v).replaceAll('"', '""')}"`).join(","))
+      .map((row) =>
+        row.map((v) => `"${String(v).replaceAll('"', '""')}"`).join(","),
+      )
       .join("\n");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const url = URL.createObjectURL(
+      new Blob([csv], { type: "text/csv;charset=utf-8" }),
+    );
     const a = document.createElement("a");
     a.href = url;
     a.download = "eye-dashboard.csv";
@@ -225,6 +312,22 @@ export default function Dashboard() {
     URL.revokeObjectURL(url);
   }
   function widgetContent(w: DashboardWidget) {
+    if (w.type === "custom") {
+      const config = w.config ?? defaultCustomConfig();
+      return (
+        <CustomDashboardWidget
+          config={config}
+          editing={!!draft}
+          tenant={tenantId}
+          from={from}
+          to={to}
+          refresh={refresh}
+          onChange={(patch) =>
+            updateWidget(w.id, { config: { ...config, ...patch } })
+          }
+        />
+      );
+    }
     if (w.type === "top_events")
       return scopeLoading || !from || !to ? null : (
         <DashboardEvents
@@ -237,12 +340,24 @@ export default function Dashboard() {
       );
     if (w.type === "funnel")
       return scopeLoading || !from || !to ? null : !tenantId ? (
-        <p className="p-4 text-sm text-fg-muted">{t("Select a tenant to view its pinned funnel.")}</p>
+        <p className="p-4 text-sm text-fg-muted">
+          {t("Select a tenant to view its pinned funnel.")}
+        </p>
       ) : (
-        <PinnedFunnelCard key={`${tenantId}-${refresh}`} tenantId={tenantId} from={from} to={to} embedded />
+        <PinnedFunnelCard
+          key={`${tenantId}-${refresh}`}
+          tenantId={tenantId}
+          from={from}
+          to={to}
+          embedded
+        />
       );
     if (!current)
-      return <p className="p-4 text-sm text-fg-muted">{t(loading ? "Loading…" : "No data yet.")}</p>;
+      return (
+        <p className="p-4 text-sm text-fg-muted">
+          {t(loading ? "Loading…" : "No data yet.")}
+        </p>
+      );
     const data = current.data;
     if (w.type === "trend")
       return (
@@ -261,9 +376,14 @@ export default function Dashboard() {
                 <li key={`${p.label}-${index}`}>
                   <div className="mb-1 flex justify-between gap-3 text-sm">
                     <bdi className="min-w-0 break-words text-fg">{p.label}</bdi>
-                    <span className="shrink-0 tabular-nums text-fg-muted">{format(p.value)}</span>
+                    <span className="shrink-0 tabular-nums text-fg-muted">
+                      {format(p.value)}
+                    </span>
                   </div>
-                  <div className="h-1.5 overflow-hidden rounded-full bg-surface-2" aria-hidden="true">
+                  <div
+                    className="h-1.5 overflow-hidden rounded-full bg-surface-2"
+                    aria-hidden="true"
+                  >
                     <div
                       className="h-full rounded-full bg-accent"
                       style={{ width: `${max ? (p.value / max) * 100 : 0}%` }}
@@ -279,18 +399,34 @@ export default function Dashboard() {
       );
     }
     if (w.type === "technical") {
-      const cachedAt = data.cached_at < 100000000000 ? data.cached_at * 1000 : data.cached_at;
+      const cachedAt =
+        data.cached_at < 100000000000 ? data.cached_at * 1000 : data.cached_at;
       return (
         <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-4">
           {[
             ["Events / hour", format(Math.round(average))],
-            ["Events / minute", (average / 60).toLocaleString(language, { maximumFractionDigits: 1 })],
-            ["Events / second", (average / 3600).toLocaleString(language, { maximumFractionDigits: 2 })],
-            ["Cache age", `${format(Math.max(0, Math.round((Date.now() - cachedAt) / 1000)))} s`],
+            [
+              "Events / minute",
+              (average / 60).toLocaleString(language, {
+                maximumFractionDigits: 1,
+              }),
+            ],
+            [
+              "Events / second",
+              (average / 3600).toLocaleString(language, {
+                maximumFractionDigits: 2,
+              }),
+            ],
+            [
+              "Cache age",
+              `${format(Math.max(0, Math.round((Date.now() - cachedAt) / 1000)))} s`,
+            ],
           ].map(([label, value]) => (
             <div key={label} className="rounded-lg bg-surface-2 p-3">
               <p className="text-xs text-fg-muted">{t(label)}</p>
-              <p className="mt-1 text-lg font-semibold tabular-nums text-fg">{value}</p>
+              <p className="mt-1 text-lg font-semibold tabular-nums text-fg">
+                {value}
+              </p>
             </div>
           ))}
         </div>
@@ -313,7 +449,10 @@ export default function Dashboard() {
           {value == null
             ? "—"
             : w.type === "retention"
-              ? value.toLocaleString(language, { style: "percent", maximumFractionDigits: 1 })
+              ? value.toLocaleString(language, {
+                  style: "percent",
+                  maximumFractionDigits: 1,
+                })
               : format(value)}
         </p>
         {delta && (
@@ -323,8 +462,12 @@ export default function Dashboard() {
             {t("vs previous period")}
           </p>
         )}
-        {(w.type === "online" || w.type === "retention" || w.type === "users") && (
-          <p className="mt-1 text-xs text-fg-muted">{t(WIDGETS[w.type].description)}</p>
+        {(w.type === "online" ||
+          w.type === "retention" ||
+          w.type === "users") && (
+          <p className="mt-1 text-xs text-fg-muted">
+            {t(WIDGETS[w.type].description)}
+          </p>
         )}
       </div>
     );
@@ -339,10 +482,16 @@ export default function Dashboard() {
               Eye · {t("Analytics")}
             </p>
             <PageTitle>{t("Dashboard")}</PageTitle>
-            <p className="mt-1 text-sm text-fg-muted">{t("Monitor activity and explore your metrics.")}</p>
+            <p className="mt-1 text-sm text-fg-muted">
+              {t("Monitor activity and explore your metrics.")}
+            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 print:hidden">
-            <Button variant="secondary" onClick={() => setRefresh((r) => r + 1)} loading={loading}>
+            <Button
+              variant="secondary"
+              onClick={() => setRefresh((r) => r + 1)}
+              loading={loading}
+            >
               {t("Refresh")}
             </Button>
             <Button variant="secondary" onClick={download} disabled={!current}>
@@ -353,7 +502,10 @@ export default function Dashboard() {
             </Button>
             <Button
               onClick={() => {
-                setDraft({ ...board, widgets: board.widgets.map((w) => ({ ...w })) });
+                setDraft({
+                  ...board,
+                  widgets: board.widgets.map((w) => ({ ...w })),
+                });
                 setCreating(false);
               }}
               disabled={!ready || !!draft || saving}
@@ -364,7 +516,10 @@ export default function Dashboard() {
         </div>
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 print:hidden">
-            <label className="text-sm font-medium text-fg-muted" htmlFor="dashboard-select">
+            <label
+              className="text-sm font-medium text-fg-muted"
+              htmlFor="dashboard-select"
+            >
               {t("Dashboard")}
             </label>
             <ControlSelect
@@ -379,27 +534,35 @@ export default function Dashboard() {
             >
               {layouts.dashboards.map((b) => (
                 <option key={b.id} value={b.id}>
-                  {b.id === "overview" && b.name === "Overview" ? t("Overview") : b.name}
+                  {b.id === "overview" && b.name === "Overview"
+                    ? t("Overview")
+                    : b.name}
                 </option>
               ))}
             </ControlSelect>
             <Button
               variant="ghost"
-              disabled={!ready || !!draft || saving || layouts.dashboards.length >= 20}
+              disabled={
+                !ready || !!draft || saving || layouts.dashboards.length >= 20
+              }
               onClick={() => setCreating(!creating)}
             >
               {t("New dashboard")}
             </Button>
             <Button
               variant="ghost"
-              disabled={!ready || !!draft || saving || layouts.dashboards.length >= 20}
+              disabled={
+                !ready || !!draft || saving || layouts.dashboards.length >= 20
+              }
               onClick={duplicateBoard}
             >
               {t("Duplicate")}
             </Button>
             <Button
               variant="ghost"
-              disabled={!ready || !!draft || saving || layouts.dashboards.length < 2}
+              disabled={
+                !ready || !!draft || saving || layouts.dashboards.length < 2
+              }
               onClick={deleteBoard}
             >
               {t("Delete")}
@@ -408,7 +571,9 @@ export default function Dashboard() {
           <div className="flex flex-wrap gap-2 text-xs text-fg-muted">
             <span className="rounded-full border border-border bg-surface px-3 py-1.5">
               {t("Tenant scope")} ·{" "}
-              <bdi className="font-medium text-fg">{scopeLoading ? "…" : tenantLabel}</bdi>
+              <bdi className="font-medium text-fg">
+                {scopeLoading ? "…" : tenantLabel}
+              </bdi>
             </span>
             <span className="rounded-full border border-border bg-surface px-3 py-1.5">
               {formatTimeRange(hours, language)}
@@ -437,7 +602,11 @@ export default function Dashboard() {
             <Button type="submit" disabled={!newName.trim() || saving}>
               {t("Create dashboard")}
             </Button>
-            <Button type="button" variant="ghost" onClick={() => setCreating(false)}>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setCreating(false)}
+            >
               {t("Cancel")}
             </Button>
           </form>
@@ -495,7 +664,14 @@ export default function Dashboard() {
               </Button>
               <Button
                 disabled={
-                  !draft.name.trim() || saving || draft.widgets.some((w) => (w.title?.length ?? 0) > 80)
+                  !draft.name.trim() ||
+                  saving ||
+                  draft.widgets.some(
+                    (w) =>
+                      (w.title?.length ?? 0) > 80 ||
+                      (w.type === "custom" &&
+                        !/^\s*SELECT\s/i.test(w.config?.sql ?? "")),
+                  )
                 }
                 onClick={saveDraft}
               >
@@ -510,12 +686,16 @@ export default function Dashboard() {
                   key={type}
                   type="button"
                   aria-label={t(WIDGETS[type].label)}
-                  disabled={draft.widgets.some((w) => w.type === type)}
+                  disabled={draft.widgets.length >= 30}
                   onClick={() => addWidget(type)}
                   className="rounded-lg border border-border p-3 text-start hover:border-accent hover:bg-surface-2 disabled:opacity-40"
                 >
-                  <span className="block text-sm font-semibold text-fg">{t(WIDGETS[type].label)}</span>
-                  <span className="mt-1 block text-xs text-fg-muted">{t(WIDGETS[type].description)}</span>
+                  <span className="block text-sm font-semibold text-fg">
+                    {t(WIDGETS[type].label)}
+                  </span>
+                  <span className="mt-1 block text-xs text-fg-muted">
+                    {t(WIDGETS[type].description)}
+                  </span>
                 </button>
               ))}
             </div>
@@ -529,7 +709,9 @@ export default function Dashboard() {
       )}
       {(ready || !!layoutError) && !visible.widgets.length && (
         <div className="mt-6 rounded-xl border border-dashed border-border p-10 text-center">
-          <p className="text-sm text-fg-muted">{t("This dashboard has no widgets yet.")}</p>
+          <p className="text-sm text-fg-muted">
+            {t("This dashboard has no widgets yet.")}
+          </p>
           {!draft && (
             <Button
               className="mt-3"
@@ -545,9 +727,13 @@ export default function Dashboard() {
         </div>
       )}
       {(ready || !!layoutError) && (
-        <section aria-label={t("Activity overview")} className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-12">
+        <section
+          aria-label={t("Activity overview")}
+          className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-12"
+        >
           {visible.widgets.map((w, index) => {
-            if (w.type === "funnel" && w.id === "funnel" && !tenantId && !draft) return null;
+            if (w.type === "funnel" && w.id === "funnel" && !tenantId && !draft)
+              return null;
             return (
               <DashboardWidgetFrame
                 key={w.id}
@@ -556,11 +742,45 @@ export default function Dashboard() {
                 index={index}
                 count={visible.widgets.length}
                 onChange={(patch) => updateWidget(w.id, patch)}
+                onDropWidget={(source, target) =>
+                  setDraft(
+                    (d) =>
+                      d && {
+                        ...d,
+                        widgets: moveWidgetTo(d.widgets, source, target),
+                      },
+                  )
+                }
                 onMove={(offset) =>
-                  setDraft((d) => d && { ...d, widgets: moveWidget(d.widgets, index, offset) })
+                  setDraft(
+                    (d) =>
+                      d && {
+                        ...d,
+                        widgets: moveWidget(d.widgets, index, offset),
+                      },
+                  )
+                }
+                onDuplicate={() =>
+                  setDraft((d) => {
+                    if (!d || d.widgets.length >= 30) return d;
+                    const copy = {
+                      ...w,
+                      id: makeId(),
+                      config: w.config ? { ...w.config } : undefined,
+                    };
+                    const widgets = [...d.widgets];
+                    widgets.splice(index + 1, 0, copy);
+                    return { ...d, widgets };
+                  })
                 }
                 onRemove={() =>
-                  setDraft((d) => d && { ...d, widgets: d.widgets.filter((x) => x.id !== w.id) })
+                  setDraft(
+                    (d) =>
+                      d && {
+                        ...d,
+                        widgets: d.widgets.filter((x) => x.id !== w.id),
+                      },
+                  )
                 }
               >
                 {widgetContent(w)}

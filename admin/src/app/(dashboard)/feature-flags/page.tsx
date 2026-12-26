@@ -149,7 +149,7 @@ export default function FeatureFlagsPage() {
           </Button>
         </div>
       </div>
-      <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm">
+      <details className="eye-page-guide">
         <summary className="cursor-pointer font-medium text-fg">How to use this page</summary>
         <p className="mt-2 text-fg-muted">
           Create a key to enable it, then toggle or delete it from the tenant’s list. Use stable keys such as

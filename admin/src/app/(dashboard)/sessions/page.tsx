@@ -128,7 +128,7 @@ export default function SessionsPage() {
           </>
         }
       />
-      <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm">
+      <details className="eye-page-guide">
         <summary className="cursor-pointer font-medium text-fg">Session data help</summary>
         <p className="mt-2 text-fg-muted">
           The list is intentionally bounded to the latest 100 sessions. Select a session ID to inspect its

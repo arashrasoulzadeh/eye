@@ -21,6 +21,11 @@ export const WIDGETS: Record<
     description: "Cache age and event processing rates.",
     size: "full",
   },
+  custom: {
+    label: "Custom widget",
+    description: "Build a metric, chart or table from a read-only query.",
+    size: "wide",
+  },
   funnel: { label: "Pinned funnel", description: "Conversion for the selected tenant.", size: "full" },
 };
 
@@ -52,4 +57,28 @@ export function moveWidget(widgets: DashboardWidget[], index: number, offset: nu
   const next = [...widgets];
   [next[index], next[target]] = [next[target], next[index]];
   return next;
+}
+
+export function defaultCustomConfig() {
+  return {
+    visualization: "bar" as const,
+    sql: "SELECT type, COUNT(*) AS total FROM events GROUP BY type ORDER BY total DESC LIMIT 20",
+    x: 0,
+    y: 1,
+    height: 240,
+  };
+}
+
+export function moveWidgetTo(widgets: DashboardWidget[], source: string, target: string) {
+  const from = widgets.findIndex((widget) => widget.id === source);
+  const to = widgets.findIndex((widget) => widget.id === target);
+  if (from < 0 || to < 0 || from === to) return widgets;
+  const next = [...widgets];
+  const [widget] = next.splice(from, 1);
+  next.splice(to, 0, widget);
+  return next;
+}
+
+export function widgetColumns(widget: DashboardWidget) {
+  return widget.columns ?? (widget.size === "full" ? 12 : widget.size === "wide" ? 6 : 3);
 }

@@ -203,7 +203,7 @@ export default function CohortsPage() {
           </>
         }
       />
-      <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm">
+      <details className="eye-page-guide">
         <summary className="cursor-pointer font-medium text-fg">Cohort help</summary>
         <p className="mt-2 text-fg-muted">
           Creating a cohort stores its rule. Use Materialize to recompute matching sessions; membership is a
@@ -215,7 +215,7 @@ export default function CohortsPage() {
         <div className="flex flex-wrap items-end gap-3 p-5">
           <div className="min-w-[160px]">
             <Label>Tenant</Label>
-            <Select value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
+            <Select searchable value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
               {tenants.length === 0 && <option value="">Create a tenant first</option>}
               {tenants.map((t) => (
                 <option key={t.ID} value={t.ID}>
