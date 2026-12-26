@@ -71,7 +71,8 @@ describe("cohort tenant transitions",()=>{
     vi.mocked(api.cohorts.listPage).mockImplementation(tenant=>tenant==="a"?new Promise(resolve=>{complete=resolve;}):Promise.resolve({items:[],total:0,limit:10,offset:0}));
     renderPage();
     await waitFor(()=>expect(api.cohorts.listPage).toHaveBeenCalledWith("a",expect.anything()));
-    fireEvent.change(screen.getAllByRole("combobox")[0],{target:{value:"b"}});
+    fireEvent.focus(screen.getAllByRole("combobox")[0]);
+    fireEvent.click(screen.getByRole("option", { name: /B/ }));
     await waitFor(()=>expect(api.cohorts.listPage).toHaveBeenCalledWith("b",expect.anything()));
     await act(async()=>complete({items:[{ID:"old",TenantID:"a",Name:"Old tenant report",EventName:"view",MinCount:1,CreatedAt:0,UpdatedAt:0}],total:1,limit:10,offset:0}));
     expect(screen.queryByText("Old tenant report")).not.toBeInTheDocument();

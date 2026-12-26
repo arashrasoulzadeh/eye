@@ -6,6 +6,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -17,10 +18,23 @@ import (
 type DashboardLayoutsHandler struct{ DB *gorm.DB }
 
 type dashboardWidget struct {
-	ID    string `json:"id"`
-	Type  string `json:"type"`
-	Size  string `json:"size"`
-	Title string `json:"title,omitempty"`
+	ID      string                 `json:"id"`
+	Type    string                 `json:"type"`
+	Size    string                 `json:"size"`
+	Title   string                 `json:"title,omitempty"`
+	Columns int                    `json:"columns,omitempty"`
+	Config  *dashboardWidgetConfig `json:"config,omitempty"`
+}
+
+var dashboardColorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+type dashboardWidgetConfig struct {
+	Visualization string `json:"visualization"`
+	SQL           string `json:"sql"`
+	X             int    `json:"x"`
+	Y             int    `json:"y"`
+	Height        int    `json:"height,omitempty"`
+	Color         string `json:"color,omitempty"`
 }
 type dashboardLayout struct {
 	ID      string            `json:"id"`
@@ -36,7 +50,7 @@ func validDashboardDocument(doc dashboardDocument) bool {
 	if doc.Revision < 0 || doc.Revision == math.MaxInt64 || len(doc.Dashboards) == 0 || len(doc.Dashboards) > 20 {
 		return false
 	}
-	types := map[string]bool{"events": true, "sessions": true, "users": true, "online": true, "retention": true, "trend": true, "tenants": true, "top_events": true, "funnel": true, "technical": true}
+	types := map[string]bool{"events": true, "sessions": true, "users": true, "online": true, "retention": true, "trend": true, "tenants": true, "top_events": true, "funnel": true, "technical": true, "custom": true}
 	validText := func(s string, max int) bool {
 		return strings.TrimSpace(s) == s && s != "" && utf8.RuneCountInString(s) <= max
 	}
@@ -49,6 +63,19 @@ func validDashboardDocument(doc dashboardDocument) bool {
 		widgets := map[string]bool{}
 		for _, widget := range board.Widgets {
 			if !validText(widget.ID, 80) || widgets[widget.ID] || !types[widget.Type] || (widget.Size != "small" && widget.Size != "wide" && widget.Size != "full") || (widget.Title != "" && !validText(widget.Title, 80)) {
+				return false
+			}
+			if widget.Columns < 0 || widget.Columns > 12 {
+				return false
+			}
+			if widget.Type == "custom" {
+				c := widget.Config
+				if c == nil || len(strings.Fields(c.SQL)) == 0 || !map[string]bool{"metric": true, "line": true, "bar": true, "pie": true, "table": true}[c.Visualization] ||
+					len(c.SQL) > 16000 || !strings.EqualFold(strings.Fields(c.SQL)[0], "SELECT") ||
+					(c.Color != "" && !dashboardColorPattern.MatchString(c.Color)) || c.X < 0 || c.X > 99 || c.Y < 0 || c.Y > 99 || (c.Height != 0 && (c.Height < 160 || c.Height > 640)) {
+					return false
+				}
+			} else if widget.Config != nil {
 				return false
 			}
 			widgets[widget.ID] = true

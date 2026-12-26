@@ -1,6 +1,7 @@
 "use client";
 
-import { ControlInput, ControlSelect, ControlTextarea, Notice, PageTitle } from "@/components/DesignSystem";
+import { ControlInput, ControlTextarea, Notice, PageTitle } from "@/components/DesignSystem";
+import { SmartSelect as ControlSelect } from "@/components/SmartSelect";
 import { useState, useEffect, useRef } from "react";
 import {
   ResponsiveContainer,

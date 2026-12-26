@@ -78,7 +78,7 @@ export default function AnomaliesPage() {
         title={<>Anomalies</>}
         description={<>Review statistically unusual event volume detected from recent tenant history.</>}
       />
-      <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm">
+      <details className="eye-page-guide">
         <summary className="cursor-pointer font-medium text-fg">How anomalies work</summary>
         <p className="mt-2 text-fg-muted">
           Anomalies use a rolling z-score. Filter and sort requests are sent to the API. Investigation

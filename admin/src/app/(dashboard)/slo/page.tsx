@@ -41,7 +41,7 @@ export default function SLOPage() {
           Refresh
         </Button>
       </div>
-      <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm">
+      <details className="eye-page-guide">
         <summary className="cursor-pointer font-medium text-fg">How this is calculated</summary>
         <p className="mt-2 text-fg-muted">
           5xx responses consume the error budget. The default target is 99.9%; this view is a fast operational

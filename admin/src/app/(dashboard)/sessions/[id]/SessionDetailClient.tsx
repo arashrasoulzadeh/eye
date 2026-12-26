@@ -361,7 +361,7 @@ export default function SessionDetailClient() {
             language,
           )}
         </p>
-        <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm">
+        <details className="eye-page-guide">
           <summary className="cursor-pointer font-medium text-fg">Session detail help</summary>
           <p className="mt-2 text-fg-muted">
             This view combines server session metadata with a deduplicated journey and live event updates.

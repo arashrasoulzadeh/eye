@@ -157,3 +157,23 @@ Each entry records the intended composition. Shared page hierarchy and controls 
 - [ ] Verify bundle size against a production baseline.
 
 The shared components support keyboard navigation, visible focus, reduced motion and semantic status feedback. Browser coverage includes the navigation route matrix, login, tenant editing and dashboard editing. Manual review remains necessary for domain-specific workflows and translations.
+
+## Interface simplification
+
+- [x] Keep analytics configuration in a separate, keyboard-accessible report settings dialog.
+- [x] Use a single report selector and move export, print and advanced exploration into the actions menu.
+- [x] Collapse identity and realtime details until requested.
+- [x] Present page help as compact disclosures across the admin.
+- [x] Use searchable selection for data-driven choices and event, tenant and property selectors. Keep short fixed choices native.
+- [x] Render page search above the application shell with an opaque, theme-aware panel.
+- [x] Test dialog focus, searchable selection, page search and the simplified analytics workflow.
+
+## Dashboard customization
+
+- [x] Reorder widgets by dragging or using keyboard-accessible move controls.
+- [x] Set widget titles and grid widths, duplicate widgets, and remove them.
+- [x] Create custom metrics, line charts, bar charts, pie charts and tables from read-only SQL.
+- [x] Preview queries and configure data columns, chart height and color.
+- [x] Persist custom configurations with revision conflict protection.
+- [x] Validate widget configurations on the server and test layout operations.
+- [ ] Review custom queries and charts against a populated production-like dataset.

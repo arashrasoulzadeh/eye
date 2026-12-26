@@ -124,7 +124,7 @@ export default function TenantsPage() {
         title={<>Tenants</>}
         description={<>Create tenants, rotate API keys, configure quotas, and remove tenant records.</>}
       />
-      <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm">
+      <details className="eye-page-guide">
         <summary className="cursor-pointer font-medium text-fg">Tenant management help</summary>
         <p className="mt-2 text-fg-muted">
           API keys are shown only when created or rotated. Open a tenant to review usage, set monthly quotas,

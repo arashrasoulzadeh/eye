@@ -1,15 +1,19 @@
 "use client";
 
 import { ControlInput, ControlSelect } from "@/components/DesignSystem";
-import type { ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { Button } from "@/components/Button";
 import { translate, useLanguage } from "@/components/LanguageContext";
-import type { DashboardWidget, WidgetSize, WidgetType } from "@/lib/api";
-import { WIDGETS } from "@/lib/dashboard-layout";
+import type { DashboardWidget, WidgetType } from "@/lib/api";
+import { WIDGETS, widgetColumns } from "@/lib/dashboard-layout";
 
-const sizes: WidgetSize[] = ["small", "wide", "full"];
-const sizeLabels = { small: "Small", wide: "Wide", full: "Full width" };
-const metricTypes: WidgetType[] = ["events", "sessions", "users", "online", "retention"];
+const metricTypes: WidgetType[] = [
+  "events",
+  "sessions",
+  "users",
+  "online",
+  "retention",
+];
 const iconPaths: Record<WidgetType, string> = {
   events: "M3 12h4l3-8 4 16 3-8h4",
   sessions: "M8 3v3m8-3v3M4 9h16M5 5h14v15H5z",
@@ -22,6 +26,7 @@ const iconPaths: Record<WidgetType, string> = {
   top_events: "M8 6h12M8 12h12M8 18h12M4 6h1m-1 6h1m-1 6h1",
   funnel: "M3 4h18l-7 8v7l-4 2v-9z",
   technical: "M4 19V9m5 10V5m5 14v-7m5 7V3",
+  custom: "M4 5h16v14H4z M8 15l3-4 3 2 3-5",
 };
 
 export function DashboardWidgetFrame({
@@ -32,6 +37,8 @@ export function DashboardWidgetFrame({
   onChange,
   onMove,
   onRemove,
+  onDuplicate,
+  onDropWidget,
   children,
 }: {
   widget: DashboardWidget;
@@ -41,23 +48,73 @@ export function DashboardWidgetFrame({
   onChange: (patch: Partial<DashboardWidget>) => void;
   onMove: (offset: number) => void;
   onRemove: () => void;
+  onDuplicate: () => void;
+  onDropWidget: (source: string, target: string) => void;
   children: ReactNode;
 }) {
   const { language } = useLanguage();
   const t = (s: string) => translate(s, language);
-  const metric = metricTypes.includes(widget.type);
+  const metric =
+    metricTypes.includes(widget.type) ||
+    (widget.type === "custom" && widget.config?.visualization === "metric");
+  const [over, setOver] = useState(false);
   return (
     <article
-      className={`eye-surface min-w-0 overflow-hidden ${
-        widget.size === "full" ? "md:col-span-12" : widget.size === "wide" ? "md:col-span-6" : "md:col-span-3"
-      }`}
+      className={`eye-surface eye-widget-grid-item min-w-0 overflow-hidden ${over ? "ring-2 ring-accent" : ""}`}
+      style={{ "--widget-columns": widgetColumns(widget) } as CSSProperties}
+      onDragOver={(event) => {
+        if (
+          editing &&
+          event.dataTransfer.types.includes("application/x-eye-widget")
+        ) {
+          event.preventDefault();
+          setOver(true);
+        }
+      }}
+      onDragLeave={(event) => {
+        if (
+          !(event.relatedTarget instanceof Node) ||
+          !event.currentTarget.contains(event.relatedTarget)
+        )
+          setOver(false);
+      }}
+      onDrop={(event) => {
+        setOver(false);
+        if (!editing) return;
+        const source = event.dataTransfer.getData("application/x-eye-widget");
+        if (source) {
+          event.preventDefault();
+          onDropWidget(source, widget.id);
+        }
+      }}
     >
       <div
         className={`flex items-center justify-between gap-2 px-4 py-3 ${metric ? "" : "border-b border-border"}`}
       >
-        <h2 className={metric ? "text-sm font-medium text-fg-muted" : "text-sm font-semibold text-fg"}>
+        <h2
+          className={
+            metric
+              ? "text-sm font-medium text-fg-muted"
+              : "text-sm font-semibold text-fg"
+          }
+        >
           <bdi>{widget.title || t(WIDGETS[widget.type].label)}</bdi>
         </h2>
+        {editing && (
+          <button
+            type="button"
+            draggable
+            aria-label={t("Drag widget")}
+            title={t("Drag widget")}
+            onDragStart={(event) => {
+              event.dataTransfer.setData("application/x-eye-widget", widget.id);
+              event.dataTransfer.effectAllowed = "move";
+            }}
+            className="cursor-grab rounded px-2 py-1 text-fg-muted active:cursor-grabbing"
+          >
+            <span aria-hidden="true">⠿</span>
+          </button>
+        )}
         <span
           aria-hidden="true"
           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent"
@@ -88,24 +145,42 @@ export function DashboardWidgetFrame({
             />
           </label>
           <label className="flex flex-col gap-1">
-            {t("Size")}
+            {t("Width")}
             <ControlSelect
-              value={widget.size}
-              onChange={(e) => onChange({ size: e.target.value as WidgetSize })}
+              value={widgetColumns(widget)}
+              onChange={(event) => {
+                const columns = Number(event.target.value);
+                onChange({
+                  columns,
+                  size:
+                    columns === 12 ? "full" : columns <= 3 ? "small" : "wide",
+                });
+              }}
               className="rounded border border-border bg-surface px-2 py-1"
             >
-              {sizes.map((size) => (
-                <option key={size} value={size}>
-                  {t(sizeLabels[size])}
+              {Array.from({ length: 12 }, (_, i) => (
+                <option key={i + 1} value={i + 1}>
+                  {i + 1}/12
                 </option>
               ))}
             </ControlSelect>
           </label>
-          <Button variant="ghost" disabled={index === 0} onClick={() => onMove(-1)}>
+          <Button
+            variant="ghost"
+            disabled={index === 0}
+            onClick={() => onMove(-1)}
+          >
             {t("Move up")}
           </Button>
-          <Button variant="ghost" disabled={index === count - 1} onClick={() => onMove(1)}>
+          <Button
+            variant="ghost"
+            disabled={index === count - 1}
+            onClick={() => onMove(1)}
+          >
             {t("Move down")}
+          </Button>
+          <Button variant="ghost" disabled={count >= 30} onClick={onDuplicate}>
+            {t("Duplicate")}
           </Button>
           <Button variant="ghost" onClick={onRemove}>
             {t("Remove")}

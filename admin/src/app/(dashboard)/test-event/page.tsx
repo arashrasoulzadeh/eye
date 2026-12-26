@@ -172,7 +172,7 @@ export default function TestEventPage() {
   return (
     <div>
       <PageTitle>Test Event</PageTitle>
-      <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm">
+      <details className="eye-page-guide">
         <summary className="cursor-pointer font-medium text-fg">Test event help</summary>
         <p className="mt-2 text-fg-muted">
           This page sends real authenticated events through the configured ingest path. Use a development
@@ -186,7 +186,7 @@ export default function TestEventPage() {
           <div className="space-y-3 p-5">
             <div>
               <Label>Tenant</Label>
-              <Select value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
+              <Select searchable value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
                 {tenants.length === 0 && <option value="">Create a tenant first</option>}
                 {tenants.map((t) => (
                   <option key={t.ID} value={t.ID}>
@@ -199,7 +199,7 @@ export default function TestEventPage() {
             <div>
               <Label>Session</Label>
               <div className="flex gap-2">
-                <Select
+                <Select searchable
                   value={sessionId}
                   onChange={(e) => setSessionId(e.target.value)}
                   disabled={sessions.length === 0}

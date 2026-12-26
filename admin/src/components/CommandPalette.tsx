@@ -1,6 +1,6 @@
 "use client";
 
-import { ControlInput } from "@/components/DesignSystem";
+import { createPortal } from "react-dom";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useRouter } from "next/navigation";
 import { NAVIGATION_ITEMS } from "@/lib/navigation";
@@ -94,66 +94,65 @@ export function CommandPalette() {
           Ctrl K
         </kbd>
       </button>
-      {open && (
-        <div
-          className="fixed inset-0 z-[60] flex items-start justify-center bg-black/40 px-4 pt-[12dvh]"
-          onMouseDown={close}
-        >
-          <div
-            ref={panelRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label={t("Search pages")}
-            onKeyDown={handleKey}
-            onMouseDown={(event) => event.stopPropagation()}
-            className="w-full max-w-lg overflow-hidden rounded-xl border bg-surface shadow-xl"
-          >
-            <div className="flex items-center gap-2 border-b px-4">
-              <ControlInput
-                ref={inputRef}
-                type="search"
-                aria-label={t("Search pages")}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder={t("Search pages")}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && filtered.length) {
-                    event.preventDefault();
-                    navigate(filtered[0].href);
-                  }
-                }}
-                className="min-w-0 flex-1 bg-transparent py-3 text-sm text-fg outline-none placeholder:text-fg-muted"
-              />
-              <button
-                type="button"
-                aria-label={t("Close")}
-                onClick={close}
-                className="rounded px-2 py-1 text-xs text-fg-muted hover:bg-surface-2"
-              >
-                Esc
-              </button>
-            </div>
-            <div className="max-h-[55dvh] overflow-y-auto p-2">
-              {filtered.map((item) => (
+      {open &&
+        createPortal(
+          <div className="eye-command-overlay" onMouseDown={close}>
+            <div
+              ref={panelRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label={t("Search pages")}
+              onKeyDown={handleKey}
+              onMouseDown={(event) => event.stopPropagation()}
+              className="eye-command-panel"
+            >
+              <div className="eye-command-search">
+                <input
+                  ref={inputRef}
+                  type="search"
+                  aria-label={t("Search pages")}
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder={t("Search pages")}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && filtered.length) {
+                      event.preventDefault();
+                      navigate(filtered[0].href);
+                    }
+                  }}
+                  className="eye-command-input"
+                />
                 <button
-                  key={item.href}
                   type="button"
-                  onClick={() => navigate(item.href)}
-                  className="flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-start text-sm text-fg hover:bg-surface-2"
+                  aria-label={t("Close")}
+                  onClick={close}
+                  className="rounded px-2 py-1 text-xs text-fg-muted hover:bg-surface-2"
                 >
-                  <span>{t(item.label)}</span>
-                  <bdi className="hidden text-xs text-fg-muted sm:inline">{item.href}</bdi>
+                  Esc
                 </button>
-              ))}
-              {!filtered.length && (
-                <p role="status" className="p-3 text-sm text-fg-muted">
-                  {t("No matching page.")}
-                </p>
-              )}
+              </div>
+              <div className="eye-command-results">
+                {filtered.map((item) => (
+                  <button
+                    key={item.href}
+                    type="button"
+                    onClick={() => navigate(item.href)}
+                    className="eye-command-result"
+                  >
+                    <span>{t(item.label)}</span>
+                    <bdi className="hidden text-xs text-fg-muted sm:inline">{item.href}</bdi>
+                  </button>
+                ))}
+                {!filtered.length && (
+                  <p role="status" className="p-3 text-sm text-fg-muted">
+                    {t("No matching page.")}
+                  </p>
+                )}
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </>
   );
 }

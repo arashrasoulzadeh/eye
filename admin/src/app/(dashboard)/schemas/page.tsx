@@ -111,7 +111,7 @@ export default function SchemasPage() {
         title={<>Schemas</>}
         description={<>Register and version event payload schemas per tenant.</>}
       />
-      <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm">
+      <details className="eye-page-guide">
         <summary className="cursor-pointer font-medium text-fg">Schema help</summary>
         <p className="mt-2 text-fg-muted">
           Schemas are immutable versions. Registering the same name creates a new version; existing event
@@ -123,7 +123,7 @@ export default function SchemasPage() {
         <div className="space-y-3 p-5">
           <div>
             <Label>Tenant</Label>
-            <Select value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
+            <Select searchable value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
               {tenants.length === 0 && <option value="">No tenants yet</option>}
               {tenants.map((t) => (
                 <option key={t.ID} value={t.ID}>

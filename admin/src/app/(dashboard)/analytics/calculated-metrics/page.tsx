@@ -1,5 +1,6 @@
 "use client";
-import { PageHeader, Section, ControlInput, ControlSelect } from "@/components/DesignSystem";
+import { PageHeader, Section, ControlInput } from "@/components/DesignSystem";
+import { SmartSelect as ControlSelect } from "@/components/SmartSelect";
 
 import { Button } from "@/components/Button";
 

@@ -25,7 +25,15 @@ export type ChartPoint = { label: string; value: number };
 const AXIS_COLOR = "var(--color-fg-muted, #888)";
 const LINE_COLOR = "var(--color-accent, #6366f1)";
 
-function ChartFrame({ data, legend, children }: { data: ChartPoint[]; legend: string; children: ReactNode }) {
+function ChartFrame({
+  data,
+  legend,
+  children,
+}: {
+  data: ChartPoint[];
+  legend: string;
+  children: ReactNode;
+}) {
   const { language } = useLanguage();
   return (
     <figure className="min-w-0">
@@ -54,10 +62,12 @@ export function LineTrend({
   data,
   height = 220,
   legend = "Events",
+  color,
 }: {
   data: ChartPoint[];
   height?: number;
   legend?: string;
+  color?: string;
 }) {
   if (!data || data.length === 0) {
     return <ChartEmpty />;
@@ -65,8 +75,14 @@ export function LineTrend({
   return (
     <ChartFrame data={data} legend={legend}>
       <ResponsiveContainer width="100%" height={height}>
-        <LineChart data={data} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border, #e5e7eb)" />
+        <LineChart
+          data={data}
+          margin={{ top: 8, right: 16, left: 0, bottom: 0 }}
+        >
+          <CartesianGrid
+            strokeDasharray="3 3"
+            stroke="var(--color-border, #e5e7eb)"
+          />
           <XAxis
             dataKey="label"
             tick={{ fontSize: 11, fill: AXIS_COLOR }}
@@ -94,7 +110,7 @@ export function LineTrend({
             name={legend}
             type="monotone"
             dataKey="value"
-            stroke={LINE_COLOR}
+            stroke={color ?? LINE_COLOR}
             strokeWidth={2}
             dot={false}
           />
@@ -109,10 +125,12 @@ export function BarBreakdown({
   data,
   height = 220,
   legend = "Events",
+  color,
 }: {
   data: ChartPoint[];
   height?: number;
   legend?: string;
+  color?: string;
 }) {
   if (!data || data.length === 0) {
     return <ChartEmpty />;
@@ -120,8 +138,14 @@ export function BarBreakdown({
   return (
     <ChartFrame data={data} legend={legend}>
       <ResponsiveContainer width="100%" height={height}>
-        <BarChart data={data} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border, #e5e7eb)" />
+        <BarChart
+          data={data}
+          margin={{ top: 8, right: 16, left: 0, bottom: 0 }}
+        >
+          <CartesianGrid
+            strokeDasharray="3 3"
+            stroke="var(--color-border, #e5e7eb)"
+          />
           <XAxis
             dataKey="label"
             tick={{ fontSize: 11, fill: AXIS_COLOR }}
@@ -145,7 +169,12 @@ export function BarBreakdown({
             labelStyle={{ color: "var(--fg-muted)" }}
             itemStyle={{ color: "var(--accent)" }}
           />
-          <Bar name={legend} dataKey="value" fill={LINE_COLOR} radius={[4, 4, 0, 0]} />
+          <Bar
+            name={legend}
+            dataKey="value"
+            fill={color ?? LINE_COLOR}
+            radius={[4, 4, 0, 0]}
+          />
         </BarChart>
       </ResponsiveContainer>
     </ChartFrame>
@@ -168,7 +197,12 @@ export function AreaTrend({
           <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
           <XAxis dataKey="label" />
           <YAxis allowDecimals={false} />
-          <Legend wrapperStyle={{ color: "var(--color-fg-muted, #888)", fontSize: 12 }} />
+          <Legend
+            wrapperStyle={{
+              color: "var(--color-fg-muted, #888)",
+              fontSize: 12,
+            }}
+          />
           <Tooltip
             contentStyle={{
               backgroundColor: "var(--surface)",
@@ -197,19 +231,31 @@ export function PieBreakdown({
   data,
   height = 320,
   legend = "Events",
+  color,
 }: {
   data: ChartPoint[];
   height?: number;
   legend?: string;
+  color?: string;
 }) {
-  const colors = ["#6366f1", "#22c55e", "#f59e0b", "#ef4444", "#06b6d4", "#a855f7"];
+  const colors = [
+    color ?? "#6366f1",
+    "#22c55e",
+    "#f59e0b",
+    "#ef4444",
+    "#06b6d4",
+    "#a855f7",
+  ];
   return (
     <div className="h-full w-full">
       <ResponsiveContainer width="100%" height={height}>
         <PieChart>
           <Legend
             formatter={() => legend}
-            wrapperStyle={{ color: "var(--color-fg-muted, #888)", fontSize: 12 }}
+            wrapperStyle={{
+              color: "var(--color-fg-muted, #888)",
+              fontSize: 12,
+            }}
           />
           <Tooltip
             contentStyle={{
@@ -221,7 +267,15 @@ export function PieBreakdown({
             labelStyle={{ color: "var(--fg-muted)" }}
             itemStyle={{ color: "var(--fg)" }}
           />
-          <Pie data={data} dataKey="value" nameKey="label" cx="50%" cy="50%" outerRadius="70%" label>
+          <Pie
+            data={data}
+            dataKey="value"
+            nameKey="label"
+            cx="50%"
+            cy="50%"
+            outerRadius="70%"
+            label
+          >
             {data.map((_, i) => (
               <Cell key={i} fill={colors[i % colors.length]} />
             ))}

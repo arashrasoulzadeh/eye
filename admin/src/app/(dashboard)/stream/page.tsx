@@ -120,7 +120,7 @@ export default function StreamPage() {
           {running ? "Pause" : "Resume"}
         </Button>
       </div>
-      <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm">
+      <details className="eye-page-guide">
         <summary className="cursor-pointer font-medium text-fg">Live stream help</summary>
         <p className="mt-2 text-fg-muted">
           The stream polls the API every two seconds while running. Filters apply to the loaded window.
@@ -152,7 +152,7 @@ export default function StreamPage() {
           <span className="text-xs text-fg-muted">
             Global: <span className="font-medium text-fg">{timeRangeLabel}</span>
           </span>
-          <Combobox
+          <Combobox selectionOnly
             value={style}
             onChange={setStyle}
             options={[

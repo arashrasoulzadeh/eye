@@ -91,7 +91,7 @@ export default function GraphsPage() {
             options={tenants.map((item) => ({ value: item.ID, label: item.Name }))}
             placeholder="Select tenant"
           />
-          <Combobox
+          <Combobox selectionOnly
             value={chart}
             onChange={setChart}
             options={[

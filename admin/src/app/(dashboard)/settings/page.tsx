@@ -65,7 +65,7 @@ export default function SettingsPage() {
           </>
         }
       />
-      <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm">
+      <details className="eye-page-guide">
         <summary className="cursor-pointer font-medium text-fg">Settings help</summary>
         <p className="mt-2 text-fg-muted">
           Changes are persisted by the API and picked up by the retention worker and ingest limiter without

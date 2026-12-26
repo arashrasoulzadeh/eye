@@ -1,6 +1,8 @@
 "use client";
 import { Tabs } from "@/components/Tabs";
-import { PageHeader, Section, ControlInput, ControlSelect, Notice } from "@/components/DesignSystem";
+import { Dialog } from "@/components/Dialog";
+import { PageHeader, Section, ControlInput, Notice } from "@/components/DesignSystem";
+import { SmartSelect as ControlSelect } from "@/components/SmartSelect";
 
 import { Button } from "@/components/Button";
 
@@ -309,7 +311,7 @@ function AdvancedAnalytics() {
             title={<>Analytics</>}
             description={<>Build, save, monitor, and explore event queries in one workspace.</>}
           />
-          <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm">
+          <details className="eye-page-guide">
             <summary className="cursor-pointer font-medium text-fg">Analytics help</summary>
             <p className="mt-2 text-fg-muted">
               Choose a tenant, add one or more event names, select aggregation and grouping, then run the
@@ -359,7 +361,7 @@ function AdvancedAnalytics() {
             options={events.map((value) => ({ value }))}
             placeholder="Search event…"
           />
-          <Combobox
+          <Combobox selectionOnly
             value={chart}
             onChange={(v) => {
               setChart(v);
@@ -374,7 +376,7 @@ function AdvancedAnalytics() {
             ]}
             placeholder="Visualization"
           />
-          <Combobox
+          <Combobox selectionOnly
             value={aggregation}
             onChange={setAggregation}
             options={[
@@ -383,7 +385,7 @@ function AdvancedAnalytics() {
             ]}
             placeholder="Aggregation"
           />
-          <Combobox value={groupBy} onChange={setGroupBy} options={groupingOptions} placeholder="Group by" />
+          <Combobox selectionOnly value={groupBy} onChange={setGroupBy} options={groupingOptions} placeholder="Group by" />
         </div>
         <div className="flex flex-wrap items-center gap-2 px-5 pb-5">
           <span className="text-xs text-fg-muted">Global: {timeRangeLabel}</span>
@@ -931,11 +933,16 @@ function TopPageViews({
   );
 }
 
-function GuidedAnalytics({ initialReport }: { initialReport?: string } = {}) {
+function GuidedAnalytics({
+  initialReport,
+  onAdvanced,
+}: { initialReport?: string; onAdvanced?: () => void } = {}) {
   const { language } = useLanguage();
   const { tenantId, loading: scopeLoading } = useTenant();
   const { hours, from, to } = useTimeRange();
   const [template, setTemplate] = useState("Overview");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState("layout");
   const [mappingDraft, setMappingDraft] = useState<string[]>([]);
   const [mappingTemplate, setMappingTemplate] = useState("Website");
   const [mappingSearch, setMappingSearch] = useState("");
@@ -1112,18 +1119,6 @@ function GuidedAnalytics({ initialReport }: { initialReport?: string } = {}) {
         new RegExp(pattern, "i").test(
           name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[^a-zA-Z0-9]+/g, " "),
         );
-  const suggestedReports = reportTemplates
-    .filter((t) => t.pattern)
-    .map((t) => ({
-      name: t.name,
-      count: (ready?.current ?? []).reduce(
-        (n, r) => n + (classify(r.value, t.pattern, t.name) ? r.count : 0),
-        0,
-      ),
-    }))
-    .filter((t) => t.count > 0)
-    .sort((a, b) => b.count - a.count)
-    .slice(0, 3);
   const pattern = reportTemplates.find((t) => t.name === template)?.pattern ?? "";
   const matches = (row: ReportOption) =>
     event ? row.value === event : classify(row.value, pattern, template);
@@ -1896,29 +1891,7 @@ function GuidedAnalytics({ initialReport }: { initialReport?: string } = {}) {
   }
   return (
     <div className="grid min-w-0 gap-5">
-      <Tabs
-        panelId="analytics-reports-panel"
-        label={translate("Analytics reports", language)}
-        value={template}
-        items={reportTemplates.map((item) => ({
-          value: item.name,
-          label: item.name,
-          description: item.description,
-        }))}
-        onChange={(name) => {
-          setTemplate(name);
-          setEvent("");
-          setDimension("");
-          setDiscover(false);
-        }}
-      />
-      <div
-        role="tabpanel"
-        id="analytics-reports-panel"
-        aria-labelledby={`analytics-reports-panel-tab-${reportTemplates.findIndex((item) => item.name === template)}`}
-        tabIndex={0}
-        className="min-w-0 space-y-4"
-      >
+      <div className="min-w-0 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <PageHeader
@@ -1930,270 +1903,341 @@ function GuidedAnalytics({ initialReport }: { initialReport?: string } = {}) {
               }
             />
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" onClick={() => setSettingsOpen(true)}>
+              {translate("Report settings", language)}
+            </Button>
             <button
               className="rounded border border-border px-3 py-2 text-sm"
               onClick={() => setRevision((x) => x + 1)}
             >
               Refresh
             </button>
-            <button
-              disabled={!available}
-              className="rounded border border-border px-3 py-2 text-sm disabled:opacity-50"
-              onClick={exportReport}
-            >
-              Export CSV
-            </button>
-            <button
-              onClick={() => window.print()}
-              className="rounded border border-border px-3 py-2 text-sm print:hidden"
-            >
-              Print / PDF
-            </button>
+            <details className="eye-action-menu">
+              <summary>{translate("More", language)}</summary>
+              <div>
+                <button
+                  disabled={!available}
+                  onClick={(e) => {
+                    exportReport();
+                    e.currentTarget.closest("details")?.removeAttribute("open");
+                  }}
+                >
+                  {translate("Export CSV", language)}
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.currentTarget.closest("details")?.removeAttribute("open");
+                    window.print();
+                  }}
+                >
+                  {translate("Print / PDF", language)}
+                </button>
+                {onAdvanced && (
+                  <button
+                    onClick={(e) => {
+                      e.currentTarget.closest("details")?.removeAttribute("open");
+                      onAdvanced();
+                    }}
+                  >
+                    {translate("Advanced explorer", language)}
+                  </button>
+                )}
+              </div>
+            </details>
           </div>
         </div>
-        <details className="rounded border border-border p-3">
-          <summary className="cursor-pointer text-sm font-medium">Saved reports & dashboard settings</summary>
-          <div className="mt-3 flex flex-wrap gap-3">
-            {["trend", "dimensions", "events", "insights", "journey"].map((w) => (
-              <label key={w} className="flex items-center gap-1 text-sm capitalize">
-                <ControlInput
-                  type="checkbox"
-                  checked={widgets.includes(w)}
-                  onChange={(e) =>
-                    setWidgets((old) => (e.target.checked ? [...old, w] : old.filter((x) => x !== w)))
-                  }
-                />
-                {w}
-              </label>
-            ))}
-            <label className="flex items-center gap-1 text-sm">
-              <ControlInput type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} />{" "}
-              Refresh every 30 seconds
-            </label>
-          </div>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {widgets.map((w, i) => (
-              <div
-                key={w}
-                className="flex items-center gap-2 rounded border border-border px-2 py-1 text-xs capitalize"
-              >
-                {w}
-                <button
-                  aria-label={"Move " + w + " earlier"}
-                  disabled={i === 0}
-                  onClick={() => moveWidget(w, -1)}
-                  className="disabled:opacity-30"
-                >
-                  ↑
-                </button>
-                <button
-                  aria-label={"Move " + w + " later"}
-                  disabled={i === widgets.length - 1}
-                  onClick={() => moveWidget(w, 1)}
-                  className="disabled:opacity-30"
-                >
-                  ↓
-                </button>
-              </div>
-            ))}
-          </div>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <ControlInput
-              aria-label="Report name"
-              placeholder="Name this report"
-              value={reportName}
-              maxLength={100}
-              onChange={(e) => setReportName(e.target.value)}
-              className="rounded border border-border bg-surface-2 px-3 py-2 text-sm"
+        {settingsOpen && (
+          <Dialog title={translate("Report settings", language)} onClose={() => setSettingsOpen(false)}>
+            <Tabs
+              label={translate("Report settings", language)}
+              panelId="report-settings-panel"
+              value={settingsTab}
+              onChange={setSettingsTab}
+              items={[
+                { value: "layout", label: translate("Layout", language) },
+                { value: "saved", label: translate("Saved reports", language) },
+                { value: "mapping", label: translate("Event mappings", language) },
+                { value: "business", label: translate("Business metric", language) },
+              ]}
             />
-            <Button
-              variant="primary"
-              disabled={!tenantId || !reportName.trim() || saving}
-              onClick={() => void saveReport()}
-              className="rounded bg-accent px-3 py-2 text-sm text-accent-fg disabled:opacity-50"
+            <div
+              role="tabpanel"
+              id="report-settings-panel"
+              aria-labelledby={`report-settings-panel-tab-${["layout", "saved", "mapping", "business"].indexOf(settingsTab)}`}
+              className="pt-3"
             >
-              Save report
-            </Button>
-          </div>
-          {saveError && <Notice tone="danger">{saveError}</Notice>}
-          <div className="mt-2 space-y-2">
-            {(savedTenant === tenantId ? saved : [])
-              .filter((v) => {
-                try {
-                  return JSON.parse(v.query).kind === "guided-report-v1";
-                } catch {
-                  return false;
-                }
-              })
-              .map((v) => (
-                <div key={v.id} className="flex justify-between gap-2 text-sm">
-                  <button onClick={() => openReport(v.query)} className="text-accent">
-                    {v.name}
-                  </button>
-                  <div className="flex flex-wrap gap-2">
-                    <SavedReportShare
-                      key={`${savedTenant}:${v.id}`}
-                      tenantId={savedTenant}
-                      reportId={v.id}
-                      disabled={saving}
-                    />
-                    <SavedReportRename
-                      tenantId={savedTenant}
-                      report={v}
-                      disabled={saving}
-                      onRename={renameReport}
-                    />
-                    <button
-                      disabled={saving}
-                      onClick={() => {
-                        if (window.confirm("Delete this saved report?")) void deleteReport(v.id);
-                      }}
-                      className="text-danger"
-                    >
-                      Delete
-                    </button>
+              {settingsTab === "layout" && (
+                <div>
+                  <div className="mt-3 flex flex-wrap gap-3">
+                    {["trend", "dimensions", "events", "insights", "journey"].map((w) => (
+                      <label key={w} className="flex items-center gap-1 text-sm capitalize">
+                        <ControlInput
+                          type="checkbox"
+                          checked={widgets.includes(w)}
+                          onChange={(e) =>
+                            setWidgets((old) => (e.target.checked ? [...old, w] : old.filter((x) => x !== w)))
+                          }
+                        />
+                        {w}
+                      </label>
+                    ))}
+                    <label className="flex items-center gap-1 text-sm">
+                      <ControlInput
+                        type="checkbox"
+                        checked={live}
+                        onChange={(e) => setLive(e.target.checked)}
+                      />{" "}
+                      Refresh every 30 seconds
+                    </label>
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {widgets.map((w, i) => (
+                      <div
+                        key={w}
+                        className="flex items-center gap-2 rounded border border-border px-2 py-1 text-xs capitalize"
+                      >
+                        {w}
+                        <button
+                          aria-label={"Move " + w + " earlier"}
+                          disabled={i === 0}
+                          onClick={() => moveWidget(w, -1)}
+                          className="disabled:opacity-30"
+                        >
+                          ↑
+                        </button>
+                        <button
+                          aria-label={"Move " + w + " later"}
+                          disabled={i === widgets.length - 1}
+                          onClick={() => moveWidget(w, 1)}
+                          className="disabled:opacity-30"
+                        >
+                          ↓
+                        </button>
+                      </div>
+                    ))}
                   </div>
                 </div>
-              ))}
-          </div>
-        </details>
-        <details className="rounded-lg border border-border p-3">
-          <summary className="cursor-pointer text-sm font-medium">Report event mappings</summary>
-          <div className="mt-3 space-y-2">
-            <ControlSelect
-              aria-label="Report category"
-              value={mappingTemplate}
-              onChange={(e) => {
-                setMappingTemplate(e.target.value);
-                setMappingDraft(mappings.get(e.target.value) ?? []);
-              }}
-              className="rounded border border-border bg-surface-2 p-2 text-sm"
-            >
-              {reportTemplates
-                .filter((t) => t.pattern)
-                .map((t) => (
-                  <option key={t.name}>{t.name}</option>
-                ))}
-            </ControlSelect>
-            <p className="text-xs text-fg-muted">
-              Choose exact events to override automatic classification for this category.
-            </p>
-            <ControlInput
-              aria-label="Search events for mapping"
-              placeholder="Find an event…"
-              value={mappingSearch}
-              onChange={(e) => setMappingSearch(e.target.value)}
-              className="w-full rounded border border-border bg-surface-2 p-2 text-sm"
-            />
-            <p className="text-xs text-fg-muted">{mappingDraft.length} selected</p>
-            <div className="max-h-48 overflow-auto">
-              {Array.from(new Set([...(ready?.current ?? []).map((r) => r.value), ...mappingDraft]))
-                .filter((name) => name.toLowerCase().includes(mappingSearch.toLowerCase()))
-                .map((name) => (
-                  <label key={name} className="flex gap-2 py-1 text-xs">
+              )}
+              {settingsTab === "saved" && (
+                <div>
+                  <div className="mt-3 flex flex-wrap gap-2">
                     <ControlInput
-                      type="checkbox"
-                      checked={mappingDraft.includes(name)}
-                      onChange={(e) =>
-                        setMappingDraft((old) =>
-                          e.target.checked ? [...old, name] : old.filter((x) => x !== name),
-                        )
-                      }
+                      aria-label="Report name"
+                      placeholder="Name this report"
+                      value={reportName}
+                      maxLength={100}
+                      onChange={(e) => setReportName(e.target.value)}
+                      className="rounded border border-border bg-surface-2 px-3 py-2 text-sm"
                     />
-                    {name}
-                  </label>
-                ))}
-            </div>
-            <button
-              disabled={
-                saving || !mappingDraft.length || mappings.has(mappingTemplate) || savedTenant !== tenantId
-              }
-              onClick={() => void saveMapping()}
-              className="rounded border border-border px-3 py-2 text-xs disabled:opacity-40"
-            >
-              Save mapping
-            </button>
-            {(savedTenant === tenantId ? saved : [])
-              .filter((v) => {
-                try {
-                  return JSON.parse(v.query).kind === "guided-mapping-v1";
-                } catch {
-                  return false;
-                }
-              })
-              .map((v) => (
-                <div key={v.id} className="flex justify-between text-xs">
-                  <span>{v.name}</span>
-                  <button disabled={saving} onClick={() => void deleteReport(v.id)} className="text-danger">
-                    Remove override
-                  </button>
+                    <Button
+                      variant="primary"
+                      disabled={!tenantId || !reportName.trim() || saving}
+                      onClick={() => void saveReport()}
+                      className="rounded bg-accent px-3 py-2 text-sm text-accent-fg disabled:opacity-50"
+                    >
+                      Save report
+                    </Button>
+                  </div>
+                  {saveError && <Notice tone="danger">{saveError}</Notice>}
+                  <div className="mt-2 space-y-2">
+                    {(savedTenant === tenantId ? saved : [])
+                      .filter((v) => {
+                        try {
+                          return JSON.parse(v.query).kind === "guided-report-v1";
+                        } catch {
+                          return false;
+                        }
+                      })
+                      .map((v) => (
+                        <div key={v.id} className="flex justify-between gap-2 text-sm">
+                          <button onClick={() => openReport(v.query)} className="text-accent">
+                            {v.name}
+                          </button>
+                          <div className="flex flex-wrap gap-2">
+                            <SavedReportShare
+                              key={`${savedTenant}:${v.id}`}
+                              tenantId={savedTenant}
+                              reportId={v.id}
+                              disabled={saving}
+                            />
+                            <SavedReportRename
+                              tenantId={savedTenant}
+                              report={v}
+                              disabled={saving}
+                              onRename={renameReport}
+                            />
+                            <button
+                              disabled={saving}
+                              onClick={() => {
+                                if (window.confirm("Delete this saved report?")) void deleteReport(v.id);
+                              }}
+                              className="text-danger"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                  </div>
                 </div>
-              ))}
-          </div>
-        </details>
-        <Link
-          href="/analytics/ask"
-          className="block rounded border border-border p-3 text-sm text-accent hover:border-accent"
-        >
-          {translate("Ask analytics", language)}
-        </Link>
-        <Link
-          href="/analytics/calculated-metrics"
-          className="block rounded border border-border p-3 text-sm text-accent hover:border-accent"
-        >
-          {translate("Calculated metrics", language)}
-        </Link>
-        <details className="rounded-lg border border-border">
-          <summary className="cursor-pointer px-3 py-2 text-sm font-medium">
-            Business metric{" "}
-            {businessEvent && available ? ` · ${businessLabel}: ${businessCount.toLocaleString()}` : ""}
-          </summary>
-          <div className="flex flex-wrap items-end gap-3 p-4">
-            <label className="text-xs text-fg-muted">
-              Metric name
-              <ControlInput
-                maxLength={80}
-                value={businessLabel}
-                onChange={(e) => setBusinessLabel(e.target.value)}
-                className="mt-1 block rounded border border-border bg-surface-2 p-2 text-sm"
-              />
-            </label>
-            <label className="text-xs text-fg-muted">
-              Count this event
-              <ControlSelect
-                value={businessEvent}
-                onChange={(e) => setBusinessEvent(e.target.value)}
-                className="mt-1 block rounded border border-border bg-surface-2 p-2 text-sm"
-              >
-                <option value="">Choose an event</option>
-                {businessEvent && !ready?.current.some((r) => r.value === businessEvent) && (
-                  <option value={businessEvent}>{businessEvent}</option>
-                )}
-                {(ready?.current ?? []).map((r) => (
-                  <option key={r.value} value={r.value}>
-                    {r.value}
-                  </option>
-                ))}
-              </ControlSelect>
-            </label>
-            {businessEvent && (
-              <div>
-                <p className="text-xs text-fg-muted">{businessLabel || "Business metric"}</p>
-                <p className="text-2xl font-semibold">{available ? businessCount.toLocaleString() : "—"}</p>
-              </div>
-            )}
-            <p className="basis-full text-xs text-fg-muted">
-              Counts occurrences of your chosen business event across the tenant and global time range; not
-              revenue or a unique-user conversion rate.
-            </p>
-          </div>
-        </details>
+              )}
+              {settingsTab === "mapping" && (
+                <div>
+                  <div className="mt-3 space-y-2">
+                    <ControlSelect
+                      aria-label="Report category"
+                      value={mappingTemplate}
+                      onChange={(e) => {
+                        setMappingTemplate(e.target.value);
+                        setMappingDraft(mappings.get(e.target.value) ?? []);
+                      }}
+                      className="rounded border border-border bg-surface-2 p-2 text-sm"
+                    >
+                      {reportTemplates
+                        .filter((t) => t.pattern)
+                        .map((t) => (
+                          <option key={t.name}>{t.name}</option>
+                        ))}
+                    </ControlSelect>
+                    <p className="text-xs text-fg-muted">
+                      Choose exact events to override automatic classification for this category.
+                    </p>
+                    <ControlInput
+                      aria-label="Search events for mapping"
+                      placeholder="Find an event…"
+                      value={mappingSearch}
+                      onChange={(e) => setMappingSearch(e.target.value)}
+                      className="w-full rounded border border-border bg-surface-2 p-2 text-sm"
+                    />
+                    <p className="text-xs text-fg-muted">{mappingDraft.length} selected</p>
+                    <div className="max-h-48 overflow-auto">
+                      {Array.from(new Set([...(ready?.current ?? []).map((r) => r.value), ...mappingDraft]))
+                        .filter((name) => name.toLowerCase().includes(mappingSearch.toLowerCase()))
+                        .map((name) => (
+                          <label key={name} className="flex gap-2 py-1 text-xs">
+                            <ControlInput
+                              type="checkbox"
+                              checked={mappingDraft.includes(name)}
+                              onChange={(e) =>
+                                setMappingDraft((old) =>
+                                  e.target.checked ? [...old, name] : old.filter((x) => x !== name),
+                                )
+                              }
+                            />
+                            {name}
+                          </label>
+                        ))}
+                    </div>
+                    <button
+                      disabled={
+                        saving ||
+                        !mappingDraft.length ||
+                        mappings.has(mappingTemplate) ||
+                        savedTenant !== tenantId
+                      }
+                      onClick={() => void saveMapping()}
+                      className="rounded border border-border px-3 py-2 text-xs disabled:opacity-40"
+                    >
+                      Save mapping
+                    </button>
+                    {(savedTenant === tenantId ? saved : [])
+                      .filter((v) => {
+                        try {
+                          return JSON.parse(v.query).kind === "guided-mapping-v1";
+                        } catch {
+                          return false;
+                        }
+                      })
+                      .map((v) => (
+                        <div key={v.id} className="flex justify-between text-xs">
+                          <span>{v.name}</span>
+                          <button
+                            disabled={saving}
+                            onClick={() => void deleteReport(v.id)}
+                            className="text-danger"
+                          >
+                            Remove override
+                          </button>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              )}
+              {settingsTab === "business" && (
+                <div>
+                  <div className="flex flex-wrap items-end gap-3 p-4">
+                    <label className="text-xs text-fg-muted">
+                      Metric name
+                      <ControlInput
+                        maxLength={80}
+                        value={businessLabel}
+                        onChange={(e) => setBusinessLabel(e.target.value)}
+                        className="mt-1 block rounded border border-border bg-surface-2 p-2 text-sm"
+                      />
+                    </label>
+                    <label className="text-xs text-fg-muted">
+                      Count this event
+                      <ControlSelect
+                        searchable
+                        value={businessEvent}
+                        onChange={(e) => setBusinessEvent(e.target.value)}
+                        className="mt-1 block rounded border border-border bg-surface-2 p-2 text-sm"
+                      >
+                        <option value="">Choose an event</option>
+                        {businessEvent && !ready?.current.some((r) => r.value === businessEvent) && (
+                          <option value={businessEvent}>{businessEvent}</option>
+                        )}
+                        {(ready?.current ?? []).map((r) => (
+                          <option key={r.value} value={r.value}>
+                            {r.value}
+                          </option>
+                        ))}
+                      </ControlSelect>
+                    </label>
+                    {businessEvent && (
+                      <div>
+                        <p className="text-xs text-fg-muted">{businessLabel || "Business metric"}</p>
+                        <p className="text-2xl font-semibold">
+                          {available ? businessCount.toLocaleString() : "—"}
+                        </p>
+                      </div>
+                    )}
+                    <p className="basis-full text-xs text-fg-muted">
+                      Counts occurrences of your chosen business event across the tenant and global time
+                      range; not revenue or a unique-user conversion rate.
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+          </Dialog>
+        )}
 
         <div className="flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-2 text-sm">
+            {translate("Report", language)}
+            <ControlSelect
+              searchable
+              value={template}
+              onChange={(e) => {
+                setTemplate(e.target.value);
+                setEvent("");
+                setDimension("");
+                setDiscover(false);
+              }}
+            >
+              {reportTemplates.map((item) => (
+                <option key={item.name} value={item.name}>
+                  {translate(item.name, language)}
+                </option>
+              ))}
+            </ControlSelect>
+          </label>
           <label className="text-sm">
             Event{" "}
             <ControlSelect
+              searchable
               className="ml-2 rounded border border-border bg-surface-2 p-2"
               value={event}
               onChange={(e) => {
@@ -2219,28 +2263,6 @@ function GuidedAnalytics({ initialReport }: { initialReport?: string } = {}) {
             Compare previous period
           </label>
         </div>
-        {template === "Overview" && !event && suggestedReports.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border p-3">
-            <span className="text-xs font-medium text-fg-muted">Suggested reports</span>
-            {suggestedReports.map((t) => (
-              <button
-                key={t.name}
-                onClick={() => {
-                  setTemplate(t.name);
-                  setEvent("");
-                  setDimension("");
-                  setDiscover(false);
-                }}
-                className="rounded-md bg-surface-2 px-3 py-1.5 text-xs hover:text-accent"
-              >
-                {t.name} · {t.count.toLocaleString()} events
-              </button>
-            ))}
-            <span className="text-[10px] text-fg-muted">
-              Based on event names or saved mappings; categories may overlap.
-            </span>
-          </div>
-        )}
         {!ready && (
           <p role="status" className="text-sm text-fg-muted">
             Loading report…
@@ -2302,48 +2324,51 @@ function GuidedAnalytics({ initialReport }: { initialReport?: string } = {}) {
             </Card>
           ))}
         </div>
-        <div className="grid gap-3 sm:grid-cols-3">
-          {[
-            {
-              label: "Identified active users",
-              value: identity?.users,
-              help: "Distinct non-empty user IDs",
-              before: priorIdentity?.users,
-            },
-            {
-              label: "Active sessions",
-              value: identity?.sessions,
-              help: "Distinct non-empty session IDs",
-              before: priorIdentity?.sessions,
-            },
-            {
-              label: "Identity coverage",
-              value:
-                identity && identity.matched
-                  ? Math.round((identity.identified_events / identity.matched) * 100) + "%"
-                  : undefined,
-              help: "Events with a recorded user ID",
-              before: undefined,
-            },
-          ].map((m) => (
-            <Card key={m.label}>
-              <div className="p-4">
-                <p className="text-xs text-fg-muted">{m.label}</p>
-                <p className="mt-1 text-2xl font-semibold">{m.value?.toLocaleString() ?? "—"}</p>
-                <p className="text-xs text-fg-muted">{m.help}</p>
-                {typeof m.value === "number" && m.before !== undefined && (
-                  <p className="mt-1 text-xs tabular-nums text-fg-muted">
-                    {m.before > 0
-                      ? `${m.value >= m.before ? "+" : ""}${(((m.value - m.before) / m.before) * 100).toFixed(1)}% vs previous`
-                      : m.value > 0
-                        ? "New activity vs previous"
-                        : "No change"}
-                  </p>
-                )}
-              </div>
-            </Card>
-          ))}
-        </div>
+        <details className="eye-page-guide">
+          <summary>{translate("Identity details", language)}</summary>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {[
+              {
+                label: "Identified active users",
+                value: identity?.users,
+                help: "Distinct non-empty user IDs",
+                before: priorIdentity?.users,
+              },
+              {
+                label: "Active sessions",
+                value: identity?.sessions,
+                help: "Distinct non-empty session IDs",
+                before: priorIdentity?.sessions,
+              },
+              {
+                label: "Identity coverage",
+                value:
+                  identity && identity.matched
+                    ? Math.round((identity.identified_events / identity.matched) * 100) + "%"
+                    : undefined,
+                help: "Events with a recorded user ID",
+                before: undefined,
+              },
+            ].map((m) => (
+              <Card key={m.label}>
+                <div className="p-4">
+                  <p className="text-xs text-fg-muted">{m.label}</p>
+                  <p className="mt-1 text-2xl font-semibold">{m.value?.toLocaleString() ?? "—"}</p>
+                  <p className="text-xs text-fg-muted">{m.help}</p>
+                  {typeof m.value === "number" && m.before !== undefined && (
+                    <p className="mt-1 text-xs tabular-nums text-fg-muted">
+                      {m.before > 0
+                        ? `${m.value >= m.before ? "+" : ""}${(((m.value - m.before) / m.before) * 100).toFixed(1)}% vs previous`
+                        : m.value > 0
+                          ? "New activity vs previous"
+                          : "No change"}
+                    </p>
+                  )}
+                </div>
+              </Card>
+            ))}
+          </div>
+        </details>
         {catalogIncomplete && (
           <p role="status" className="text-xs text-fg-muted">
             Event catalog and database totals differ. Total events uses the database count; event rankings use
@@ -2353,39 +2378,42 @@ function GuidedAnalytics({ initialReport }: { initialReport?: string } = {}) {
         {summary?.key === summaryKey && summary.error && (
           <p className="text-xs text-danger">{summary.error}</p>
         )}
-        <Section
-          title="Realtime · last 5 minutes"
-          action={
-            <button className="text-sm text-accent" onClick={() => setShowRealtime((x) => !x)}>
-              {showRealtime ? "Stop" : "Start live report"}
-            </button>
-          }
-        >
-          {showRealtime && (
-            <div className="grid gap-3 p-4 sm:grid-cols-3">
-              {realtime?.tenant === tenantId && realtime.error ? (
-                <Notice tone="danger">{realtime.error}</Notice>
-              ) : (
-                [
-                  { label: "Identified users", value: realtime?.users },
-                  { label: "Sessions", value: realtime?.sessions },
-                  { label: "Events", value: realtime?.matched },
-                ].map((m) => (
-                  <div key={m.label}>
-                    <p className="text-xs text-fg-muted">{m.label}</p>
-                    <p className="text-xl font-semibold">
-                      {realtime?.tenant === tenantId ? (m.value?.toLocaleString() ?? "—") : "—"}
-                    </p>
-                  </div>
-                ))
-              )}
-              <p className="text-xs text-fg-muted sm:col-span-3">
-                Entire selected tenant, independent of global time and event filters. Refreshes every 15
-                seconds.
-              </p>
-            </div>
-          )}
-        </Section>
+        <details className="eye-page-guide">
+          <summary>{translate("Realtime · last 5 minutes", language)}</summary>
+          <Section
+            title="Realtime · last 5 minutes"
+            action={
+              <button className="text-sm text-accent" onClick={() => setShowRealtime((x) => !x)}>
+                {showRealtime ? "Stop" : "Start live report"}
+              </button>
+            }
+          >
+            {showRealtime && (
+              <div className="grid gap-3 p-4 sm:grid-cols-3">
+                {realtime?.tenant === tenantId && realtime.error ? (
+                  <Notice tone="danger">{realtime.error}</Notice>
+                ) : (
+                  [
+                    { label: "Identified users", value: realtime?.users },
+                    { label: "Sessions", value: realtime?.sessions },
+                    { label: "Events", value: realtime?.matched },
+                  ].map((m) => (
+                    <div key={m.label}>
+                      <p className="text-xs text-fg-muted">{m.label}</p>
+                      <p className="text-xl font-semibold">
+                        {realtime?.tenant === tenantId ? (m.value?.toLocaleString() ?? "—") : "—"}
+                      </p>
+                    </div>
+                  ))
+                )}
+                <p className="text-xs text-fg-muted sm:col-span-3">
+                  Entire selected tenant, independent of global time and event filters. Refreshes every 15
+                  seconds.
+                </p>
+              </div>
+            )}
+          </Section>
+        </details>
         {available && !rows.length && (
           <p className="rounded border border-border p-4 text-sm text-fg-muted">
             No matching events. Try Overview or change the global time range. Templates match event names
@@ -2453,6 +2481,7 @@ function GuidedAnalytics({ initialReport }: { initialReport?: string } = {}) {
                       </button>
                       Group by{" "}
                       <ControlSelect
+                        searchable
                         aria-label="Group by property"
                         disabled={rows.length === 0}
                         value={dimension}
@@ -2553,6 +2582,7 @@ function GuidedAnalytics({ initialReport }: { initialReport?: string } = {}) {
                       className="w-full rounded border border-border bg-surface-2 px-2 py-1.5 text-xs"
                     />
                     <ControlSelect
+                      searchable
                       aria-label="Sort events"
                       value={
                         compare && !ready?.warning ? eventSort : eventSort === "name" ? "name" : "volume"
@@ -2817,33 +2847,6 @@ function GuidedAnalytics({ initialReport }: { initialReport?: string } = {}) {
         {!scopeLoading && tenantId && to > 0 && (template === "Overview" || template === "Website") && (
           <TopPageViews tenantId={tenantId} from={from} to={to} revision={revision} />
         )}
-        <Section title="Explore further">
-          <div className="grid gap-2 p-4 sm:grid-cols-3">
-            {[
-              {
-                href: "/analytics/journeys",
-                title: "Session journeys",
-                desc: "Explore branching session paths",
-              },
-              { href: "/analytics/funnel", title: "Conversions & funnels", desc: "See where users drop off" },
-              { href: "/analytics/retention", title: "Retention", desc: "See whether users return" },
-              {
-                href: "/dimensions",
-                title: "Dimensions",
-                desc: "Explore devices, geography and other properties",
-              },
-            ].map((l) => (
-              <Link
-                key={l.href}
-                href={l.href}
-                className="rounded border border-border p-3 hover:border-accent"
-              >
-                <span className="block text-sm font-medium text-accent">{translate(l.title, language)}</span>
-                <span className="text-xs text-fg-muted">{translate(l.desc, language)}</span>
-              </Link>
-            ))}
-          </div>
-        </Section>
       </div>
     </div>
   );
@@ -2883,24 +2886,14 @@ function AnalyticsWorkspace() {
         }}
       />
     );
-  return (
-    <div>
-      <div className="mb-4 flex gap-2 border-b border-border pb-2">
-        {["Reports", "Advanced explorer"].map((label, i) => (
-          <button
-            key={label}
-            aria-pressed={advanced === Boolean(i)}
-            onClick={() => setAdvanced(Boolean(i))}
-            className={
-              "rounded px-3 py-2 text-sm " +
-              (advanced === Boolean(i) ? "bg-accent text-accent-fg" : "text-fg-muted")
-            }
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      {advanced ? <AdvancedAnalytics /> : <GuidedAnalytics />}
+  return advanced ? (
+    <div className="space-y-3">
+      <Button variant="ghost" onClick={() => setAdvanced(false)}>
+        {translate("Back to reports", language)}
+      </Button>
+      <AdvancedAnalytics />
     </div>
+  ) : (
+    <GuidedAnalytics onAdvanced={() => setAdvanced(true)} />
   );
 }

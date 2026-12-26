@@ -1,5 +1,6 @@
 "use client";
-import { Section, ControlInput, ControlSelect, PageHeader } from "@/components/DesignSystem";
+import { Section, ControlInput, PageHeader } from "@/components/DesignSystem";
+import { SmartSelect as ControlSelect } from "@/components/SmartSelect";
 
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
@@ -85,7 +86,7 @@ export default function DeadLettersPage() {
           Refresh
         </Button>
       </div>
-      <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm">
+      <details className="eye-page-guide">
         <summary className="cursor-pointer font-medium text-fg">How to use this page</summary>
         <p className="mt-2 text-fg-muted">
           Replay sends the stored payload once and removes the record only after success. Delete discards it

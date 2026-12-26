@@ -215,7 +215,7 @@ export default function AggregationsPage() {
           </Button>
         </div>
       </div>
-      <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm">
+      <details className="eye-page-guide">
         <summary className="cursor-pointer font-medium text-fg">How to use this page</summary>
         <p className="mt-2 text-fg-muted">
           Create a rule, then backfill it to emit derived events. Filtering and sorting are API-backed.

@@ -172,7 +172,7 @@ export default function AdminTeamsPage() {
           Refresh
         </Button>
       </div>
-      <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm">
+      <details className="eye-page-guide">
         <summary className="cursor-pointer font-medium text-fg">Team help</summary>
         <p className="mt-2 text-fg-muted">
           Teams organize admin access. Users must already exist in Admin Users; membership roles are stored
@@ -208,7 +208,7 @@ export default function AdminTeamsPage() {
           <div className="grid gap-3 border-b border-border p-4 md:grid-cols-[1fr_1fr_auto]">
             <div>
               <Label>User</Label>
-              <Select value={userID} onChange={(e) => setUserID(e.target.value)}>
+              <Select searchable value={userID} onChange={(e) => setUserID(e.target.value)}>
                 <option value="">Select user</option>
                 {users.map((item) => (
                   <option key={item.id} value={item.id}>

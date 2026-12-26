@@ -1,6 +1,7 @@
 "use client";
 
-import { ControlInput, ControlSelect } from "@/components/DesignSystem";
+import { ControlInput } from "@/components/DesignSystem";
+import { SmartSelect as ControlSelect } from "@/components/SmartSelect";
 import { useState } from "react";
 import { Button } from "@/components/Button";
 import { Card, CardHeader } from "@/components/Card";
@@ -103,7 +104,7 @@ export function JourneyGeneration() {
             </label>
             <label className="block space-y-1">
               <span>{t("Assumed time gap")}</span>
-              <ControlSelect
+              <ControlSelect searchable
                 className={inputStyle}
                 value={gap}
                 onChange={(event) => setGap(event.target.value)}

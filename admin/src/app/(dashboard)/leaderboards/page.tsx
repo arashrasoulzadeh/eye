@@ -1,6 +1,7 @@
 "use client";
 
-import { ControlInput, ControlSelect, PageTitle } from "@/components/DesignSystem";
+import { ControlInput, PageTitle } from "@/components/DesignSystem";
+import { SmartSelect as ControlSelect } from "@/components/SmartSelect";
 import { useEffect, useState } from "react";
 import { useTenant } from "@/components/TenantContext";
 import { translate, useLanguage } from "@/components/LanguageContext";
@@ -103,7 +104,7 @@ function RuleEditor({
       <div className={grid}>
         <label>
           {t("Scoring event")}
-          <ControlSelect
+          <ControlSelect searchable
             required
             className={input}
             value={value.Event}
@@ -122,7 +123,7 @@ function RuleEditor({
         </label>
         <label>
           {t("Score source")}
-          <ControlSelect
+          <ControlSelect searchable
             className={input}
             value={value.Field || manual ? "field" : "fixed"}
             onChange={(e) => {
@@ -137,7 +138,7 @@ function RuleEditor({
         {value.Field || manual ? (
           <label>
             {t("Score dimension")}
-            <ControlSelect
+            <ControlSelect searchable
               required
               className={input}
               value={value.Field}
