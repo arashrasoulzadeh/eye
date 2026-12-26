@@ -39,6 +39,11 @@ export type EventPage = { items: Event[]; total: number; limit: number; offset: 
 export type Schema = { ID: string; TenantID: string; Name: string; Version: number; Definition: string; CreatedAt: number };
 export type SchemaPage = { items: Schema[]; total: number; limit: number; offset: number };
 export type Metrics = { events: number; sessions: number; tenants: number };
+export type WidgetType = "events" | "sessions" | "users" | "online" | "retention" | "trend" | "tenants" | "top_events" | "funnel" | "technical";
+export type WidgetSize = "small" | "wide" | "full";
+export type DashboardWidget = { id: string; type: WidgetType; size: WidgetSize; title?: string };
+export type DashboardLayout = { id: string; name: string; widgets: DashboardWidget[] };
+export type DashboardLayouts = { revision: number; dashboards: DashboardLayout[] };
 export type DashboardCache = {
   events: number;
   sessions: number;
@@ -145,7 +150,11 @@ export const api = {
       body === undefined ? undefined : {method, body: JSON.stringify(body)}),
   metrics: () => req<Metrics>("metrics"),
 
-  dashboardCache: (range?: { from_ts: number; to_ts: number; tenant_id?: string }) => req<DashboardCache>(`dashboard-cache${range ? `?from_ts=${range.from_ts}&to_ts=${range.to_ts}&tenant_id=${encodeURIComponent(range.tenant_id ?? "")}` : ""}`),
+  dashboardLayouts: {
+    get: () => req<DashboardLayouts>("admin/dashboard-layouts"),
+    save: (value: DashboardLayouts) => req<DashboardLayouts>("admin/dashboard-layouts", { method: "PUT", body: JSON.stringify(value) }),
+  },
+  dashboardCache: (range?: { from_ts: number; to_ts: number; tenant_id?: string; summary?: boolean }) => req<DashboardCache>(`dashboard-cache${range ? `?from_ts=${range.from_ts}&to_ts=${range.to_ts}&tenant_id=${encodeURIComponent(range.tenant_id ?? "")}${range.summary ? "&summary=true" : ""}` : ""}`),
 
   tenants: {
     list: (params: { filter?: string; sort?: string; dir?: string; limit?: number; offset?: number } = {}) => { if (!Object.keys(params).length && tenantsCache && tenantsCache.expires > Date.now()) return Promise.resolve(orderTenantsForScope(tenantsCache.value)); const query = Object.keys(params).length ? `?${new URLSearchParams(Object.fromEntries(Object.entries({ filter: params.filter ?? "", sort: params.sort ?? "created", dir: params.dir ?? "desc", limit: params.limit ?? 100, offset: params.offset ?? 0 }).map(([key, value]) => [key, String(value)])))}` : ""; if (!query && tenantsRequest) return tenantsRequest.then(orderTenantsForScope); const request = req<Tenant[]>(`tenants${query}`); if (query) return request.then(orderTenantsForScope); tenantsRequest = request.then((value) => { tenantsCache = { value, expires: Date.now() + 30_000 }; tenantsRequest = null; return orderTenantsForScope(value); }).catch((error) => { tenantsRequest = null; throw error; }); return tenantsRequest; },

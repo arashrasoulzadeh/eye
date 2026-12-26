@@ -15,6 +15,7 @@ vi.mock("@/components/TimeRangeContext", async (original) => ({
 vi.mock("@/components/Chart", () => ({ LineTrend: () => null, BarBreakdown: () => null }));
 vi.mock("@/lib/api", () => ({
   api: {
+    dashboardLayouts: { get: vi.fn().mockResolvedValue({ revision: 0, dashboards: [] }), save: vi.fn() },
     dashboardCache: vi.fn().mockResolvedValue({
       events: 125, sessions: 30, tenants: 1, events_by_hour: [], events_by_tenant: [], cached_at: 200,
     }),
@@ -27,18 +28,15 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-it("puts the selected scope and core counts up front and collapses technical metrics", async () => {
+it("shows the selected scope and core metrics in the overview", async () => {
   render(<Dashboard />);
   const header = screen.getByRole("heading", { name: "Dashboard" }).closest("header")!;
   expect(within(header).getByText("Storefront")).toBeInTheDocument();
   expect(within(header).getByText("Last 24 hours")).toBeInTheDocument();
-  const overview = screen.getByRole("region", { name: "Activity overview" });
+  const overview = await screen.findByRole("region", { name: "Activity overview" });
   expect(await within(overview).findByText("125")).toBeInTheDocument();
-  expect(within(overview).getByText("30")).toBeInTheDocument();
-  const technical = screen.getByText("Technical metrics").closest("details");
-  expect(technical).not.toHaveAttribute("open");
-  expect(within(technical!).getByText("Cache age")).toBeInTheDocument();
-  expect(within(technical!).getByText("Events / second")).toBeInTheDocument();
+  expect(within(overview).getByRole("heading", { name: "Sessions" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Edit dashboard" })).toBeEnabled();
 });
 
 it("renders the persisted Persian scope and supports custom durations", async () => {
@@ -57,7 +55,7 @@ it("shows event and session changes against the adjacent period", async () => {
     events: 100, sessions: 40, tenants: 1, events_by_hour: [], events_by_tenant: [], cached_at: 100,
   });
   render(<Dashboard />);
-  expect(await screen.findByText("Change vs previous period +25%")).toBeInTheDocument();
-  expect(screen.getByText("Change vs previous period -25%")).toBeInTheDocument();
-  expect(api.dashboardCache).toHaveBeenCalledWith({ tenant_id: "shop-1", from_ts: 1, to_ts: 100 });
+  expect(await screen.findByText("+25%")).toBeInTheDocument();
+  expect(screen.getByText("-25%")).toBeInTheDocument();
+  expect(api.dashboardCache).toHaveBeenCalledWith({ tenant_id: "shop-1", from_ts: 1, to_ts: 100, summary: true });
 });

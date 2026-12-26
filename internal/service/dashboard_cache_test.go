@@ -124,3 +124,40 @@ func TestDashboardCacheService_GetRangeDoesNotTruncateChartInput(t *testing.T) {
 		t.Fatalf("chart dropped events: %#v", points)
 	}
 }
+
+func TestDashboardRangeAggregatesWithinTenantAndPreservesGlobalMetrics(t *testing.T) {
+	db := newTestDB_dashboard_cache_test(t)
+	from := time.Date(2026, 11, 13, 10, 0, 0, 0, time.UTC).UnixMilli()
+	to := from + int64(time.Hour/time.Millisecond)
+	db.Create(&model.DashboardCache{ID: 1, OnlineUsers: 7, RetentionRate: 0.25, UpdatedAt: from})
+	db.Create(&model.Tenant{ID: "a", Name: "Alpha"})
+	db.Create(&model.Tenant{ID: "b", Name: "Beta"})
+	for _, event := range []model.Event{
+		{EventID: "1", TenantID: "a", SessionID: "s1", ClientTS: from + 1},
+		{EventID: "2", TenantID: "a", SessionID: "s1", ClientTS: from + 2},
+		{EventID: "3", TenantID: "a", SessionID: "s2", ClientTS: from + 3, IsAggregated: true},
+		{EventID: "4", TenantID: "b", SessionID: "s3", ClientTS: from + 4},
+		{EventID: "5", TenantID: "a", SessionID: "s4", ClientTS: to + 1},
+	} {
+		if err := db.Create(&event).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	cache, err := (&DashboardCacheService{DB: db}).GetTenantRange("a", from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cache.Events != 2 || cache.Sessions != 1 || cache.Users != 1 || cache.OnlineUsers != 7 || cache.RetentionRate != 0.25 || cache.UpdatedAt != from {
+		t.Fatalf("unexpected scoped cache: %+v", cache)
+	}
+	var tenants []struct {
+		Label string
+		Value int64
+	}
+	if err := json.Unmarshal([]byte(cache.EventsByTenant), &tenants); err != nil {
+		t.Fatal(err)
+	}
+	if len(tenants) != 1 || tenants[0].Label != "Alpha" || tenants[0].Value != 2 {
+		t.Fatalf("unexpected tenants: %+v", tenants)
+	}
+}

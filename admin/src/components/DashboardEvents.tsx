@@ -6,7 +6,7 @@ import { api, type EventOption } from "@/lib/api";
 import { Card, CardHeader } from "@/components/Card";
 import { translate, useLanguage } from "@/components/LanguageContext";
 
-export function DashboardEvents({ tenantId, from, to }: { tenantId: string; from: number; to: number }) {
+export function DashboardEvents({ tenantId, from, to, embedded = false }: { tenantId: string; from: number; to: number; embedded?: boolean }) {
   const { language } = useLanguage();
   const t = (label: string) => translate(label, language);
   const [snapshot, setSnapshot] = useState<{ from: number; to: number; tenantId: string; events: EventOption[] | null }>();
@@ -22,11 +22,11 @@ export function DashboardEvents({ tenantId, from, to }: { tenantId: string; from
   }, [tenantId, from, to]);
 
   return (
-    <Card className="mt-6">
-      <CardHeader title={t("Top events by volume")} action={
+    <Card className={embedded ? "border-0 rounded-none bg-transparent" : "mt-6"}>
+      {!embedded && <CardHeader title={t("Top events by volume")} action={
         <Link className="text-sm text-accent hover:underline" href="/aggregations">{t("Aggregations")}</Link>
-      } />
-      <div className="p-5">
+      } />}
+      <div className={embedded ? "p-4" : "p-5"}>
         {!current && <p className="text-sm text-fg-muted">{t("Loading event counts…")}</p>}
         {current?.events === null && <p role="alert" className="text-sm text-danger">{t("Could not load event counts.")}</p>}
         {current?.events?.length === 0 && <p className="text-sm text-fg-muted">{t("No events match the current filters.")}</p>}
@@ -48,6 +48,7 @@ export function DashboardEvents({ tenantId, from, to }: { tenantId: string; from
             </ol>
           </>
         )}
+        {embedded && <Link className="mt-3 inline-block text-sm text-accent hover:underline" href="/aggregations">{t("Aggregations")}</Link>}
       </div>
     </Card>
   );

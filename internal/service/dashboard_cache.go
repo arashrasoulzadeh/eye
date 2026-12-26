@@ -132,33 +132,111 @@ func (s *DashboardCacheService) GetRange(from, to int64) (*model.DashboardCache,
 	return s.GetTenantRange("", from, to)
 }
 
+func (s *DashboardCacheService) rangeEvents(tenant string, from, to int64) *gorm.DB {
+	q := s.DB.Model(&model.Event{}).Where("is_aggregated = ? AND client_ts >= ? AND client_ts <= ?", false, from, to)
+	if tenant != "" {
+		q = q.Where("tenant_id = ?", tenant)
+	}
+	return q
+}
+
+func (s *DashboardCacheService) applyRangeCounts(cache *model.DashboardCache, tenant string, from, to int64) error {
+	if err := s.rangeEvents(tenant, from, to).Count(&cache.Events).Error; err != nil {
+		return err
+	}
+	if err := s.rangeEvents(tenant, from, to).Where("session_id <> ''").Distinct("session_id").Count(&cache.Sessions).Error; err != nil {
+		return err
+	}
+	cache.Users = cache.Sessions
+	if tenant != "" {
+		cache.Tenants = 1
+	}
+	return nil
+}
+
+// GetTenantSummary avoids building chart buckets for period comparisons.
+func (s *DashboardCacheService) GetTenantSummary(tenant string, from, to int64) (*model.DashboardCache, error) {
+	cache, err := s.Get()
+	if err != nil {
+		return nil, err
+	}
+	if err := s.applyRangeCounts(cache, tenant, from, to); err != nil {
+		return nil, err
+	}
+	cache.EventsByHour = "[]"
+	cache.EventsByTenant = "[]"
+	return cache, nil
+}
+
 func (s *DashboardCacheService) GetTenantRange(tenant string, from, to int64) (*model.DashboardCache, error) {
 	cache, err := s.Get()
 	if err != nil {
 		return nil, err
 	}
-	query := s.DB.Model(&model.Event{}).Where("is_aggregated = ? AND client_ts >= ? AND client_ts <= ?", false, from, to)
-	if tenant != "" {
-		query = query.Where("tenant_id = ?", tenant)
-		cache.Tenants = 1
-	}
-	var rows []model.Event
-	if err := query.Select("tenant_id", "session_id", "client_ts").Find(&rows).Error; err != nil {
+	if err := s.applyRangeCounts(cache, tenant, from, to); err != nil {
 		return nil, err
 	}
-	sessionsSeen := make(map[string]bool)
-	for _, row := range rows {
-		if row.SessionID != "" {
-			sessionsSeen[row.SessionID] = true
+	base := func() *gorm.DB { return s.rangeEvents(tenant, from, to) }
+
+	// Aggregate in the database so memory usage depends on the number of
+	// buckets, rather than the number of events in the selected range.
+	type hourCount struct {
+		Bucket int64
+		Count  int64
+	}
+	const bucketExpr = "client_ts - ((client_ts % 3600000 + 3600000) % 3600000)"
+	var hours []hourCount
+	if err := base().Select(bucketExpr + " AS bucket, COUNT(*) AS count").Group(bucketExpr).Scan(&hours).Error; err != nil {
+		return nil, err
+	}
+	counts := make(map[int64]int64, len(hours))
+	for _, hour := range hours {
+		counts[hour.Bucket] = hour.Count
+	}
+	cache.EventsByHour = dashboardHourCounts(counts, from, to)
+
+	type tenantCount struct {
+		TenantID string
+		Count    int64
+	}
+	var top []tenantCount
+	if err := base().Select("tenant_id, COUNT(*) AS count").Group("tenant_id").Order("count DESC, tenant_id ASC").Limit(8).Scan(&top).Error; err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(top))
+	for _, row := range top {
+		ids = append(ids, row.TenantID)
+	}
+	names := make(map[string]string, len(ids))
+	if len(ids) > 0 {
+		var tenants []model.Tenant
+		if err := s.DB.Select("id", "name").Where("id IN ?", ids).Find(&tenants).Error; err != nil {
+			return nil, err
+		}
+		for _, t := range tenants {
+			names[t.ID] = t.Name
 		}
 	}
-	events, sessions := int64(len(rows)), int64(len(sessionsSeen))
-	cache.Events = events
-	cache.Sessions = sessions
-	cache.Users = sessions
-	cache.EventsByTenant = dashboardTenantBreakdown(s.DB, rows)
-	cache.EventsByHour = dashboardHourBreakdown(rows, from, to)
-	cache.UpdatedAt = time.Now().UnixMilli()
+	type point struct {
+		Label string `json:"label"`
+		Value int64  `json:"value"`
+	}
+	points := make([]point, 0, len(top))
+	for _, row := range top {
+		label := names[row.TenantID]
+		if label == "" {
+			label = row.TenantID
+			if len(label) > 8 {
+				label = label[:8]
+			}
+		}
+		points = append(points, point{Label: label, Value: row.Count})
+	}
+	data, err := json.Marshal(points)
+	if err != nil {
+		return nil, err
+	}
+	cache.EventsByTenant = string(data)
 	return cache, nil
 }
 
@@ -167,67 +245,27 @@ func dashboardHourBreakdown(events []model.Event, from, to int64) string {
 	for _, event := range events {
 		counts[time.UnixMilli(event.ClientTS).Truncate(time.Hour).UnixMilli()]++
 	}
+	return dashboardHourCounts(counts, from, to)
+}
+
+func dashboardHourCounts(counts map[int64]int64, from, to int64) string {
 	type point struct {
 		Label string `json:"label"`
 		Value int64  `json:"value"`
 	}
 	if from >= to {
-		encoded, _ := json.Marshal([]point{})
-		return string(encoded)
+		return "[]"
 	}
 	start := time.UnixMilli(from).Truncate(time.Hour)
 	end := time.UnixMilli(to).Truncate(time.Hour)
-	// A rolling 24-hour range can cross midnight. Include the date at exactly
-	// 24 hours too, otherwise labels such as 00:00 repeat and make the chart
-	// look like a calendar-day series rather than the selected global window.
 	includeDate := to-from >= int64(24*time.Hour/time.Millisecond)
 	points := make([]point, 0, int(end.Sub(start)/time.Hour)+1)
 	for bucket := start; !bucket.After(end); bucket = bucket.Add(time.Hour) {
-		label := bucket.Format("15:00")
+		label := bucket.Format("15:04")
 		if includeDate {
-			label = bucket.Format("Jan 2 15:00")
+			label = bucket.Format("Jan 2 15:04")
 		}
 		points = append(points, point{label, counts[bucket.UnixMilli()]})
-	}
-	encoded, _ := json.Marshal(points)
-	return string(encoded)
-}
-
-func dashboardTenantBreakdown(db *gorm.DB, events []model.Event) string {
-	var tenants []model.Tenant
-	db.Find(&tenants)
-	names := make(map[string]string)
-	for _, tenant := range tenants {
-		names[tenant.ID] = tenant.Name
-	}
-	counts := make(map[string]int64)
-	for _, event := range events {
-		counts[event.TenantID]++
-	}
-	type point struct {
-		Label string `json:"label"`
-		Value int64  `json:"value"`
-	}
-	points := make([]point, 0, len(counts))
-	for id, count := range counts {
-		label := names[id]
-		if label == "" {
-			label = id
-			if len(label) > 8 {
-				label = label[:8]
-			}
-		}
-		points = append(points, point{label, count})
-	}
-	for i := 0; i < len(points)-1; i++ {
-		for j := i + 1; j < len(points); j++ {
-			if points[i].Value < points[j].Value {
-				points[i], points[j] = points[j], points[i]
-			}
-		}
-	}
-	if len(points) > 8 {
-		points = points[:8]
 	}
 	encoded, _ := json.Marshal(points)
 	return string(encoded)
