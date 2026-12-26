@@ -496,9 +496,10 @@ export default function QueryPage() {
                   key={e.name}
                   title={e.sql}
                   className="block w-full truncate rounded px-1 py-1 text-start text-xs hover:bg-surface-2"
-                  onClick={() => {
+                  onClick={(event) => {
                     setSql(e.sql);
                     setCursor(e.sql.length);
+                    event.currentTarget.closest("details")?.removeAttribute("open");
                   }}
                 >
                   {t(e.name)}

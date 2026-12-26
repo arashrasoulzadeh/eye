@@ -84,12 +84,10 @@ Completed in the latest admin update: shared UI primitives consolidated in Desig
 ### Analysis
 
 - [ ] `/analytics` — Review report density with populated data. Prioritize the trend and key metrics, progressively disclose breakdowns and suggestions, and verify settings, mappings and export preserve report scope.
-- [ ] `/query` — Collapse initially open SQL examples after first use; distinguish history, schema and suggestions. Verify time-scope wording, stale results and keyboard execution.
 - [ ] `/dimensions` — Reduce the number of simultaneously open discovery panels. Keep grouping, filters and display options near the result they affect; verify comparisons and drill-down after scope changes.
 - [ ] `/analytics/funnel` — Make the selected tenant and ordered stages explicit before running or pinning. Test reorder, duplicate stages, invalid pins and unsaved edits.
 - [ ] `/analytics/journeys` — Make path navigation and reset easy to discover. Verify truncated branches, empty paths and refresh when the tenant or time range changes.
 - [ ] `/analytics/calculated-metrics` — Put formula validation next to the definition, distinguish preview from saved metrics, and verify editing or deleting a definition used by a report.
-- [ ] `/analytics/ask` — Explain the supported question grammar near the input. Verify localized examples remain usable and show interpreted event, count definition and time scope clearly.
 
 ### Activity and intelligence
 
@@ -98,7 +96,6 @@ Completed in the latest admin update: shared UI primitives consolidated in Desig
 - [ ] `/stream` — Verify live/paused/reconnecting states, filters and pause/resume with populated streams and intermittent failures.
 - [ ] `/sessions` — Reconcile help text describing the latest 100 sessions with server-side pagination. Verify sorting and filtering against the global time scope.
 - [ ] `/sessions/[id]` — Separate the journey and event table clearly; verify checkpoint recovery, duplicate events and empty sessions without discarding useful history.
-- [ ] `/users` — Verify searchable profile filtering and refresh with server-paginated profiles and recent events. Page-level charts and independent pagination are implemented.
 - [ ] `/users/[id]` — Distinguish missing identity fields from failed data loads. Verify links between recent events and sessions and clearly label the time scope.
 - [ ] `/intelligence` — Verify model download feedback, inference-log filtering and actionable overview links against populated tenant data.
 - [ ] `/leaderboards` — Verify score-change feedback and preview accuracy with populated boards. Settings, standings, score analytics and player moderation now have separate tabs.

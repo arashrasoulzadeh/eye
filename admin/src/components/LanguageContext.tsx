@@ -7,6 +7,8 @@ type LanguageContextValue = { language: Language; setLanguage: (language: Langua
 const LanguageContext = createContext<LanguageContextValue | null>(null);
 const STORAGE_KEY = "eye.admin.language";
 const BOARD_LABELS: Record<string, string> = {
+  "Search user profiles": "جست‌وجوی پروفایل کاربران",
+  "Search IP or browser": "جست‌وجوی IP یا مرورگر",
   "Saved visualization": "نمایش ذخیره‌شده",
   "Saved time range": "بازه زمانی ذخیره‌شده",
   "days": "روز",
