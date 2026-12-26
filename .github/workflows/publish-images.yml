@@ -73,6 +73,7 @@ jobs:
     if: needs.prepare.outputs.tag != '' && needs.prepare.outputs.reuse != 'true'
     permissions:
       contents: read
+      actions: read
     uses: ./.github/workflows/ci.yml
 
   postgres:
@@ -250,10 +251,15 @@ jobs:
           TARGET_SHA: ${{ needs.prepare.outputs.sha }}
         run: |
           set -euo pipefail
+          pids=()
           for image in eye-server eye-collector eye-aggregation-worker eye-admin eye-backup; do
             base="$REGISTRY/$IMAGE_OWNER/$image"
-            docker buildx imagetools create --tag "$base:sha-$TARGET_SHA" "$base:candidate-$TARGET_SHA"
+            docker buildx imagetools create --tag "$base:sha-$TARGET_SHA" "$base:candidate-$TARGET_SHA" &
+            pids+=("$!")
           done
+          failed=0
+          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          exit "$failed"
       - name: Promote latest only when this is still main
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -263,10 +269,15 @@ jobs:
           set -euo pipefail
           head=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)
           if [[ "$head" != "$TARGET_SHA" ]]; then exit 0; fi
+          pids=()
           for image in eye-server eye-collector eye-aggregation-worker eye-admin eye-backup; do
             base="$REGISTRY/$IMAGE_OWNER/$image"
-            docker buildx imagetools create --tag "$base:latest" "$base:sha-$TARGET_SHA"
+            docker buildx imagetools create --tag "$base:latest" "$base:sha-$TARGET_SHA" &
+            pids+=("$!")
           done
+          failed=0
+          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          exit "$failed"
 
   release:
     needs: [prepare, publish, retag]
