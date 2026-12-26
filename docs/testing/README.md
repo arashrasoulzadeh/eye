@@ -169,11 +169,11 @@ go test ./internal/service -run '^$' -bench '^BenchmarkPageViewReport$' -benchme
 
 The fixture contains 10,000 page views. The dedicated stream additionally computes distinct users and sessions. Compare allocations and elapsed time on the same machine. This microbenchmark does not establish PostgreSQL capacity or a production SLO.
 
-CI uploads `analytics-benchmarks.txt` as the `analytics-benchmarks` artifact. Compare runs using identical hardware, Go versions, data and database configuration.
+The scheduled Performance Profiles workflow uploads `analytics-benchmarks.txt` in the `go-performance-measurements` artifact. Compare runs using identical hardware, Go versions, data and database configuration.
 
 ## CI/CD pipeline
 
-The [CI workflow](https://github.com/arashrasoulzadeh/eye/blob/main/.github/workflows/ci.yml) runs Go builds and tests, targeted race tests, analytics benchmarks, server coverage, SDK checks, admin lint and build, deployment script checks, and strict bilingual documentation validation. The separate Docker Compose E2E workflow checks the integrated stack.
+The [CI workflow](https://github.com/arashrasoulzadeh/eye/blob/main/.github/workflows/ci.yml) runs Go tests, targeted race tests, SDK checks, admin lint and build, deployment script checks, and strict bilingual documentation validation. The separate Docker Compose E2E workflow checks the integrated stack.
 
 ## Independently paced PostgreSQL API fixture
 
@@ -433,3 +433,7 @@ These example budgets are 35 days for monthly drill evidence, 48 hours for the s
 ### Exact tracked-tree secret audit
 
 The repository audit reads committed HEAD blob bytes directly, rather than a Git archive that may omit or substitute files through attributes. It excludes untracked local files, does not follow symlinks, and fails closed on unsupported nested repositories. Weekly scheduled runs additionally scan all fetched refs; PR and push checks retain reachable HEAD history coverage. A successful scan covers detectable patterns in the inspected scope, not every possible credential or deployed secret. Verify actual scheduled-run evidence separately.
+
+### Scheduled performance profiles
+
+The [Performance Profiles workflow](https://github.com/arashrasoulzadeh/eye/blob/main/.github/workflows/performance-profiles.yml) runs nightly and on manual dispatch. Repeated capacity, failover and quota profiles, Go benchmarks and coverage are measured there. Release validation retains PostgreSQL correctness, baseline sustained ingestion, receipt cleanup and replica failover.

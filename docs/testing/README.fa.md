@@ -294,3 +294,7 @@ python3 deploy/backup/restore-health-check.py restore-health.json \
 ```bash
 go test ./internal/service -run '^$' -bench '^BenchmarkPageViewReport$' -benchmem -count=3
 ```
+
+### سنجش‌های دوره‌ای کارایی
+
+[Performance Profiles](https://github.com/arashrasoulzadeh/eye/blob/main/.github/workflows/performance-profiles.yml) هر شب و با اجرای دستی، سنجش ظرفیت، failover، سهمیه، benchmark و پوشش Go را اجرا می‌کند. اعتبارسنجی انتشار همچنان صحت PostgreSQL، بار پایه، پاک‌سازی رسید و failover را بررسی می‌کند.
