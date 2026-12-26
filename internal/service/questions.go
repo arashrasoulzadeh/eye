@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"sort"
 	"strings"
 	"time"
 
@@ -136,28 +135,37 @@ func (s *QuestionService) Results(tenantID, id string, now time.Time, overrideFr
 	if overrideFrom > 0 && overrideTo > overrideFrom {
 		from, to = overrideFrom, overrideTo
 	}
-	names := strings.Split(q.EventNames, ",")
-	allowed := map[string]bool{}
-	for _, name := range names {
-		allowed[strings.TrimSpace(name)] = true
+	names := make([]string, 0)
+	seen := map[string]bool{}
+	for _, name := range strings.Split(q.EventNames, ",") {
+		name = strings.TrimSpace(name)
+		if name != "" && !seen[name] {
+			names = append(names, name)
+			seen[name] = true
+		}
 	}
-	var events []model.Event
-	if err := s.DB.Where("tenant_id = ? AND client_ts >= ? AND client_ts <= ?", tenantID, from, to).Find(&events).Error; err != nil {
+	if len(names) == 0 {
+		return &GraphResult{Question: q, FromTS: from, ToTS: to, Points: []ChartPoint{}}, nil
+	}
+	query := s.DB.Model(&model.Event{}).Where("tenant_id = ? AND client_ts >= ? AND client_ts <= ? AND event_name IN ?", tenantID, from, to, names)
+	if q.MatchMode == "all" && len(names) > 1 {
+		// All selected events must occur in the same session within this range.
+		sessions := s.DB.Model(&model.Event{}).Select("session_id").
+			Where("tenant_id = ? AND client_ts >= ? AND client_ts <= ? AND event_name IN ? AND session_id <> ''", tenantID, from, to, names).
+			Group("session_id").Having("COUNT(DISTINCT event_name) = ?", len(names))
+		query = query.Where("session_id IN (?)", sessions)
+	}
+	var buckets []struct {
+		Day   int64
+		Count int
+	}
+	const day = "CAST(client_ts / 86400000 AS BIGINT)"
+	if err := query.Select(day + " AS day, COUNT(*) AS count").Group(day).Order("day ASC").Scan(&buckets).Error; err != nil {
 		return nil, err
 	}
-	buckets := map[string]int{}
-	for _, e := range events {
-		if !allowed[e.EventName] {
-			continue
-		}
-		d := time.UnixMilli(e.ClientTS).UTC()
-		key := d.Format("2006-01-02")
-		buckets[key]++
-	}
 	points := make([]ChartPoint, 0, len(buckets))
-	for k, v := range buckets {
-		points = append(points, ChartPoint{Label: k, Value: v})
+	for _, bucket := range buckets {
+		points = append(points, ChartPoint{Label: time.UnixMilli(bucket.Day * 86400000).UTC().Format("2006-01-02"), Value: bucket.Count})
 	}
-	sort.Slice(points, func(i, j int) bool { return points[i].Label < points[j].Label })
 	return &GraphResult{Question: q, FromTS: from, ToTS: to, Points: points}, nil
 }

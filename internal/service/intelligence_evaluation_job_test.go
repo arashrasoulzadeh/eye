@@ -24,12 +24,22 @@ func TestRunIntelligenceEvaluationJobPersistsEvaluation(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	go RunIntelligenceEvaluationJob(ctx, &UserIntelligenceService{DB: db}, time.Hour, nil)
-	time.Sleep(10 * time.Millisecond)
-	cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		RunIntelligenceEvaluationJob(ctx, &UserIntelligenceService{DB: db}, time.Hour, nil)
+	}()
+	defer func() { cancel(); <-done }()
 	var evaluation model.IntelligenceEvaluation
-	if err := db.First(&evaluation).Error; err != nil {
-		t.Fatal(err)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if err := db.First(&evaluation).Error; err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("evaluation was not persisted")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	if evaluation.TenantID != "t1" || evaluation.Status == "" {
 		t.Fatalf("unexpected evaluation: %#v", evaluation)

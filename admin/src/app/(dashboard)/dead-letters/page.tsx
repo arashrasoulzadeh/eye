@@ -4,6 +4,8 @@ import { Section, ControlInput, PageHeader, SmartSelect as ControlSelect, Button
 
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { useClipboardFeedback } from "@/components/useClipboardFeedback";
+import { translate, useLanguage } from "@/components/LanguageContext";
 
 type DeadLetter = {
   ID: string;
@@ -15,6 +17,9 @@ type DeadLetter = {
 };
 export default function DeadLettersPage() {
   const { confirm, confirmation } = useConfirm();
+  const { language } = useLanguage();
+  const t = (s: string) => translate(s, language);
+  const clipboard = useClipboardFeedback(2500);
   const [rows, setRows] = useState<DeadLetter[]>([]),
     [total, setTotal] = useState(0),
     [page, setPage] = useState(0),
@@ -46,8 +51,9 @@ export default function DeadLettersPage() {
   useEffect(() => {
     void load();
   }, [load]);
-  async function replay(id: string) {
-    if (!await confirm({ title: "Replay this webhook delivery?", confirmLabel: "Replay" })) return;
+  async function replay(row: DeadLetter) {
+    const id = row.ID;
+    if (!await confirm({ title: t("Replay this webhook delivery?"), description: row.URL, confirmLabel: t("Replay") })) return;
     setBusy(id);
     try {
       await api.operations.replayDeadLetter(id);
@@ -89,6 +95,9 @@ export default function DeadLettersPage() {
       {error && (
         <p className="mt-4 rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}</p>
       )}
+      {clipboard.status !== "idle" && <p role="status" className="mt-3 text-sm text-fg-muted">
+        {t(clipboard.status === "copied" ? "Copied" : "Could not copy to clipboard.")}
+      </p>}
       <Section title={`Dead letters (${total})`} className="mt-6">
         <div className="flex flex-wrap gap-2 border-b border-border p-4">
           <ControlInput
@@ -134,14 +143,14 @@ export default function DeadLettersPage() {
                 <div className="flex gap-2">
                   <Button
                     variant="secondary"
-                    onClick={() => void navigator.clipboard?.writeText(row.Payload)}
+                    onClick={() => void clipboard.copy(row.Payload)}
                   >
                     Copy payload
                   </Button>
-                  <Button variant="secondary" onClick={() => void navigator.clipboard?.writeText(row.URL)}>
+                  <Button variant="secondary" onClick={() => void clipboard.copy(row.URL)}>
                     Copy URL
                   </Button>
-                  <Button variant="secondary" onClick={() => void replay(row.ID)} loading={busy === row.ID}>
+                  <Button variant="secondary" onClick={() => void replay(row)} loading={busy === row.ID}>
                     Replay
                   </Button>
                   <Button variant="danger" onClick={() => void remove(row.ID)} loading={busy === row.ID}>

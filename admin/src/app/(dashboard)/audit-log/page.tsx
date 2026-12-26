@@ -4,6 +4,7 @@ import { PageHeader, Section } from "@/components/DesignSystem";
 import { useCallback, useEffect, useState } from "react";
 import { useTimeRange } from "@/components/TimeRangeContext";
 import { api } from "@/lib/api";
+import { translate, useLanguage } from "@/components/LanguageContext";
 
 import { DataTable, Column, TableQuery } from "@/components/DataTable";
 type Audit = {
@@ -16,6 +17,8 @@ type Audit = {
   CreatedAt: number;
 };
 export default function AuditLogPage() {
+  const { language } = useLanguage();
+  const t = (s: string) => translate(s, language);
   const [items, setItems] = useState<Audit[]>([]),
     [total, setTotal] = useState(0),
     [loading, setLoading] = useState(false),
@@ -31,6 +34,7 @@ export default function AuditLogPage() {
           from_ts: from,
           to_ts: to,
           filter: query?.filter,
+          sort: query?.sortKey ?? "created",
           dir: query?.sortDir,
           limit: 10,
           offset: (query?.page ?? 0) * 10,
@@ -49,6 +53,7 @@ export default function AuditLogPage() {
     void load();
   }, [load]);
   const columns: Column<Audit>[] = [
+    { key: "actor", header: "Actor", render: row => row.ActorKey || "—", sortValue: row => row.ActorKey || "" },
     {
       key: "action",
       header: "Action",
@@ -62,10 +67,14 @@ export default function AuditLogPage() {
       sortValue: (row) => row.Resource,
     },
     { key: "status", header: "Status", render: (row) => row.StatusCode, sortValue: (row) => row.StatusCode },
+    { key: "evidence", header: "Evidence", render: row => row.BodySnippet ?
+      <details><summary className="cursor-pointer text-accent">{t("View evidence")}</summary>
+        <pre className="max-w-sm whitespace-pre-wrap break-all text-xs">{row.BodySnippet}</pre>
+      </details> : "—" },
     {
       key: "created",
       header: "Created",
-      render: (row) => new Date(row.CreatedAt * 1000).toLocaleString(),
+      render: (row) => new Date(row.CreatedAt * 1000).toLocaleString(language),
       sortValue: (row) => row.CreatedAt,
     },
   ];
