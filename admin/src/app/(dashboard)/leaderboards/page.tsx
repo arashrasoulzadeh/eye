@@ -1,8 +1,9 @@
 "use client";
 import { useConfirm } from "@/components/useConfirm";
 
-import { ControlInput, PageTitle, SmartSelect as ControlSelect } from "@/components/DesignSystem";
+import { ControlInput, PageTitle, Tabs, SmartSelect as ControlSelect } from "@/components/DesignSystem";
 import { useEffect, useState } from "react";
+import { BarBreakdown } from "@/components/Chart";
 import { useTenant } from "@/components/TenantContext";
 import { translate, useLanguage } from "@/components/LanguageContext";
 import { api } from "@/lib/api";
@@ -220,6 +221,7 @@ function RuleEditor({
 function Editor({ tenant }: { tenant: string }) {
   const { confirm, confirmation } = useConfirm();
   const t = useText();
+  const [tab, setTab] = useState("settings");
   const [boards, setBoards] = useState<Board[]>([]);
   const [events, setEvents] = useState<string[]>([]);
   const [b, set] = useState(fresh);
@@ -230,6 +232,15 @@ function Editor({ tenant }: { tenant: string }) {
   const [reason, explain] = useState("");
   const [amount, adjust] = useState(0);
   const [generation, reset] = useState(0);
+  useEffect(() => {
+    if (!b.ID || (tab !== "standings" && tab !== "analytics")) return;
+    let active = true;
+    api.boards<Preview>(tenant, "/preview", {
+      ...b, Starts: b.Starts || "0001-01-01T00:00:00Z", Ends: b.Ends || "0001-01-01T00:00:00Z",
+    }).then(result => { if (active) show(result); })
+      .catch(() => { if (active) notify("Could not load standings preview"); });
+    return () => { active = false; };
+  }, [tenant, tab, b]);
   useEffect(() => {
     let alive = true;
     Promise.all([api.boards<Board[]>(tenant), api.eventOptions(tenant, "", true)])
@@ -248,6 +259,7 @@ function Editor({ tenant }: { tenant: string }) {
   }, [tenant]);
   function edit(next: Board) {
     set(next);
+    setTab("settings");
     show(undefined);
     notify("");
     select("");
@@ -318,7 +330,10 @@ function Editor({ tenant }: { tenant: string }) {
         ))}
       </aside>
       <fieldset disabled={busy} className="min-w-0 space-y-4">
-        <form
+        <Tabs label={t("Leaderboard")} value={tab} onChange={setTab}
+          items={[["settings", "Settings"], ["standings", "Standings"], ["analytics", "Analytics"], ["moderation", "Player moderation"]]
+            .map(([value, label]) => ({ value, label: t(label) }))} />
+        {tab === "settings" && <form
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
@@ -438,9 +453,20 @@ function Editor({ tenant }: { tenant: string }) {
               </button>
             )}
           </div>
-        </form>
+        </form>}
+        {(tab === "standings" || tab === "analytics") && <section className={panel}>
+          <div className="flex items-center justify-between gap-3">
+            <strong>{t(tab === "standings" ? "Standings" : "Score distribution")}</strong>
+            <button type="button" className={button} disabled={!b.ID} onClick={() => void run("preview")}>{t("Refresh preview")}</button>
+          </div>
+          {!b.ID && <p className="text-sm text-fg-muted">{t("Save leaderboard")}</p>}
+          {tab === "analytics" && preview && <>
+            <p className="text-sm text-fg-muted">{t("Top player scores")} · {preview.total_players.toLocaleString()}</p>
+            <BarBreakdown data={preview.top.map(row => ({ label: row.player_id, value: row.score }))} />
+          </>}
+        </section>}
         <p role="status">{note && t(note)}</p>
-        {preview && (
+        {preview && tab === "standings" && (
           <section className={panel}>
             <strong>
               {t("Ranked players")} · {preview.total_players}
@@ -459,8 +485,8 @@ function Editor({ tenant }: { tenant: string }) {
             ))}
           </section>
         )}
-        {b.ID && (
-          <details className={panel}>
+        {b.ID && tab === "moderation" && (
+          <details open className={panel}>
             <summary>{t("Player moderation")}</summary>
             <div className={grid}>
               <label>

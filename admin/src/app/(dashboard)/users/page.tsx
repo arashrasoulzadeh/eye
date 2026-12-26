@@ -1,6 +1,8 @@
 "use client";
 import { Section, PageHeader, StatCard, Combobox, Badge, JsonView } from "@/components/DesignSystem";
 
+import { PageControls } from "@/components/PageControls";
+import { translate, useLanguage } from "@/components/LanguageContext";
 import { IntelligenceTags } from "@/components/IntelligenceTags";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, Event, Session, Tenant, ApiError } from "@/lib/api";
@@ -50,6 +52,10 @@ function browser(ua: string): string {
 }
 
 export default function UsersPage() {
+  const { language } = useLanguage();
+  const t = (s: string) => translate(s, language);
+  const [profilePage, setProfilePage] = useState(0), [eventPage, setEventPage] = useState(0);
+  const [profileTotal, setProfileTotal] = useState(0), [eventTotal, setEventTotal] = useState(0);
   const { tenantId: globalTenant, loading: scopeLoading, setTenantId: setGlobalTenant } = useTenant();
   const { from: globalFrom, to: globalTo } = useTimeRange();
   const [tenants, setTenants] = useState<Tenant[]>([]),
@@ -58,6 +64,7 @@ export default function UsersPage() {
     [events, setEvents] = useState<Event[]>([]),
     [loading, setLoading] = useState(true),
     [error, setError] = useState("");
+  useEffect(() => { setProfilePage(0); setEventPage(0); }, [globalTenant, globalFrom, globalTo]);
   const load = useCallback(async () => {
     if (scopeLoading || !globalTo) return;
     setLoading(true);
@@ -66,31 +73,34 @@ export default function UsersPage() {
       const [sessionPage, recent] = await Promise.all([
         api.sessions.list({
           include_user_tags: true,
+          profiles: true,
           ...(tenant ? { tenant_id: tenant } : {}),
-          limit: 100,
-          offset: 0,
+          limit: 25,
+          offset: profilePage * 25,
           sort: "last_seen",
           dir: "desc",
           from_ts: globalFrom,
           to_ts: globalTo,
         }),
-        api.events.list({
+        api.events.listPage({
           ...(tenant ? { tenant_id: tenant } : {}),
-          limit: 50,
-          offset: 0,
+          limit: 25,
+          offset: eventPage * 25,
           sort: "desc",
           from_ts: globalFrom,
           to_ts: globalTo,
         }),
       ]);
       setSessions(sessionPage.items);
-      setEvents(recent);
+      setProfileTotal(sessionPage.total);
+      setEvents(recent.items);
+      setEventTotal(recent.total);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Failed to load users");
     } finally {
       setLoading(false);
     }
-  }, [scopeLoading, globalFrom, globalTo, tenant]);
+  }, [scopeLoading, globalFrom, globalTo, tenant, profilePage, eventPage]);
   useEffect(() => {
     api.tenants
       .list()
@@ -132,8 +142,8 @@ export default function UsersPage() {
         ip: session.IP || "Unknown",
         userAgent: session.UserAgent || "Unknown",
       };
-      current.sessions += 1;
-      current.events += session.EventCount || 0;
+      current.sessions += session.ProfileSessions ?? 1;
+      current.events += session.ProfileEvents ?? session.EventCount ?? 0;
       current.lastSeen =
         new Date(current.lastSeen).getTime() > new Date(session.LastSeen).getTime()
           ? current.lastSeen
@@ -177,6 +187,15 @@ export default function UsersPage() {
     });
     return [...counts.entries()].map(([label, value]) => ({ label, value }));
   }, [events]);
+  const eventBreakdown = useMemo(() => {
+    const counts = new Map<string, number>();
+    events.forEach(event => counts.set(event.EventName, (counts.get(event.EventName) || 0) + 1));
+    return [...counts].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([label, value]) => ({ label, value }));
+  }, [events]);
+  const statusChart = useMemo(() => [
+    { label: t("Online"), value: users.filter(user => user.online).length },
+    { label: t("Offline"), value: users.filter(user => !user.online).length },
+  ], [users, language]);
   const copy = (value: unknown) =>
     void navigator.clipboard?.writeText(typeof value === "string" ? value : JSON.stringify(value, null, 2));
 
@@ -203,13 +222,13 @@ export default function UsersPage() {
         <p className="mt-4 rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}</p>
       )}
       <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-        <StatCard label="Users" value={users.length.toLocaleString()} hint="Unique fingerprints" />
+        <StatCard label="Users" value={profileTotal.toLocaleString()} hint={t("Unique fingerprints")} />
         <StatCard
           label="Online"
           value={users.filter((user) => user.online).length.toLocaleString()}
           hint="Last 5 minutes"
         />
-        <StatCard label="Sessions" value={sessions.length.toLocaleString()} hint="Latest 100 loaded" />
+        <StatCard label="Sessions" value={sessions.length.toLocaleString()} hint={t("Profiles on this page")} />
         <StatCard
           label="Events"
           value={users.reduce((sum, user) => sum + user.events, 0).toLocaleString()}
@@ -222,24 +241,31 @@ export default function UsersPage() {
         />
       </div>
       <div className="mt-6 grid gap-6 lg:grid-cols-3">
-        <Section title="Activity stream">
+        <Section title={t("Recent event activity")}>
           <div className="p-4">
             <LineTrend data={activityChart} />
           </div>
         </Section>
-        <Section title="Browsers">
+        <Section title={t("Browsers on this page")}>
           <div className="p-4">
             <BarBreakdown data={browserChart} />
           </div>
         </Section>
-        <Section title="Locations">
+        <Section title={t("Locations on this page")}>
           <div className="p-4">
             <BarBreakdown data={locationChart} />
           </div>
         </Section>
       </div>
+      <details className="mt-6 rounded-xl border border-border bg-surface p-4">
+        <summary className="cursor-pointer text-sm font-medium">{t("User insights")}</summary>
+        <div className="mt-4 grid gap-5 md:grid-cols-2">
+          <div><h3 className="mb-2 text-sm text-fg-muted">{t("Status on this page")}</h3><BarBreakdown data={statusChart} /></div>
+          <div><h3 className="mb-2 text-sm text-fg-muted">{t("Most frequent events on this page")}</h3><BarBreakdown data={eventBreakdown} /></div>
+        </div>
+      </details>
       <Section
-        title={`User profiles (${users.length})`}
+        title={`${t("User profiles")} (${profileTotal})`}
         action={<span className="text-xs text-fg-muted">{loading ? "Refreshing…" : "Live snapshot"}</span>}
         className="mt-6"
       >
@@ -297,8 +323,9 @@ export default function UsersPage() {
             </table>
           </div>
         )}
+        <PageControls page={profilePage} total={profileTotal} size={25} onChange={setProfilePage} disabled={loading} />
       </Section>
-      <Section title="Recent tenant events" className="mt-6">
+      <Section title={t("Recent tenant events")} className="mt-6">
         <div className="divide-y divide-border">
           {events.length ? (
             events.map((event, index) => (
@@ -325,6 +352,7 @@ export default function UsersPage() {
             <p className="p-5 text-sm text-fg-muted">No recent events.</p>
           )}
         </div>
+        <PageControls page={eventPage} total={eventTotal} size={25} onChange={setEventPage} disabled={loading} />
       </Section>
     </div>
   );

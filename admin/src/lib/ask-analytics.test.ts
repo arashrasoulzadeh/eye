@@ -31,6 +31,12 @@ describe("validateAskAnswer", () => {
 });
 
 describe("identified user counts", () => {
+  it("accepts scope-wide counts only for their exact supported questions", () => {
+    const result = { ...answer, kind: "sessions", event: "" };
+    expect(validateAskAnswer(result, { ...request, question: "How many sessions were active?" })).toEqual(result);
+    expect(validateAskAnswer(result, request)).toBeNull();
+    expect(validateAskAnswer({ ...result, kind: "events" }, { ...request, question: "How many sessions were active?" })).toBeNull();
+  });
   const result = { ...answer, kind: "users", count: 0 };
   const english = 'How many identified users had "view"?';
   const persian = 'چند کاربر دارای شناسه رویداد "view" داشتند؟';

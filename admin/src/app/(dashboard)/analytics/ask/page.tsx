@@ -85,6 +85,9 @@ function QuestionEditor({ tenant, from, to }: { tenant: string; from: number; to
         <p>{t("Supported question examples")}</p>
         <div className="flex flex-wrap gap-2">
           {[
+            "How many events were recorded?",
+            "How many sessions were active?",
+            "How many identified users were active?",
             'How many events named "view"?',
             'How many sessions had "view"?',
             'How many identified users had "view"?',
@@ -144,7 +147,7 @@ function QuestionEditor({ tenant, from, to }: { tenant: string; from: number; to
                     ? "Distinct sessions"
                     : "Event count",
               )}{" "}
-              · <bdi>{answer.event}</bdi>
+              · <bdi>{answer.event || t("All events")}</bdi>
             </p>
             <p>
               {t("Tenant ID")} · <bdi>{answer.tenant_id}</bdi>

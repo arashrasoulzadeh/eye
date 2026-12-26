@@ -250,3 +250,10 @@ Install and validate an external metrics adapter separately. The configured metr
 
 Scale-up is limited to one pod per minute with a 60-second stabilization window, and scale-down to one pod per five minutes with a 300-second stabilization window. Existing readiness, termination grace, disruption budget and topology spread remain; a PDB does not prevent HPA-driven scale-in. Admitted events remain in the durable queue, not necessarily drained before a pod stops. HPA-enabled Deployments omit `spec.replicas` to avoid resetting the live count at each Helm upgrade. On an existing release, plan and test the transition of replica ownership (including any transient API defaulting to one replica) before enabling or disabling the HPA. On disable, Helm resumes the explicit replica count. This is chart-level support, not validated production autoscaling, safe scale-in under real load, database HA or a throughput guarantee. Do not enable until staging has validated the metric, shared database capacity, scaling behavior and durability totals.
 
+
+
+## Image publishing and releases
+
+A successful CI push run on main triggers image publication for that exact commit. PostgreSQL integration runs independently on the same main push, and publication waits for its success. Images are tagged with the full commit SHA. Only the current main commit is promoted to `latest`.
+
+A `v*` tag reuses the full-SHA images when all five are present. Otherwise, CI and PostgreSQL validation run for the tag before building. The GitHub release is created after image publication. A manually dispatched main run performs both validations. Failed validation blocks publication. If the PostgreSQL run is missing or fails, rerun the matching validation and CI or dispatch publication on main.

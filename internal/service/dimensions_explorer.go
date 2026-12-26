@@ -15,6 +15,8 @@ import (
 
 type DimensionFilter struct { Key string `json:"key"`; Value string `json:"value"`; Mode string `json:"mode"` }
 type DimensionInput struct {
+ PageViewDetails bool `json:"page_view_details"`
+ PageViewParent *string `json:"page_view_parent"`
  DiscoverCorrelations bool `json:"discover_correlations"`
  Filters []DimensionFilter `json:"filters"`
  FilterLogic string `json:"filter_logic"`
@@ -40,6 +42,8 @@ type DimensionInput struct {
  Explode bool `json:"explode"`
 }
 type DimensionRow struct {
+ Users int `json:"users,omitempty"`
+ Sessions int `json:"sessions,omitempty"`
  Group string `json:"group"`
  Split string `json:"split"`
  Value float64 `json:"value"`
@@ -97,7 +101,7 @@ func (q *QueryService) executeDimensionSummary(ctx context.Context,in DimensionI
 func (q *QueryService) AnalyzeDimensions(ctx context.Context,in DimensionInput)(DimensionResult,error){
  // Cache only explicitly requested, simple historical summary queries.
  // A tenant-context callback may enforce request-specific authorization; never bypass it on a cache hit.
- if q.SetTenantContext!=nil || !in.CacheSummary || !in.Summary || in.Operation!="count" || in.Tenant=="" || in.From<0 || in.To<in.From || len(in.Types)>100 || len(in.Filters)!=0 || in.FilterKey!="" || in.Group!="" || in.Split!="" || in.DrillGroup!=nil || in.DrillSplit!=nil || in.Correlate!="" || in.DiscoverCorrelations || in.To>time.Now().Add(-time.Minute).UnixMilli() {return q.executeDimensionSummary(ctx,in)}
+ if in.PageViewDetails || q.SetTenantContext!=nil || !in.CacheSummary || !in.Summary || in.Operation!="count" || in.Tenant=="" || in.From<0 || in.To<in.From || len(in.Types)>100 || len(in.Filters)!=0 || in.FilterKey!="" || in.Group!="" || in.Split!="" || in.DrillGroup!=nil || in.DrillSplit!=nil || in.Correlate!="" || in.DiscoverCorrelations || in.To>time.Now().Add(-time.Minute).UnixMilli() {return q.executeDimensionSummary(ctx,in)}
  if err:=ctx.Err();err!=nil{return DimensionResult{},err}
  // Avoid unbounded concurrent cache bookkeeping under high-cardinality requests.
  canonical:=in;canonical.Types=append([]string(nil),in.Types...);sort.Strings(canonical.Types)
@@ -129,6 +133,7 @@ func (q *QueryService) analyzeDimensions(ctx context.Context,in DimensionInput)(
  for _,f:=range in.Filters{if f.Key==""{return out,fmt.Errorf("empty filter key")};switch f.Mode{case "equal","not_equal","contains","exists","missing":default:return out,fmt.Errorf("invalid filter operator")}}
  switch in.TimeBucket{case "","hour","day","month":default:return out,fmt.Errorf("invalid time bucket")}
  ctx,cancel:=context.WithTimeout(ctx,8*time.Second);defer cancel()
+ if in.PageViewDetails {return q.pageViewDetails(ctx,in)}
  type bucket struct{row DimensionRow; n int; distinct map[string]bool; samples []float64; mean,m2 float64}
  sampleCount:=0
  var meanX,meanY,m2X,m2Y,cov float64

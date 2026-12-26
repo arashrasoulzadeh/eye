@@ -503,15 +503,35 @@ export function Combobox({
   const [highlight, setHighlight] = useState(0);
   const [search, setSearch] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
+  const popupRef = useRef<HTMLUListElement>(null);
+  const [popupStyle, setPopupStyle] = useState<React.CSSProperties>();
   const listId = useId();
 
   useEffect(() => {
     function onClick(e: MouseEvent) {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+      if (rootRef.current && !rootRef.current.contains(e.target as Node) && !popupRef.current?.contains(e.target as Node)) setOpen(false);
     }
     document.addEventListener("mousedown", onClick);
     return () => document.removeEventListener("mousedown", onClick);
   }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const position = () => {
+      const rect = rootRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const below = window.innerHeight - rect.bottom - 8;
+      const above = rect.top - 8;
+      const up = below < 160 && above > below;
+      setPopupStyle({ position: "fixed", left: rect.left, width: rect.width, zIndex: 120,
+        ...(up ? { bottom: window.innerHeight - rect.top + 4 } : { top: rect.bottom + 4 }),
+        maxHeight: Math.max(60, Math.min(224, up ? above : below)) });
+    };
+    position();
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position, true);
+    return () => { window.removeEventListener("resize", position); window.removeEventListener("scroll", position, true); };
+  }, [open]);
 
   const query = selectionOnly ? search.trim().toLowerCase() : search.toLowerCase();
   const matches = search.trim()
@@ -589,9 +609,7 @@ export function Combobox({
           setOpen(true);
           onSearch?.("");
         }}
-        onBlur={() => {
-          if (selectionOnly) setOpen(false);
-        }}
+        onBlur={() => setOpen(false)}
         onKeyDown={(e) => {
           if (!open) {
             if (selectionOnly && e.key === "ArrowDown") {
@@ -626,11 +644,13 @@ export function Combobox({
         placeholder={placeholder}
         className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-fg placeholder:text-fg-muted outline-none focus:border-accent focus:ring-2 focus:ring-accent/20"
       />
-      {open && !disabled && filtered.length > 0 && (
+      {open && !disabled && filtered.length > 0 && popupStyle && createPortal(
         <ul
+          ref={popupRef}
+          style={popupStyle}
           id={selectionOnly ? listId : undefined}
           role={selectionOnly ? "listbox" : undefined}
-          className="absolute z-20 mt-1 w-full max-h-56 overflow-auto rounded-lg border border-border bg-surface shadow-lg"
+          className="overflow-auto rounded-lg border border-border bg-surface shadow-lg"
         >
           {filtered.map((o, i) => (
             <li key={o.value} role={selectionOnly ? "presentation" : undefined}>
@@ -638,7 +658,7 @@ export function Combobox({
                 type="button"
                 role={selectionOnly ? "option" : undefined}
                 disabled={o.disabled}
-                tabIndex={selectionOnly ? -1 : undefined}
+                tabIndex={-1}
                 id={selectionOnly ? listId + "-" + i : undefined}
                 aria-selected={selectionOnly ? o.value === value : undefined}
                 aria-label={selectionOnly ? o.label || o.value : undefined}
@@ -666,15 +686,16 @@ export function Combobox({
               </button>
             </li>
           ))}
-        </ul>
+        </ul>, document.body
       )}
-      {open && !disabled && !filtered.length && emptyMessage && (
+      {open && !disabled && !filtered.length && emptyMessage && popupStyle && createPortal(
         <p
           role="status"
-          className="absolute z-20 mt-1 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-fg-muted shadow-lg"
+          style={popupStyle}
+          className="rounded-lg border border-border bg-surface px-3 py-2 text-sm text-fg-muted shadow-lg"
         >
           {emptyMessage}
-        </p>
+        </p>, document.body
       )}
     </div>
   );
