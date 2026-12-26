@@ -1,6 +1,7 @@
 "use client";
 import { useConfirm } from "@/components/useConfirm";
-import { Section, ControlInput, PageHeader, Button, Combobox } from "@/components/DesignSystem";
+import { Section, ControlInput, PageHeader, Button, Combobox, Dialog, FormField } from "@/components/DesignSystem";
+import { translate, useLanguage } from "@/components/LanguageContext";
 
 import { useCallback, useEffect, useState } from "react";
 import { api, Tenant, ApiError } from "@/lib/api";
@@ -18,6 +19,8 @@ type Experiment = {
   CreatedAt: number;
 };
 export default function ExperimentsPage() {
+  const { language } = useLanguage();
+  const t = (value: string) => translate(value, language);
   const { confirm, confirmation } = useConfirm();
   const { tenantId: globalTenant } = useTenant();
   const [tenants, setTenants] = useState<Tenant[]>([]),
@@ -28,7 +31,9 @@ export default function ExperimentsPage() {
     [variants, setVariants] = useState("control,variant"),
     [traffic, setTraffic] = useState(100),
     [editing, setEditing] = useState<string | null>(null),
-    [experimentId, setExperimentId] = useState(""),
+    [assignItem, setAssignItem] = useState<Experiment | null>(null),
+    [editorOpen, setEditorOpen] = useState(false),
+    [enabled, setEnabled] = useState(true),
     [sessionId, setSessionId] = useState(""),
     [result, setResult] = useState(""),
     [error, setError] = useState(""),
@@ -73,6 +78,8 @@ export default function ExperimentsPage() {
     void load();
   }, [load]);
   function reset() {
+    setEditorOpen(false);
+    setEnabled(true);
     setEditing(null);
     setName("");
     setVariants("control,variant");
@@ -86,7 +93,7 @@ export default function ExperimentsPage() {
         name: name.trim(),
         variants: variants.trim(),
         traffic,
-        enabled: true,
+        enabled,
         tenant_id: tenant,
       };
       if (editing) await api.operations.updateExperiment(editing, body);
@@ -109,11 +116,12 @@ export default function ExperimentsPage() {
     }
   }
   async function assign() {
+    if (!assignItem) return;
     setAssigning(true);
     setError("");
     try {
       setResult(
-        JSON.stringify(await api.operations.assignExperiment(experimentId.trim(), sessionId.trim()), null, 2),
+        JSON.stringify(await api.operations.assignExperiment(assignItem.ID, sessionId.trim()), null, 2),
       );
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Failed to assign experiment");
@@ -154,6 +162,8 @@ export default function ExperimentsPage() {
             variant="secondary"
             onClick={() => {
               setEditing(item.ID);
+              setEditorOpen(true);
+              setEnabled(item.Enabled);
               setName(item.Name);
               setVariants(item.Variants);
               setTraffic(item.Traffic);
@@ -161,6 +171,12 @@ export default function ExperimentsPage() {
           >
             Edit
           </Button>
+          <Button variant="secondary" onClick={() => {
+            setAssignItem(item);
+            setSessionId("");
+            setResult("");
+            setError("");
+          }}>{t("Assign session")}</Button>
           <Button variant="danger" onClick={() => void remove(item.ID)}>
             Delete
           </Button>
@@ -191,25 +207,32 @@ export default function ExperimentsPage() {
           <Button variant="secondary" onClick={() => void load()} loading={loading}>
             Refresh
           </Button>
+          <Button onClick={() => { reset(); setError(""); setEditorOpen(true); }}>{t("Create experiment")}</Button>
         </div>
       </div>
       {error && (
         <p className="mt-4 rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}</p>
       )}
-      <Section title={editing ? "Edit experiment" : "Create experiment"} className="mt-6">
-        <div className="grid gap-3 p-5 md:grid-cols-5">
+      {editorOpen && <Dialog title={t(editing ? "Edit experiment" : "Create experiment")} onClose={reset} dismissOnBackdrop={!saving}>
+        <div className="grid gap-3">
+          {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+          <FormField label={t("Experiment name")}>
           <ControlInput
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Experiment name"
+            placeholder={t("Experiment name")}
             className="rounded border border-border bg-surface px-3 py-2"
           />
+          </FormField>
+          <FormField label={t("Variants")}>
           <ControlInput
             value={variants}
             onChange={(e) => setVariants(e.target.value)}
             placeholder="control,variant"
             className="rounded border border-border bg-surface px-3 py-2"
           />
+          </FormField>
+          <FormField label={t("Traffic")}>
           <ControlInput
             type="number"
             min="1"
@@ -218,20 +241,22 @@ export default function ExperimentsPage() {
             onChange={(e) => setTraffic(Math.min(100, Math.max(1, Number(e.target.value) || 1)))}
             className="rounded border border-border bg-surface px-3 py-2"
           />
+          </FormField>
+          {editing && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} />{t("Enabled")}</label>}
           <Button
             onClick={() => void save()}
             loading={saving}
             disabled={!tenant || !name.trim() || !variants.trim()}
           >
-            {editing ? "Save changes" : "Create"}
+            {t(editing ? "Save changes" : "Create")}
           </Button>
-          {editing && (
+          {(
             <Button variant="secondary" onClick={reset}>
-              Cancel
+              {t("Cancel")}
             </Button>
           )}
         </div>
-      </Section>
+      </Dialog>}
       <Section title={`Experiments (${items.length})`} className="mt-6">
         <DataTable
           columns={columns}
@@ -245,30 +270,26 @@ export default function ExperimentsPage() {
           onQueryChange={(query) => void load(query)}
         />
       </Section>
-      <Section title="Assign session variant" className="mt-6">
+      {assignItem && <Dialog title={t("Assign session variant")} onClose={() => setAssignItem(null)} dismissOnBackdrop={!assigning}>
+        <p className="text-sm font-medium">{assignItem.Name}</p>
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
         <div className="flex flex-wrap gap-3 p-5">
-          <ControlInput
-            value={experimentId}
-            onChange={(e) => setExperimentId(e.target.value)}
-            placeholder="Experiment ID"
-            className="rounded border border-border bg-surface px-3 py-2"
-          />
           <ControlInput
             value={sessionId}
             onChange={(e) => setSessionId(e.target.value)}
-            placeholder="Session ID"
+            placeholder={t("Session ID")}
             className="rounded border border-border bg-surface px-3 py-2"
           />
           <Button
             onClick={() => void assign()}
             loading={assigning}
-            disabled={!experimentId.trim() || !sessionId.trim()}
+            disabled={!sessionId.trim()}
           >
-            Assign variant
+            {t("Assign variant")}
           </Button>
         </div>
         {result && <pre className="border-t border-border p-5 text-sm text-fg-muted">{result}</pre>}
-      </Section>
+      </Dialog>}
     </div>
   );
 }

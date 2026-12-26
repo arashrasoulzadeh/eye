@@ -415,6 +415,13 @@ const BOARD_LABELS: Record<string, string> = {
   "unban": "رفع مسدودی در تنانت",
 };
 const TRANSLATIONS: Record<string, string> = {
+  "Assign session": "اختصاص نشست",
+  "Assign session variant": "اختصاص نسخه نشست",
+  "Create experiment": "ایجاد آزمایش",
+  "Edit experiment": "ویرایش آزمایش",
+  "Experiment name": "نام آزمایش",
+  "Variants": "نسخه‌ها",
+  "Traffic": "ترافیک",
   "Help": "راهنما",
   "Close help": "بستن راهنما",
   "Track ingestion volume, session activity and technical metrics for the selected scope.": "حجم دریافت رویدادها، فعالیت نشست‌ها و شاخص‌های فنی محدودهٔ انتخابی را بررسی کنید.",
