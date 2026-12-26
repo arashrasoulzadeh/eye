@@ -61,6 +61,7 @@ Extracted from server route registrations. Consult handlers for HTTP methods, re
 | `/compression/prune` | Owner role |
 | `/metrics` | Admin |
 | `/slo` | Admin |
+| `/admin/dashboard-layouts` | Workspace read; owner or admin write |
 | `/dashboard-cache` | Admin |
 | `/questions` | See handler |
 | `/questions/` | See handler |
