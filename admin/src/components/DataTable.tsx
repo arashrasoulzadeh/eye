@@ -1,5 +1,5 @@
 "use client";
-import { ControlInput, EmptyState, FilterBar } from "@/components/DesignSystem";
+import { ControlInput, EmptyState, FilterToolbar } from "@/components/DesignSystem";
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { translate, useLanguage } from "./LanguageContext";
 import { createPortal } from "react-dom";
@@ -134,7 +134,7 @@ export function DataTable<T>({
   return (
     <div>
       {showFilter && (
-        <FilterBar className="sticky top-0 z-10">
+        <FilterToolbar className="sticky top-0 z-10">
           <ControlInput
             ref={filterInput}
             value={filter}
@@ -163,7 +163,7 @@ export function DataTable<T>({
               (serverSide ? (totalRows ?? rows.length) : filtered.length).toLocaleString(language),
             )}
           </span>
-        </FilterBar>
+        </FilterToolbar>
       )}
       {loading && pageRows.length > 0 && (
         <div className="h-1 animate-pulse bg-accent" role="status" aria-label={t("Refreshing table")} />

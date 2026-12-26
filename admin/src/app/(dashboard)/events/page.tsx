@@ -5,11 +5,15 @@ import { useRequestGate } from "@/lib/request-gate";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { translate, useLanguage } from "@/components/LanguageContext";
-import { api, Event, Tenant, Session, ApiError } from "@/lib/api";
+import { api, Event, Tenant, ApiError } from "@/lib/api";
 
 import { DataTable, TableQuery } from "@/components/DataTable";
-import { Label } from "@/components/Input";
-import { Combobox, ComboOption } from "@/components/Combobox";
+import { FormField } from "@/components/FormField";
+import { FilterBar } from "@/components/FilterBar";
+import { EventNameSelect } from "@/components/EventNameSelect";
+import { RemoteSelect } from "@/components/RemoteSelect";
+import { SmartSelect } from "@/components/SmartSelect";
+import { updateFilterUrl } from "@/lib/filter-url";
 import { Button } from "@/components/Button";
 import { useToast } from "@/components/Toast";
 import { useTenant } from "@/components/TenantContext";
@@ -27,15 +31,12 @@ export default function EventsPage() {
 
 function LinkedEvents() {
   const query = useSearchParams();
-  const eventName = query.get("event_name") ?? "";
-  return <EventsExplorer key={eventName} initialEventName={eventName} query={query} />;
+  return <EventsExplorer query={query} />;
 }
 
 function EventsExplorer({
-  initialEventName,
   query,
 }: {
-  initialEventName: string;
   query: ReturnType<typeof useSearchParams>;
 }) {
   const { tenantId: globalTenant, loading: scopeLoading, setTenantId: setGlobalTenant } = useTenant();
@@ -55,23 +56,24 @@ function EventsExplorer({
   const timeRangeLabel = linkedRange ? dateFormat.formatRange(globalFrom, globalTo) : formatTimeRange(hours);
   const [events, setEvents] = useState<Event[]>([]);
   const [totalEvents, setTotalEvents] = useState(0);
-  const [eventName, setEventName] = useState(initialEventName);
-  const [searchDraft, setSearchDraft] = useState("");
-  const [textSearch, setTextSearch] = useState("");
+  const t = (value: string) => translate(value, language);
+  const eventName = query.get("event_name") ?? "";
+  const textSearch = query.get("search") ?? "";
+  const sessionId = query.get("session_id") ?? "";
+  const [searchDraft, setSearchDraft] = useState(textSearch);
+  useEffect(() => { setSearchDraft(textSearch); }, [textSearch]);
   const [searchError, setSearchError] = useState("");
   const requestId = useRequestGate();
   const tenantId = query.get("tenant_id") ?? globalTenant;
-  const [sessionId, setSessionId] = useState("");
   const [loading, setLoading] = useState(false);
   const [exploring, setExploring] = useState<Event | null>(null);
 
   const [tenants, setTenants] = useState<Tenant[]>([]);
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [eventNameOptions, setEventNameOptions] = useState<ComboOption[]>([]);
   const { push } = useToast();
-  useEffect(() => {
-    setSessionId("");
-  }, [tenantId]);
+  const loadSessions = useCallback(async (search: string) => {
+    const page = await api.sessions.list({ tenant_id: tenantId, filter: search, from_ts: globalFrom, to_ts: globalTo, limit: 50 });
+    return page.items.map(session => ({ value: session.ID, label: session.ID }));
+  }, [tenantId, globalFrom, globalTo]);
 
   useEffect(() => {
     function clearLinkedFilters(keys: string[]) {
@@ -178,110 +180,77 @@ function EventsExplorer({
 
   useEffect(() => {
     void load();
-    api.tenants
-      .list()
-      .then(setTenants)
-      .catch((e) => push("error", e instanceof ApiError ? e.message : "Failed to load tenants"));
-    if (scopeLoading || !globalTo) return;
-    api.sessions
-      .list({ tenant_id: tenantId, from_ts: globalFrom, to_ts: globalTo })
-      .then((page) => setSessions(page.items))
-      .catch((e) => push("error", e instanceof ApiError ? e.message : "Failed to load sessions"));
-    return () => {
-      requestId.invalidate();
-    };
-  }, [load, push, scopeLoading, tenantId, globalFrom, globalTo, requestId]);
+    return () => { requestId.invalidate(); };
+  }, [load, requestId]);
 
   useEffect(() => {
-    if (!scopeLoading && globalTo)
-      api
-        .eventOptions(tenantId, "", false, { from_ts: globalFrom, to_ts: globalTo })
-        .then((options) =>
-          setEventNameOptions(
-            (Array.isArray(options) ? options : []).map((option) => ({ value: option.value })),
-          ),
-        )
-        .catch((e) => push("error", e instanceof ApiError ? e.message : "Failed to load event names"));
-  }, [tenantId, push, globalFrom, globalTo, scopeLoading]);
+    let active = true;
+    api.tenants.list().then(rows => { if (active) setTenants(rows); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
 
-  const tenantOptions: ComboOption[] = tenants.map((t) => ({ value: t.ID, label: t.Name }));
-  const sessionOptions: ComboOption[] = sessions
-    .filter((s) => !tenantId || s.TenantID === tenantId)
-    .map((s) => ({ value: s.ID, label: `${s.EventCount} events` }));
-
+  function changeTenant(value: string) {
+    updateFilterUrl({ tenant_id: "", session_id: "" });
+    setGlobalTenant(value);
+  }
+  function applySearch() {
+    const next = searchDraft.trim();
+    if (next === textSearch) void load();
+    else updateFilterUrl({ search: next });
+  }
+  const filters = [
+    ...(eventName ? [{ key: "event", label: "Event name", value: eventName, onRemove: () => updateFilterUrl({ event_name: "" }) }] : []),
+    ...(sessionId ? [{ key: "session", label: "Session ID", value: sessionId, onRemove: () => updateFilterUrl({ session_id: "" }) }] : []),
+    ...(textSearch ? [{ key: "search", label: "Search", value: textSearch, onRemove: () => updateFilterUrl({ search: "" }) }] : []),
+  ];
   const columns = eventColumns(setExploring);
 
   return (
     <div>
       <PageHeader
-        title={<>Events</>}
-        description={<>Browse ingested events, filtered by name, tenant, or session.</>}
+        title={t("Events")}
+        description={t("Browse ingested events, filtered by name, tenant, or session.")}
       />
 
-      <Section title="Filters" className="mt-6">
-        <div className="flex flex-wrap items-end gap-3 p-5">
-          <div className="min-w-[160px] flex-1">
-            <Label>Event name</Label>
-            <Combobox
-              value={eventName}
-              onChange={setEventName}
-              options={eventNameOptions}
-              placeholder="click"
-            />
-          </div>
-          <div className="min-w-[160px] flex-1">
-            <Label>Tenant ID</Label>
-            <Combobox
-              value={tenantId}
-              onChange={setGlobalTenant}
-              options={tenantOptions}
-              placeholder="tenant id"
-            />
-          </div>
-          <div className="min-w-[160px] flex-1">
-            <Label>Session ID</Label>
-            <Combobox
-              value={sessionId}
-              onChange={setSessionId}
-              options={sessionOptions}
-              placeholder="session id"
-            />
-          </div>
-          <div className="min-w-[220px] flex-1">
-            <label htmlFor="event-text-search" className="block text-sm">
-              {translate("Search event content", language)}
-            </label>
-            <ControlInput
-              id="event-text-search"
-              value={searchDraft}
-              maxLength={256}
-              onChange={(event) => setSearchDraft(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") setTextSearch(searchDraft.trim());
-              }}
-              placeholder={translate("Name, payload or dimensions", language)}
-              className="w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-fg"
-            />
-            <p className="mt-1 text-xs text-fg-muted">
-              {translate("Literal text search requires a tenant and up to 31 days.", language)}
-            </p>
-          </div>
-          <span className="text-xs text-fg-muted">
-            {translate(linkedRange ? "Linked time range" : "Global range", language)}{" "}
-            <bdi className="font-medium text-fg">{timeRangeLabel}</bdi>
-          </span>
-          <Button
-            onClick={() => {
-              const next = searchDraft.trim();
-              if (next === textSearch) void load();
-              else setTextSearch(next);
-            }}
-            loading={loading}
-          >
-            Apply
-          </Button>
+      <FilterBar filters={filters} onClear={() => {
+        updateFilterUrl({ event_name: "", session_id: "", search: "" });
+        setSearchDraft("");
+      }} advanced={<>
+        <div className="min-w-52 flex-1">
+          <FormField label={t("Tenant ID")}>
+            <SmartSelect searchable value={tenantId} onChange={event => changeTenant(event.target.value)}>
+              <option value="">{t("All tenants")}</option>
+              {tenantId && !tenants.some(item => item.ID === tenantId) && <option value={tenantId}>{tenantId}</option>}
+              {tenants.map(item => <option key={item.ID} value={item.ID}>{item.Name}</option>)}
+            </SmartSelect>
+          </FormField>
         </div>
-      </Section>
+        <div className="min-w-52 flex-1">
+          <FormField label={t("Session ID")}>
+            <RemoteSelect value={sessionId} onChange={value => updateFilterUrl({ session_id: value })}
+              loadOptions={loadSessions} placeholder={t("Search sessions")} />
+          </FormField>
+        </div>
+        <div className="min-w-52 flex-1">
+          <FormField label={t("Search event content")} hint={t("Literal text search requires a tenant and up to 31 days.")}>
+            <ControlInput value={searchDraft} maxLength={256} placeholder={t("Name, payload or dimensions")}
+              onChange={event => setSearchDraft(event.target.value)}
+              onKeyDown={event => { if (event.key === "Enter") applySearch(); }} />
+          </FormField>
+        </div>
+        <Button onClick={applySearch} loading={loading}>{t("Apply")}</Button>
+      </>}>
+        <div className="min-w-52 flex-1">
+          <FormField label={t("Event name")}>
+            <EventNameSelect value={eventName} onChange={value => updateFilterUrl({ event_name: value })}
+              tenant={tenantId} from={globalFrom} to={globalTo} />
+          </FormField>
+        </div>
+        <span className="pb-2 text-xs text-fg-muted">
+          {t(linkedRange ? "Linked time range" : "Global range")} <bdi className="font-medium text-fg">{timeRangeLabel}</bdi>
+        </span>
+      </FilterBar>
       {invalidSearch && (
         <Notice tone="danger">
           {translate(
@@ -294,14 +263,14 @@ function EventsExplorer({
       {exploring && <EventExplorer event={exploring} onClose={() => setExploring(null)} />}
 
       {!invalidSearch && !searchError && (
-        <Section title={`Events (${totalEvents})`} className="mt-6">
+        <Section title={`${t("Events")} (${totalEvents.toLocaleString(language)})`} className="mt-6">
           <DataTable
             key={JSON.stringify([tenantId, sessionId, eventName, textSearch, globalFrom, globalTo])}
             showFilter={false}
             columns={columns}
             rows={events}
             rowKey={(e) => e.EventID}
-            emptyMessage="No events match these filters."
+            emptyMessage={t("No events match these filters.")}
             serverSide
             totalRows={totalEvents}
             loading={loading}

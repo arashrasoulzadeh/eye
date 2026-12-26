@@ -1,9 +1,36 @@
 "use client";
-import { IntelligenceTags } from "@/components/IntelligenceTags";
+
 import Link from "next/link";
-import { Event } from "@/lib/api";
-import { JsonView } from "@/components/JsonView";
+import { Dialog } from "./Dialog";
+import { IntelligenceTags } from "./IntelligenceTags";
+import { JsonView } from "./JsonView";
+import { translate, useLanguage } from "./LanguageContext";
+import type { Event } from "@/lib/api";
 
 export function EventExplorer({ event, onClose }: { event: Event; onClose: () => void }) {
-  return <div className="fixed inset-0 z-40 bg-black/25" onClick={onClose}><aside className="absolute right-0 top-0 h-full w-full max-w-md overflow-y-auto border-l border-border bg-surface p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}><div className="flex items-start justify-between gap-4"><div><p className="text-xs text-fg-muted">Event explorer</p><h2 className="mt-1 text-lg font-semibold text-fg">{event.EventName}</h2><IntelligenceTags tags={event.intelligence_tags} /></div><button type="button" onClick={onClose} className="text-fg-muted hover:text-fg">✕</button></div><div className="mt-5 grid grid-cols-2 gap-3 text-sm"><div><p className="text-xs text-fg-muted">Source</p><p className="mt-1 text-fg">{event.Source || "client"}</p></div><div><p className="text-xs text-fg-muted">Client time</p><p className="mt-1 text-fg">{new Date(event.ClientTS).toLocaleString()}</p></div></div><div className="mt-5 space-y-4 text-sm"><div><p className="mb-1 text-xs font-medium text-fg-muted">Payload</p><JsonView value={event.Payload}/></div><div><p className="mb-1 text-xs font-medium text-fg-muted">Dimensions</p><JsonView value={event.Dims}/></div></div><div className="mt-6 flex flex-wrap gap-2"><Link href={`/events/${encodeURIComponent(event.EventID)}`} className="rounded bg-accent px-3 py-2 text-xs text-accent-fg">Full event</Link><Link href={`/sessions/${encodeURIComponent(event.SessionID)}`} className="rounded border border-border px-3 py-2 text-xs text-fg">Session journey</Link><Link href={`/events?tenant_id=${encodeURIComponent(event.TenantID)}&event_name=${encodeURIComponent(event.EventName)}`} className="rounded border border-border px-3 py-2 text-xs text-fg">Explore event type</Link></div></aside></div>;
+  const { language } = useLanguage();
+  const t = (value: string) => translate(value, language);
+  const date = new Date(event.ClientTS);
+  return <Dialog title={event.EventName} onClose={onClose}>
+    <div className="space-y-4">
+      <IntelligenceTags tags={event.intelligence_tags} />
+      <dl className="grid gap-3 text-sm sm:grid-cols-2">
+        <div><dt className="text-xs text-fg-muted">{t("Source")}</dt><dd>{event.Source || t("Client")}</dd></div>
+        <div><dt className="text-xs text-fg-muted">{t("Client time")}</dt>
+          <dd>{Number.isFinite(date.getTime()) ? date.toLocaleString(language === "fa" ? "fa-IR" : "en") : "—"}</dd></div>
+      </dl>
+      {([["Payload", event.Payload], ["Dimensions", event.Dims]] as const).map(([label, value]) =>
+        <section key={label} className="space-y-1">
+          <h3 className="text-xs font-medium text-fg-muted">{t(label)}</h3><JsonView value={value} />
+        </section>)}
+      <div className="flex flex-wrap gap-2 text-sm">
+        <Link href={`/events/${encodeURIComponent(event.EventID)}`} onClick={onClose}
+          className="rounded bg-accent px-3 py-2 text-accent-fg">{t("Full event")}</Link>
+        {event.SessionID && <Link href={`/sessions/${encodeURIComponent(event.SessionID)}`} onClick={onClose}
+          className="rounded border border-border px-3 py-2">{t("Session journey")}</Link>}
+        <Link href={`/events?tenant_id=${encodeURIComponent(event.TenantID)}&event_name=${encodeURIComponent(event.EventName)}`}
+          onClick={onClose} className="rounded border border-border px-3 py-2">{t("Explore event type")}</Link>
+      </div>
+    </div>
+  </Dialog>;
 }

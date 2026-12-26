@@ -59,13 +59,13 @@ Review date 2026-12-26. Findings are based on the current route components and t
 
 ### Shared design and interaction
 
-- [ ] Consolidate filter bars around shared scope, searchable data selectors, active-filter chips, clear-all and URL-backed state where filters can be shared. Preserve free-text entry for genuinely new values.
+- [ ] Extend the shared filter bar and searchable selectors beyond Events and Live Stream. Events now supports URL-backed event, session and content filters, active chips and clear-all. Preserve free-text entry for genuinely new values.
 - [ ] Standardize editing dialogs and pending-state behavior. Shared confirmation dialogs now cover browser-prompt actions with focus return and Escape; add page-level destructive-action tests.
 - [ ] Extend shared loading, empty, missing-scope, stale-data and error/retry states. Keep an empty result distinct from a failed request.
 - [ ] Extend DataTable where needed for accessible sorting, server pagination, filtering, row actions and consistent density. Clear-filter and portal row details are implemented. Check each endpoint's actual capabilities.
 - [ ] Share metric formatting, comparisons, scope and unavailable states between dashboard widgets and other metric cards.
 - [ ] Share chart panel sizing, units, legends, tooltips, textual summaries and no-data states.
-- [ ] Compose reusable detail, payload, timeline and editor patterns from existing components where behavior matches.
+- [ ] Extend the shared event detail dialog and reusable payload, timeline and editor patterns to remaining compatible views.
 - [ ] Audit remaining hard-coded admin strings, dates, number formatting and RTL behavior, including dialogs and detail routes.
 - [ ] Verify all page-specific workflows and permission states against populated data, with keyboard, light/dark, Persian/English and narrow-screen checks.
 - [ ] Manually inspect contrast, chart legibility and detail layouts with populated data. Compare production bundle sizes against a recorded baseline.
@@ -129,6 +129,5 @@ Review date 2026-12-26. Findings are based on the current route components and t
 - [ ] `/admin-users` — Separate invitation from editing, show role implications and verify server pagination after changes or removal.
 - [ ] `/admin-teams` — Separate team creation, membership and rename flows. Use named confirmation dialogs for team/member removal and searchable user selection for membership.
 - [ ] `/audit-log` — Provide readable actor/action/target summaries with expandable evidence. Verify server sorting and pagination retain filters.
-- [ ] `/settings` — Associate labels with inputs, show changed/unsaved state, and validate ranges before saving. Keep the last-updated timestamp and successful save feedback visible.
 
 #
