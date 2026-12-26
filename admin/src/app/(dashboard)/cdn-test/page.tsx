@@ -86,13 +86,6 @@ export default function CdnTestPage() {
           </>
         }
       />
-      <details className="eye-page-guide">
-        <summary className="cursor-pointer font-medium text-fg">How to use this page</summary>
-        <p className="mt-2 text-fg-muted">
-          Use a disposable tenant, rotate its key, verify the endpoint and CDN script URL, then open the
-          standalone test page. Key rotation immediately invalidates the previous key.
-        </p>
-      </details>
       {error && (
         <p className="mt-4 rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}</p>
       )}

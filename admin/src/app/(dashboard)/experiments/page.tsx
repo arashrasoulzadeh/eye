@@ -195,13 +195,6 @@ export default function ExperimentsPage() {
           </Button>
         </div>
       </div>
-      <details className="eye-page-guide">
-        <summary className="cursor-pointer font-medium text-fg">How to use this page</summary>
-        <p className="mt-2 text-fg-muted">
-          Create an experiment, define variants and traffic, then assign a session to receive its sticky
-          variant.
-        </p>
-      </details>
       {error && (
         <p className="mt-4 rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}</p>
       )}

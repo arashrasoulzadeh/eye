@@ -2,73 +2,60 @@
 import { PageHeader, Section } from "@/components/DesignSystem";
 
 import { useEffect, useState } from "react";
-import { api, Tenant } from "@/lib/api";
+import { api } from "@/lib/api";
 
 import { Button } from "@/components/Button";
 import { Combobox } from "@/components/Combobox";
 import { useTenant } from "@/components/TenantContext";
+import { translate, useLanguage } from "@/components/LanguageContext";
 import { useTimeRange } from "@/components/TimeRangeContext";
 type Row = { cohort_period: string; cohort_size: number; active_by_n: number[]; retained_pct: number[] };
 export default function RetentionPage() {
-  const { tenantId: globalTenant, setTenantId: setGlobalTenant, loading: scopeLoading } = useTenant();
+  const { tenantId: tenant, tenants, setTenantId: setGlobalTenant, loading: scopeLoading } = useTenant();
   const { from: globalFrom, to: globalTo } = useTimeRange();
-  const [tenants, setTenants] = useState<Tenant[]>([]),
-    [tenant, setTenant] = useState(""),
-    [granularity, setGranularity] = useState<"daily" | "weekly">("daily"),
-    [rows, setRows] = useState<Row[]>([]),
-    [loading, setLoading] = useState(false),
-    [error, setError] = useState("");
-  useEffect(() => {
-    api.tenants
-      .list()
-      .then((items) => {
-        setTenants(items);
-      })
-      .catch((e) => setError(e.message));
-  }, []);
-  useEffect(() => {
-    setTenant(globalTenant);
-  }, [globalTenant]);
+  const { language } = useLanguage();
+  const t = (value: string) => translate(value, language);
+  const [granularity, setGranularity] = useState<"daily" | "weekly">("daily");
+  const [snapshot, setSnapshot] = useState<{ key: string; rows: Row[] }>();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
+  const key = JSON.stringify([tenant, granularity, globalFrom, globalTo]);
+  const rows = snapshot?.key === key ? snapshot.rows : [];
   useEffect(() => {
     if (scopeLoading || !globalFrom || !globalTo) return;
+    let active = true;
     setLoading(true);
-    api.analytics
-      .retention(tenant, granularity, { from_ts: globalFrom, to_ts: globalTo })
-      .then(setRows)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [tenant, granularity, globalFrom, globalTo, scopeLoading]);
-  const refresh = () => {
-    if (scopeLoading || !globalFrom || !globalTo) return;
-    setLoading(true);
-    api.analytics
-      .retention(tenant, granularity, { from_ts: globalFrom, to_ts: globalTo })
-      .then(setRows)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  };
+    setError("");
+    api.analytics.retention(tenant, granularity, { from_ts: globalFrom, to_ts: globalTo })
+      .then(rows => { if (active) setSnapshot({ key, rows }); })
+      .catch(e => { if (active) setError(e instanceof Error ? e.message : "Could not load retention data."); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [tenant, granularity, globalFrom, globalTo, scopeLoading, key, revision]);
+  const refresh = () => setRevision(value => value + 1);
   return (
     <div>
       <PageHeader
-        title={<>Retention Analysis</>}
-        description={<>Compare how cohorts return in later daily or weekly periods.</>}
+        title={t("Retention Analysis")}
+        description={t("Compare how cohorts return in later daily or weekly periods.")}
       />
-      <Section title="Retention controls" className="mt-6">
+      <Section title={t("Retention controls")} className="mt-6">
         <div className="flex flex-wrap gap-3 p-5">
           <Combobox
             value={tenant}
             onChange={setGlobalTenant}
             options={tenants.map((item) => ({ value: item.ID, label: item.Name }))}
-            placeholder="Select tenant"
+            placeholder={t("Select tenant")}
           />
           <Combobox selectionOnly
             value={granularity}
             onChange={(value) => setGranularity(value as "daily" | "weekly")}
             options={[
-              { value: "daily", label: "Daily cohorts" },
-              { value: "weekly", label: "Weekly cohorts" },
+              { value: "daily", label: t("Daily cohorts") },
+              { value: "weekly", label: t("Weekly cohorts") },
             ]}
-            placeholder="Granularity"
+            placeholder={t("Granularity")}
           />
           <Button variant="secondary" onClick={refresh} loading={loading}>
             Refresh
@@ -78,16 +65,16 @@ export default function RetentionPage() {
       {error && (
         <p className="mt-4 rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}</p>
       )}
-      <Section title="Retention matrix" className="mt-6">
+      <Section title={t("Retention matrix")} className="mt-6">
         <div className="overflow-x-auto">
           {loading && !rows.length ? (
-            <p className="p-5 text-sm text-fg-muted">Loading retention data…</p>
+            <p className="p-5 text-sm text-fg-muted">{t("Loading retention data…")}</p>
           ) : (
-            <table className="w-full text-left text-sm">
+            <table className="w-full text-start text-sm" aria-label={t("Retention matrix")}>
               <thead>
                 <tr className="border-b border-border text-xs uppercase text-fg-muted">
-                  <th className="px-5 py-3">Cohort</th>
-                  <th className="px-5 py-3">Size</th>
+                  <th className="px-5 py-3">{t("Cohort")}</th>
+                  <th className="px-5 py-3">{t("Size")}</th>
                   {rows[0]?.retained_pct.map((_, index) => (
                     <th key={index} className="px-5 py-3">
                       {index === 0 ? "Initial" : `+${index}`}
@@ -115,7 +102,7 @@ export default function RetentionPage() {
             </table>
           )}
           {!loading && !rows.length && (
-            <p className="p-5 text-sm text-fg-muted">No retention data for this tenant.</p>
+            <p className="p-5 text-sm text-fg-muted">{t("No retention data for this tenant.")}</p>
           )}
         </div>
       </Section>

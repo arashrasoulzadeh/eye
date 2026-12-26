@@ -111,13 +111,6 @@ export default function SchemasPage() {
         title={<>Schemas</>}
         description={<>Register and version event payload schemas per tenant.</>}
       />
-      <details className="eye-page-guide">
-        <summary className="cursor-pointer font-medium text-fg">Schema help</summary>
-        <p className="mt-2 text-fg-muted">
-          Schemas are immutable versions. Registering the same name creates a new version; existing event
-          history is not rewritten.
-        </p>
-      </details>
 
       <Section title="Register schema" className="mt-6">
         <div className="space-y-3 p-5">

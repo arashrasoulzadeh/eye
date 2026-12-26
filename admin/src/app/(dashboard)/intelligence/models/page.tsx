@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
 
 export default function LegacyIntelligencePage() {
-  redirect("/intelligence");
+  redirect("/intelligence?tab=models");
 }

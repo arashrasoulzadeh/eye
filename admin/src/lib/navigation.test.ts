@@ -9,7 +9,7 @@ function pages(directory: string, prefix = ""): string[] {
       if (entry.name.startsWith("[")) return [];
       return pages(join(directory, entry.name), prefix + "/" + entry.name);
     }
-    return entry.name === "page.tsx" && !readFileSync(join(directory, entry.name), "utf8").includes('redirect("/intelligence")') ? [prefix] : [];
+    return entry.name === "page.tsx" && !/\bredirect\(["']\/intelligence(?:[?"'])/.test(readFileSync(join(directory, entry.name), "utf8")) ? [prefix] : [];
   });
 }
 

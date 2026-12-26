@@ -122,14 +122,6 @@ export default function ReplayPage() {
           </>
         }
       />
-      <details className="eye-page-guide">
-        <summary className="cursor-pointer font-medium text-fg">{t("How to use replay")}</summary>
-        <p className="mt-2 text-fg-muted">
-          {t(
-            "Choose a tenant and time range of at most 500 retained events and 16 MiB. A new operation is additive. Retry an uncertain operation with the same ID while its receipt or raw event remains retained.",
-          )}
-        </p>
-      </details>
       <Section title={t("Replay range")} className="mt-6">
         <div className="flex flex-wrap items-end gap-3 p-5">
           <label className="text-sm text-fg-muted">

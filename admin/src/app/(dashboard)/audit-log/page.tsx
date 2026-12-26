@@ -77,12 +77,6 @@ export default function AuditLogPage() {
           <>Review administrative actions newest first. Filtering, sorting, and pagination are API-backed.</>
         }
       />
-      <details className="eye-page-guide">
-        <summary className="cursor-pointer font-medium text-fg">Audit log help</summary>
-        <p className="mt-2 text-fg-muted">
-          Search by action, resource, actor, or request body. Inspect a row for the complete stored record.
-        </p>
-      </details>
       {error && (
         <p className="mt-4 rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}</p>
       )}

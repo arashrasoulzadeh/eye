@@ -58,8 +58,8 @@ export function CustomDashboardWidget({
   config,
   editing,
   tenant,
-  from,
-  to,
+  from: dashboardFrom,
+  to: dashboardTo,
   refresh,
   onChange,
 }: {
@@ -71,6 +71,8 @@ export function CustomDashboardWidget({
   refresh: number;
   onChange: (patch: Partial<CustomWidgetConfig>) => void;
 }) {
+  const from = config.timeRange?.from ?? dashboardFrom;
+  const to = config.timeRange?.to ?? dashboardTo;
   const { language } = useLanguage();
   const t = (value: string) => translate(value, language);
   const [result, setResult] = useState<Result>();
@@ -234,6 +236,15 @@ export function CustomDashboardWidget({
               </label>
             )}
           </>
+        )}
+        {preview && preview.rows.length > 0 && (
+          <div className="max-h-48 overflow-auto rounded border border-border">
+            <table className="w-full text-start text-xs"><thead><tr>{preview.columns.map((column, i) =>
+              <th key={i} className="px-2 py-1 text-start">{column}</th>)}</tr></thead>
+              <tbody>{preview.rows.slice(0, 10).map((row, i) => <tr key={i} className="border-t border-border">
+                {row.map((cell, j) => <td key={j} className="px-2 py-1"><bdi>{String(cell ?? "—")}</bdi></td>)}
+              </tr>)}</tbody></table>
+          </div>
         )}
         {preview && (
           <p className="text-xs text-fg-muted">

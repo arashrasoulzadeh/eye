@@ -1,4 +1,4 @@
-import type { DashboardLayout, DashboardWidget, WidgetType } from "@/lib/api";
+import type { CustomWidgetConfig, DashboardLayout, DashboardWidget, WidgetType } from "@/lib/api";
 
 export const WIDGETS: Record<
   WidgetType,
@@ -59,7 +59,7 @@ export function moveWidget(widgets: DashboardWidget[], index: number, offset: nu
   return next;
 }
 
-export function defaultCustomConfig() {
+export function defaultCustomConfig(): CustomWidgetConfig {
   return {
     visualization: "bar" as const,
     sql: "SELECT type, COUNT(*) AS total FROM events GROUP BY type ORDER BY total DESC LIMIT 20",
@@ -81,4 +81,19 @@ export function moveWidgetTo(widgets: DashboardWidget[], source: string, target:
 
 export function widgetColumns(widget: DashboardWidget) {
   return widget.columns ?? (widget.size === "full" ? 12 : widget.size === "wide" ? 6 : 3);
+}
+
+// Queries use the same scoped, read-only event relation as Query Explorer.
+export function widgetQueryConfig(type: WidgetType) {
+  const config = defaultCustomConfig();
+  const metrics: Partial<Record<WidgetType, string>> = {
+    events: "SELECT COUNT(*) AS total FROM events",
+    sessions: "SELECT COUNT(DISTINCT session_id) AS total FROM events",
+    users: "SELECT COUNT(DISTINCT user_id) AS total FROM events",
+  };
+  if (metrics[type]) return { ...config, visualization: "metric" as const, sql: metrics[type]!, y: 0 };
+  if (type === "tenants") return { ...config, visualization: "bar" as const,
+    sql: "SELECT tenant_id, COUNT(*) AS total FROM events GROUP BY tenant_id ORDER BY total DESC LIMIT 20" };
+  if (type === "top_events") return config;
+  return config;
 }

@@ -1,4 +1,4 @@
-import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import Dashboard from "@/app/(dashboard)/dashboard/page";
 import { api } from "@/lib/api";
@@ -43,21 +43,25 @@ it("creates a dashboard and edits its widgets without losing the overview", asyn
   fireEvent.click(screen.getByRole("button", { name: "Edit dashboard" }));
   fireEvent.click(screen.getByRole("button", { name: "Add widget" }));
   fireEvent.click(screen.getByRole("button", { name: "Events" }));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Add widget" }));
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
   await waitFor(() =>
     expect(vi.mocked(api.dashboardLayouts.save).mock.calls.at(-1)?.[0].dashboards).toHaveLength(2),
   );
-  expect(await screen.findByText("125")).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Edit dashboard" })).toBeEnabled());
+  expect(screen.getByRole("heading", { name: "Events" })).toBeInTheDocument();
 });
 
 it("reorders and renames widgets in a draft and discards cancelled edits", async () => {
   render(<Dashboard />);
   await screen.findByText("125");
   fireEvent.click(screen.getByRole("button", { name: "Edit dashboard" }));
-  const title = screen.getAllByLabelText("Widget title")[0];
+  fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[0]);
+  const title = screen.getByLabelText("Widget title");
   fireEvent.change(title, { target: { value: "Ingest volume" } });
-  fireEvent.click(screen.getAllByRole("button", { name: "Move down" })[0]);
-  expect(screen.getAllByLabelText("Widget title")[1]).toHaveValue("Ingest volume");
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  fireEvent.keyDown(screen.getAllByRole("button", { name: "Drag widget" })[0], { key: "ArrowDown" });
+  expect(screen.getByRole("heading", { name: "Ingest volume" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("heading", { name: "Ingest volume" })).not.toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Events" })).toBeInTheDocument();

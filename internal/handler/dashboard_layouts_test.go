@@ -16,3 +16,26 @@ func TestCustomDashboardWidgetValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestDashboardGridValidation(t *testing.T) {
+	doc := dashboardDocument{Dashboards: []dashboardLayout{{ID: "board", Name: "Board", Widgets: []dashboardWidget{{ID: "a", Type: "events", Size: "small", Columns: 4, GridX: 8, GridY: 0, Rows: 2}}}}}
+	if !validDashboardDocument(doc) {
+		t.Fatal("valid grid position rejected")
+	}
+	doc.Dashboards[0].Widgets[0].GridX = 9
+	if validDashboardDocument(doc) {
+		t.Fatal("out-of-grid widget accepted")
+	}
+}
+
+func TestDashboardWidgetFixedTimeRange(t *testing.T) {
+	config := &dashboardWidgetConfig{Visualization: "metric", SQL: "SELECT COUNT(*) FROM events", TimeRange: &dashboardTimeRange{From: 100, To: 200}}
+	doc := dashboardDocument{Dashboards: []dashboardLayout{{ID: "board", Name: "Board", Widgets: []dashboardWidget{{ID: "a", Type: "custom", Size: "small", Config: config}}}}}
+	if !validDashboardDocument(doc) {
+		t.Fatal("valid fixed time range rejected")
+	}
+	config.TimeRange.To = 99
+	if validDashboardDocument(doc) {
+		t.Fatal("reversed fixed time range accepted")
+	}
+}

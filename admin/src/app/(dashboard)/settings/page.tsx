@@ -65,13 +65,6 @@ export default function SettingsPage() {
           </>
         }
       />
-      <details className="eye-page-guide">
-        <summary className="cursor-pointer font-medium text-fg">Settings help</summary>
-        <p className="mt-2 text-fg-muted">
-          Changes are persisted by the API and picked up by the retention worker and ingest limiter without
-          restarting the server.
-        </p>
-      </details>
 
       <Section title="Retention &amp; rate limit" className="mt-6">
         <div className="flex flex-wrap items-end gap-4 p-5">

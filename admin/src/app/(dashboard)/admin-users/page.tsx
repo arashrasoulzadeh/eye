@@ -144,13 +144,6 @@ export default function AdminUsersPage() {
           Refresh
         </Button>
       </div>
-      <details className="eye-page-guide">
-        <summary className="cursor-pointer font-medium text-fg">Admin user help</summary>
-        <p className="mt-2 text-fg-muted">
-          This directory stores authorization state. Authentication is handled by the configured admin key or
-          OIDC gateway; no passwords or tokens are stored here.
-        </p>
-      </details>
       {invitationToken && (
         <p className="mt-4 break-all rounded border border-accent/30 bg-accent/5 p-3 text-sm text-fg">
           Invitation token (copy and send securely; shown once): <code>{invitationToken}</code>

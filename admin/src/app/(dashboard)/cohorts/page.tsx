@@ -206,13 +206,6 @@ export default function CohortsPage() {
           </>
         }
       />
-      <details className="eye-page-guide">
-        <summary className="cursor-pointer font-medium text-fg">Cohort help</summary>
-        <p className="mt-2 text-fg-muted">
-          Creating a cohort stores its rule. Use Materialize to recompute matching sessions; membership is a
-          snapshot, not a live subscription.
-        </p>
-      </details>
 
       <Section title="New cohort" className="mt-6">
         <div className="flex flex-wrap items-end gap-3 p-5">

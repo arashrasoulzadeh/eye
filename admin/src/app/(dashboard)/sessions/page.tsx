@@ -128,13 +128,6 @@ export default function SessionsPage() {
           </>
         }
       />
-      <details className="eye-page-guide">
-        <summary className="cursor-pointer font-medium text-fg">Session data help</summary>
-        <p className="mt-2 text-fg-muted">
-          The list is intentionally bounded to the latest 100 sessions. Select a session ID to inspect its
-          tenant, device metadata, aggregated journey, and live events.
-        </p>
-      </details>
 
       <Section title="All sessions" className="mt-6">
         <DataTable

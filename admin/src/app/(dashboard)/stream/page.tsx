@@ -1,351 +1,96 @@
 "use client";
-import { Section, PageTitle } from "@/components/DesignSystem";
 
+import { useEffect, useMemo, useRef, useState } from "react";
+import { PageHeader, Notice } from "@/components/DesignSystem";
 import { Button } from "@/components/Button";
-
-import { IntelligenceTags } from "@/components/IntelligenceTags";
-import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
-import { api, Event, Tenant } from "@/lib/api";
-
 import { Combobox } from "@/components/Combobox";
-import { Badge } from "@/components/Badge";
-import { JsonView } from "@/components/JsonView";
-import { EntityLink } from "@/components/EntityLink";
+import { DataTable } from "@/components/DataTable";
+import { EventExplorer } from "@/components/EventExplorer";
+import { eventColumns } from "@/components/EventColumns";
 import { useTenant } from "@/components/TenantContext";
-import { formatTimeRange, useTimeRange } from "@/components/TimeRangeContext";
+import { useTimeRange } from "@/components/TimeRangeContext";
+import { translate, useLanguage } from "@/components/LanguageContext";
+import { api, type Event, type EventOption } from "@/lib/api";
 
 export default function StreamPage() {
-  const { tenantId: globalTenant } = useTenant();
-  const { from: globalFrom, to: globalTo, hours } = useTimeRange();
-  const timeRangeLabel = formatTimeRange(hours);
-  void timeRangeLabel;
-  const [events, setEvents] = useState<Event[]>([]),
-    [tenants, setTenants] = useState<Tenant[]>([]);
-  const [tenantSearch, setTenantSearch] = useState(""),
-    [eventSearch, setEventSearch] = useState("");
-  const [tenantIds, setTenantIds] = useState<string[]>([]),
-    [eventNames, setEventNames] = useState<string[]>([]);
-  const [style, setStyle] = useState("cards"),
-    [running, setRunning] = useState(true),
-    [compact, setCompact] = useState(true),
-    [loading, setLoading] = useState(true),
-    [error, setError] = useState("");
+  const { tenantId, loading: scopeLoading } = useTenant();
+  const { from, to } = useTimeRange();
+  const { language } = useLanguage();
+  const t = (value: string) => translate(value, language);
+  const [eventName, setEventName] = useState("");
+  const [search, setSearch] = useState("");
+  const [options, setOptions] = useState<EventOption[]>([]);
+  const [events, setEvents] = useState<Event[]>([]);
+  const [selected, setSelected] = useState<Event | null>(null);
+  const [running, setRunning] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
+  const [updated, setUpdated] = useState(0);
+  const lastScope = useRef("");
+  const columns = useMemo(() => eventColumns(setSelected, true), []);
 
   useEffect(() => {
-    api.tenants
-      .list()
-      .then(setTenants)
-      .catch((e) => setError(e.message));
-  }, []);
+    if (scopeLoading || !to) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      api.eventOptions(tenantId, search, false, { from_ts: from, to_ts: to })
+        .then((rows) => { if (active) setOptions(rows); })
+        .catch(() => { if (active) setOptions([]); });
+    }, 250);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [tenantId, search, from, to, scopeLoading]);
+
   useEffect(() => {
-    if (globalTenant && !tenantIds.includes(globalTenant)) setTenantIds([globalTenant]);
-  }, [globalTenant, tenantIds]);
-  useEffect(() => {
-    if (!running || !globalTo) return;
-    let cancelled = false;
-    const load = () => {
-      const toTS = Date.now();
-      const fromTS = toTS - (globalTo - globalFrom);
+    const scope = JSON.stringify([tenantId, eventName, from, to]);
+    if (lastScope.current !== scope) {
+      lastScope.current = scope;
+      setEvents([]);
+      setUpdated(0);
+      setError(false);
+    }
+    if (!running || scopeLoading || !to) { setLoading(false); return; }
+    let active = true;
+    let timer: number | undefined;
+    async function poll() {
       setLoading(true);
-      const tenantFilter = globalTenant ? [globalTenant] : tenantIds.length ? tenantIds : [undefined];
-      const eventFilter = eventNames.length ? eventNames : [undefined];
-      const requests = tenantFilter.flatMap((tenant_id) =>
-        eventFilter.map((event_name) =>
-          api.events.list({
-            sort: "desc",
-            limit: 100,
-            offset: 0,
-            from_ts: fromTS,
-            to_ts: toTS,
-            tenant_id,
-            event_name,
-          }),
-        ),
-      );
-      Promise.all(requests)
-        .then((batches) => {
-          if (cancelled) return;
-          const unique = new Map<string, Event>();
-          batches
-            .flat()
-            .forEach((event) =>
-              unique.set(
-                event.EventID || `${event.TenantID}:${event.SessionID}:${event.ClientTS}:${event.EventName}`,
-                event,
-              ),
-            );
-          setEvents([...unique.values()].sort((a, b) => b.ClientTS - a.ClientTS).slice(0, 100));
-          setError("");
-        })
-        .catch((e) => {
-          if (!cancelled) setError(e.message);
-        })
-        .finally(() => {
-          if (!cancelled) setLoading(false);
+      const end = Date.now();
+      try {
+        const rows = await api.events.list({
+          tenant_id: tenantId || undefined, event_name: eventName || undefined,
+          from_ts: end - (to - from), to_ts: end, sort: "desc", limit: 100, offset: 0,
         });
-    };
-    load();
-    const timer = window.setInterval(load, 2000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [running, tenantIds, eventNames, globalFrom, globalTo, globalTenant]);
-
-  const visible = useMemo(() => events, [events]);
-  const tenantOptions = tenants.map((tenant) => ({ value: tenant.ID, label: tenant.Name }));
-  const eventOptions = [...new Set(events.map((event) => event.EventName))]
-    .sort()
-    .map((value) => ({ value }));
-  const add = (list: string[], value: string, set: (value: string[]) => void) => {
-    if (value && !list.includes(value)) set([...list, value]);
-  };
-  const keyFor = (event: Event, index: number) =>
-    event.EventID || `${event.TenantID}-${event.SessionID}-${event.ClientTS}-${index}`;
-  const copy = (event: Event) => void navigator.clipboard?.writeText(JSON.stringify(event, null, 2));
+        if (active) { setEvents(rows); setUpdated(Date.now()); setError(false); }
+      } catch {
+        if (active) setError(true);
+      } finally {
+        if (active) {
+          setLoading(false);
+          timer = window.setTimeout(poll, 2000);
+        }
+      }
+    }
+    void poll();
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [running, tenantId, eventName, from, to, scopeLoading]);
 
   return (
-    <div>
-      <div className="flex items-center justify-between">
-        <div>
-          <PageTitle>Live Stream</PageTitle>
-          <p className="mt-1 text-xs text-fg-muted">Live events · 2s refresh</p>
-        </div>
-        <Button
-          variant="primary"
-          className="rounded bg-accent px-2.5 py-1.5 text-xs text-accent-fg"
-          onClick={() => setRunning(!running)}
-        >
-          {running ? "Pause" : "Resume"}
-        </Button>
+    <div className="space-y-4">
+      <PageHeader title={t("Live Stream")} description={t("Recent events in the selected scope.")}
+        actions={<Button variant="secondary" onClick={() => setRunning((value) => !value)}>{t(running ? "Pause" : "Resume")}</Button>} />
+      <div className="eye-filter-bar">
+        <Combobox selectionOnly value={eventName} onChange={(value) => { setEventName(value); setSearch(""); }}
+          options={options.map((option) => ({ value: option.value }))} onSearch={setSearch}
+          placeholder={t("All events")} ariaLabel={t("Event name")} />
+        {eventName && <Button variant="ghost" onClick={() => { setEventName(""); setSearch(""); }}>{t("Clear filter")}</Button>}
+        <span role="status" className="text-xs text-fg-muted">
+          {t(running ? error ? "Reconnecting" : "Live" : "Paused")}{updated ? ` · ${new Date(updated).toLocaleTimeString(language)}` : ""}
+        </span>
       </div>
-      <details className="eye-page-guide">
-        <summary className="cursor-pointer font-medium text-fg">Live stream help</summary>
-        <p className="mt-2 text-fg-muted">
-          The stream polls the API every two seconds while running. Filters apply to the loaded window.
-        </p>
-      </details>
-      {error && (
-        <p className="mt-4 rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}</p>
-      )}
-      <Section title="Filters" className="mt-4">
-        <div className="grid gap-2 p-3 md:grid-cols-2 lg:grid-cols-4">
-          <Combobox
-            value={tenantSearch}
-            onChange={(value) => {
-              add(tenantIds, value, setTenantIds);
-              setTenantSearch("");
-            }}
-            options={tenantOptions}
-            placeholder="Tenant"
-          />
-          <Combobox
-            value={eventSearch}
-            onChange={(value) => {
-              add(eventNames, value, setEventNames);
-              setEventSearch("");
-            }}
-            options={eventOptions}
-            placeholder="Event"
-          />
-          <span className="text-xs text-fg-muted">
-            Global: <span className="font-medium text-fg">{timeRangeLabel}</span>
-          </span>
-          <Combobox selectionOnly
-            value={style}
-            onChange={setStyle}
-            options={[
-              { value: "cards", label: "Cards" },
-              { value: "table", label: "Table" },
-              { value: "json", label: "JSON" },
-            ]}
-            placeholder="View"
-          />
-          <button
-            type="button"
-            onClick={() => setCompact(!compact)}
-            className="rounded border border-border px-2 py-1.5 text-xs"
-          >
-            {compact ? "Expand" : "Compact"}
-          </button>
-        </div>
-        <div className="flex flex-wrap gap-1 px-3 pb-3">
-          {tenantIds.map((id) => (
-            <button
-              key={id}
-              onClick={() => setTenantIds(tenantIds.filter((value) => value !== id))}
-              className="rounded-full bg-accent/10 px-2 py-0.5 text-[11px] text-accent"
-            >
-              Tenant: {tenants.find((tenant) => tenant.ID === id)?.Name || id} ×
-            </button>
-          ))}
-          {eventNames.map((name) => (
-            <button
-              key={name}
-              onClick={() => setEventNames(eventNames.filter((value) => value !== name))}
-              className="rounded-full bg-accent/10 px-2 py-0.5 text-[11px] text-accent"
-            >
-              Event: {name} ×
-            </button>
-          ))}
-        </div>
-      </Section>
-      <Section title={`Events (${visible.length})`} className="mt-6">
-        {loading && !visible.length ? (
-          <p className="p-5 text-sm text-fg-muted">Loading live events…</p>
-        ) : !visible.length ? (
-          <p className="p-5 text-sm text-fg-muted">No events match the current filters.</p>
-        ) : style === "table" ? (
-          <EventTable events={visible} tenants={tenants} copy={copy} keyFor={keyFor} />
-        ) : (
-          <div className="max-h-[65vh] space-y-2 overflow-auto p-3">
-            {visible.map((event, index) => (
-              <EventCard
-                key={keyFor(event, index)}
-                event={event}
-                tenants={tenants}
-                compact={compact}
-                json={style === "json"}
-                copy={() => copy(event)}
-              />
-            ))}
-          </div>
-        )}
-      </Section>
-    </div>
-  );
-}
-
-function EventTable({
-  events,
-  tenants,
-  copy,
-  keyFor,
-}: {
-  events: Event[];
-  tenants: Tenant[];
-  copy: (event: Event) => void;
-  keyFor: (event: Event, index: number) => string;
-}) {
-  return (
-    <div className="max-h-[65vh] overflow-auto">
-      <table className="w-full text-left text-sm">
-        <thead>
-          <tr className="border-b border-border text-fg-muted">
-            <th className="px-5 py-3">Event</th>
-            <th className="px-5 py-3">Tenant</th>
-            <th className="px-5 py-3">Time</th>
-            <th className="px-5 py-3 text-right">Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {events.map((event, index) => (
-            <tr key={keyFor(event, index)} className="border-b border-border">
-              <td className="px-5 py-3">
-                {event.EventID ? (
-                  <Link
-                    href={`/events/${encodeURIComponent(event.EventID)}`}
-                    className="font-medium text-accent hover:underline"
-                  >
-                    {event.EventName}
-                  </Link>
-                ) : (
-                  event.EventName
-                )}
-                <IntelligenceTags tags={event.intelligence_tags} compact />
-              </td>
-              <td className="px-5 py-3">
-                <EntityLink
-                  kind="tenant"
-                  id={event.TenantID}
-                  label={tenants.find((tenant) => tenant.ID === event.TenantID)?.Name || event.TenantID}
-                />
-              </td>
-              <td className="px-5 py-3">{new Date(event.ClientTS).toLocaleString()}</td>
-              <td className="px-5 py-3 text-right">
-                <button className="text-xs text-accent" onClick={() => copy(event)}>
-                  Copy
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-function EventCard({
-  event,
-  tenants,
-  compact,
-  json,
-  copy,
-}: {
-  event: Event;
-  tenants: Tenant[];
-  compact: boolean;
-  json: boolean;
-  copy: () => void;
-}) {
-  return (
-    <div className="rounded border border-border px-2.5 py-1.5">
-      {event.EventID ? (
-        <Link
-          href={`/events/${encodeURIComponent(event.EventID)}`}
-          className="font-medium text-xs text-accent hover:underline"
-        >
-          {event.EventName}
-        </Link>
-      ) : (
-        <span className="font-medium text-xs">{event.EventName}</span>
-      )}
-      <button className="ml-2 text-[11px] text-accent" onClick={copy}>
-        Copy
-      </button>
-      <IntelligenceTags tags={event.intelligence_tags} compact />
-      {json ? (
-        <pre className="mt-1 max-h-32 overflow-auto rounded bg-surface-2 p-2 text-[11px]">
-          {JSON.stringify(event, null, 2)}
-        </pre>
-      ) : (
-        <>
-          <div className="mt-0.5 flex items-center justify-between">
-            <Badge tone="accent">{new Date(event.ClientTS).toLocaleString()}</Badge>
-          </div>
-          <p className="mt-1 text-[11px] text-fg-muted">
-            Tenant{" "}
-            <EntityLink
-              kind="tenant"
-              id={event.TenantID}
-              label={tenants.find((tenant) => tenant.ID === event.TenantID)?.Name || event.TenantID}
-            />{" "}
-            · Session <EntityLink kind="session" id={event.SessionID} />
-          </p>
-          <div className="mt-1 grid gap-1 md:grid-cols-2">
-            <div>
-              <p className="text-[10px] font-medium text-fg-muted">Payload</p>
-              {compact ? (
-                <JsonView value={event.Payload} />
-              ) : (
-                <pre className="mt-1 max-h-32 overflow-auto rounded bg-surface-2 p-2 text-[11px]">
-                  {event.Payload || "{}"}
-                </pre>
-              )}
-            </div>
-            <div>
-              <p className="text-[10px] font-medium text-fg-muted">Dimensions</p>
-              {compact ? (
-                <JsonView value={event.Dims} />
-              ) : (
-                <pre className="mt-1 max-h-32 overflow-auto rounded bg-surface-2 p-2 text-[11px]">
-                  {event.Dims || "{}"}
-                </pre>
-              )}
-            </div>
-          </div>
-        </>
-      )}
+      {error && running && <Notice tone="danger">{t("Could not load live events. Retrying while live.")}</Notice>}
+      <DataTable columns={columns} rows={events} rowKey={(event) => event.EventID}
+        showFilter={false} showActions={false} loading={loading && !events.length}
+        emptyMessage={t("No events match the current filters.")} pageSize={25} />
+      {selected && <EventExplorer event={selected} onClose={() => setSelected(null)} />}
     </div>
   );
 }

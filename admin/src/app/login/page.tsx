@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/Button";
 import { Input } from "@/components/Input";
+import { HelpIcon } from "@/components/HelpIcon";
 import { Card } from "@/components/Card";
 import { LanguageProvider, LanguageSwitcher, translate, useLanguage } from "@/components/LanguageContext";
 
@@ -60,7 +61,10 @@ function LoginForm() {
             </span>
             <PageTitle>eye</PageTitle>
           </div>
-          <LanguageSwitcher />
+          <div className="flex items-center gap-2">
+            <LanguageSwitcher />
+            <HelpIcon title={t("Sign in")}>{t(process.env.NEXT_PUBLIC_OIDC_ENABLED === "true" ? "Enter your admin API key or use your configured single sign-on provider." : "Enter your admin API key to access the workspace.")}</HelpIcon>
+          </div>
         </header>
         <form onSubmit={submit} className="space-y-4">
           <div>

@@ -265,13 +265,6 @@ export default function AlertsPage() {
           </>
         }
       />
-      <details className="eye-page-guide">
-        <summary className="cursor-pointer font-medium text-fg">Alert help</summary>
-        <p className="mt-2 text-fg-muted">
-          Rules are evaluated by the server polling job. Enable only tested webhook destinations; delivery
-          failures are retried and eventually appear in Dead Letters.
-        </p>
-      </details>
 
       <Section title="New rule" className="mt-6">
         <div className="flex flex-wrap items-end gap-3 p-5">
