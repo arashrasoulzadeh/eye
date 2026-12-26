@@ -35,7 +35,6 @@ Recent changes add bounded page-view drill-down and distinct counts, broader res
 
 ## P2
 
-- [ ] Add explicit route templates or conservative dynamic-slug grouping to Top Page Views; smart-to-exact drill-down and distinct counts are implemented. Verify accuracy and cardinality with representative data.
 - [ ] Extend existing calculated metrics, advanced cohort rules and report filters where current contracts fall short; avoid duplicating implemented analytics.
 - [ ] Evaluate tenant-scoped saved report sharing and authorization against existing questions, graphs and customizable dashboards; implement verified missing capabilities.
 - [ ] Extend existing scheduled calculated-metric reports, CSV/JSON exports and PostgreSQL warehouse delivery only for unmet scheduling, format, destination, authorization, retry or retention needs.
@@ -59,7 +58,9 @@ Recent changes add bounded page-view drill-down and distinct counts, broader res
 
 Review date 2026-12-26. Findings are based on the current route components and their shared controls. These are proposed improvements and verification tasks. Route names refer to `admin/src/app`, with authenticated routes under `(dashboard)`. The route coverage includes detail clients and legacy redirects. Validate behavior with populated data and different permissions before marking work complete.
 
-Completed in the latest admin update: shared UI primitives consolidated in DesignSystem.tsx, confirmation dialogs using the shared dialog, searchable shared selectors, grouped editable widget templates, live arrival highlighting, query result stale warnings, and retention percentage formatting and table descriptions. Remaining verification is tracked below.
+Completed in the latest admin update: configurable page-view route templates with scoped drill-down and browser-local tenant settings, compact creation dialogs for schemas, cohorts, flags and tenants, and confirmed flag toggles. Route matching and tenant isolation are covered by tests. Production-data validation remains under P1.
+
+Earlier completed admin updates include shared UI primitives consolidated in DesignSystem.tsx, confirmation dialogs using the shared dialog, searchable shared selectors, grouped editable widget templates, live arrival highlighting, query result stale warnings, and retention percentage formatting and table descriptions. Remaining verification is tracked below.
 
 ### Shared design and interaction
 
@@ -101,9 +102,8 @@ Completed in the latest admin update: shared UI primitives consolidated in Desig
 
 ### Product
 
-- [ ] `/cohorts` — Separate the basic editor, advanced preview and saved cohorts. Show snapshot freshness and materialization status; confirm deletion with the cohort name.
-- [ ] `/feature-flags` — Confirm tenant-scoped enable/disable changes and show pending state per row. Separate creating a flag from browsing existing flags.
-- [ ] `/schemas` — Separate registration from the version list. Provide schema validation and a readable compatibility comparison before registering a version.
+- [ ] `/cohorts` — Basic creation now opens in a dialog. Verify advanced preview and saved cohorts, show snapshot freshness and materialization status.
+- [ ] `/schemas` — Registration now opens in a dialog. Provide schema validation and a readable compatibility comparison before registering a version.
 - [ ] `/test-event` — Keep payload preview and send result together. Verify tenant and event selection, validation and the bounded recent-event sample.
 - [ ] `/cdn-test` — Separate setup, test execution and results. Verify API-key masking, rotation confirmation and clear diagnostics for failed script or endpoint requests.
 
@@ -118,7 +118,7 @@ Completed in the latest admin update: shared UI primitives consolidated in Desig
 
 ### Administration
 
-- [ ] `/tenants` — Separate tenant creation from the directory. Verify deletion and credential actions identify the target and provide clear recovery feedback.
+- [ ] `/tenants` — Tenant creation now opens in a dialog. Verify deletion and credential actions identify the target and provide clear recovery feedback.
 - [ ] `/tenants/[id]` — Group identity, usage, quotas and destructive actions into distinct sections. Label the hourly chart as a sample and verify credential reveal/rotation and data deletion safeguards.
 - [ ] `/admin-users` — Separate invitation from editing, show role implications and verify server pagination after changes or removal.
 - [ ] `/admin-teams` — Separate team creation, membership and rename flows. Use named confirmation dialogs for team/member removal and searchable user selection for membership.
