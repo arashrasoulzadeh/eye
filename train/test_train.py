@@ -1,9 +1,14 @@
+import contextlib
+import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from train.train import candidate_improved, load_batches, regression_metrics, main
+from train.gru import split_validation_rows
+from train.train import (candidate_improved, fit, load_batches, main, outcome_metrics,
+                         regression_metrics, select_outcome_models)
 
 
 class LoadBatchesTest(unittest.TestCase):
@@ -78,6 +83,108 @@ class CandidateImprovementTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     main()
                 write.assert_not_called()
+
+
+class OutcomeModelSelectionTest(unittest.TestCase):
+    def training_rows(self):
+        rows = [(("navigation", event), "1", "0", "1", ("1",))
+                for event in ("engagement", "other", "error", "cart_add", "purchase_confirmed")] * 20
+        _, validation = split_validation_rows(rows)
+        withheld = {row[0] for row in validation}
+        return [(sequence, purchase, "1" if sequence in withheld else returned, visits, gaps)
+                for sequence, purchase, returned, visits, gaps in rows]
+
+    def test_selects_each_outcome_independently_on_training_validation(self):
+        rows = self.training_rows()
+        previous = {"conversion": {"navigation": 0.1}, "return": {"1": 0.9}}
+        bundle = fit(rows)
+        refitted_conversion = bundle["conversion"].copy()
+        sources = select_outcome_models(bundle, rows, previous)
+        self.assertEqual(sources, {"conversion": "refit", "return": "previous"})
+        self.assertEqual(bundle["conversion"], refitted_conversion)
+        self.assertEqual(bundle["return"], previous["return"])
+        self.assertIsNot(bundle["return"], previous["return"])
+        self.assertLess(outcome_metrics(bundle, rows)["conversion"],
+                        outcome_metrics(previous, rows)["conversion"])
+
+    def test_no_validation_preserves_previous_outcomes_but_not_next_event_model(self):
+        rows = [(("navigation", "engagement"), "1", "0", "1", ("1",))] * 10
+        previous = {"conversion": {"navigation": 0.1}, "return": {"1": 0.9}}
+        bundle = fit(rows)
+        expected_next = bundle["next"].copy()
+        self.assertEqual(select_outcome_models(bundle, rows, previous),
+                         {"conversion": "previous", "return": "previous"})
+        self.assertEqual(bundle["next"], expected_next)
+        self.assertEqual(bundle["conversion"], previous["conversion"])
+        self.assertEqual(bundle["return"], previous["return"])
+
+    def test_retention_validation_can_use_labeled_singleton_sessions(self):
+        rows = [((event,), "", "0", "1", ()) for event in
+                ("navigation", "engagement", "other", "error", "cart_add")] * 20
+        previous = {"conversion": {}, "return": {"1": 0.9}}
+        bundle = fit(rows)
+        self.assertEqual(select_outcome_models(bundle, rows, previous),
+                         {"conversion": "previous", "return": "refit"})
+        self.assertLess(bundle["return"]["1"], 0.1)
+
+    def test_first_release_keeps_full_training_estimates(self):
+        rows = self.training_rows()
+        bundle = fit(rows)
+        original = fit(rows)
+        self.assertEqual(select_outcome_models(bundle, rows, None),
+                         {"conversion": "refit", "return": "refit"})
+        self.assertEqual(bundle, original)
+
+    def test_missing_validation_labels_and_ties_keep_previous(self):
+        rows = [(sequence, "", "1", "1", gaps) for sequence, _, _, _, gaps in self.training_rows()]
+        fitting, _ = split_validation_rows(rows)
+        previous = fit(fitting)
+        bundle = fit(rows)
+        self.assertEqual(select_outcome_models(bundle, rows, previous),
+                         {"conversion": "previous", "return": "previous"})
+
+    def test_cli_can_release_improved_gru_with_preserved_retention_model(self):
+        rows = self.training_rows()
+        holdout = [(("navigation", "engagement"), "1", "1", "1", ("1",))]
+        previous = {"schema": 2, "gru": {}, "conversion": {"navigation": 0.1}, "return": {"1": 0.9}}
+        self.assertGreater(outcome_metrics(fit(rows), holdout)["return"],
+                           outcome_metrics(previous, holdout)["return"])
+        with patch("sys.argv", ["train.py", "--version", "candidate", "--previous", "previous.json"]), \
+                patch("train.train.load_previous_model", return_value=previous), \
+                patch("train.train.load_batches", return_value=[]), \
+                patch("train.train.split_batches", return_value=(rows, holdout)), \
+                patch("train.train.fit_gru", return_value={}), \
+                patch("train.train.evaluate", side_effect=[0.5, 0.7]), \
+                patch("train.train.evaluate_gru_metrics", return_value={"next_event_accuracy": 0.8}), \
+                patch("train.train.Path.write_text") as write, contextlib.redirect_stdout(io.StringIO()):
+            main()
+        artifact = json.loads(write.call_args.args[0])
+        self.assertEqual(artifact["return"], previous["return"])
+        self.assertEqual(artifact["evaluation"]["outcome_model_sources"],
+                         {"conversion": "refit", "return": "previous"})
+        self.assertEqual(artifact["evaluation"]["outcome_brier_scores"]["return"],
+                         outcome_metrics(previous, holdout)["return"])
+
+
+    def test_cli_still_rejects_a_retention_regression_on_final_holdout(self):
+        rows = [(sequence, purchase, "0", visits, gaps)
+                for sequence, purchase, _, visits, gaps in self.training_rows()]
+        holdout = [(("navigation", "engagement"), "1", "1", "1", ("1",))]
+        previous = {"schema": 2, "gru": {}, "conversion": {"navigation": 0.1}, "return": {"1": 0.9}}
+        output = io.StringIO()
+        with patch("sys.argv", ["train.py", "--version", "candidate", "--previous", "previous.json"]), \
+                patch("train.train.load_previous_model", return_value=previous), \
+                patch("train.train.load_batches", return_value=[]), \
+                patch("train.train.split_batches", return_value=(rows, holdout)), \
+                patch("train.train.fit_gru", return_value={}), \
+                patch("train.train.evaluate", side_effect=[0.5, 0.7]), \
+                patch("train.train.evaluate_gru_metrics", return_value={"next_event_accuracy": 0.8}), \
+                patch("train.train.Path.write_text") as write, contextlib.redirect_stdout(output):
+            main()
+        write.assert_not_called()
+        self.assertIn("Candidate regressed on held-out predictions", output.getvalue())
+        self.assertIn('"return_brier"', output.getvalue())
+        self.assertIn("no release will be created", output.getvalue())
 
 
 class PreviousModelPreflightTest(unittest.TestCase):
