@@ -44,6 +44,12 @@ test("PostgreSQL recovery runs on its own disposable database", () => {
   assert.match(recovery, /services:\s+postgres:/);
 });
 
+test("Kubernetes fixtures opt into integration while Helm defaults to production", () => {
+  assert.match(read("deploy/helm/eye/values.yaml"), /environment: production/);
+  assert.match(read("deploy/helm/eye/templates/server.yaml"), /\.Values\.server\.environment/);
+  assert.match(read("tests/deploy/kubernetes_rollout.py"), /server\.environment=integration/);
+});
+
 test("model scope fails closed for unverified main and incomplete comparisons", async () => {
   const { shouldRunIntelligence } = require("../../scripts/ci-scope.cjs");
   const context = { eventName: "push", ref: "refs/heads/main", sha: "new", payload: { before: "old" }, repo: { owner: "o", repo: "r" } };

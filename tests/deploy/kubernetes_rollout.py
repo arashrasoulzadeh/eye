@@ -226,6 +226,7 @@ def main():
     kube("wait", "--for=condition=Ready", "pod/probe", "--timeout=120s", timeout=130)
     values = [
         "--set", "image.admin=" + ADMIN_IMAGE,
+        "--set", "server.environment=integration",
         "--set", "server.replicas=2", "--set", "server.existingAuthSecret=auth",
         "--set", "server.existingDatabaseSecret=database", "--set", "server.databaseMigrationMode=external",
         "--set", "server.enablePostgresRLS=true", "--set", "server.materializedQuotaUsage=true",

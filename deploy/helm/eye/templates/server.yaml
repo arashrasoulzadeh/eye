@@ -50,7 +50,7 @@ spec:
           resources: {{- toYaml .Values.server.resources | nindent 12 }}
           env:
             - name: EYE_ENV
-              value: production
+              value: {{ .Values.server.environment | quote }}
             - name: REQUIRE_SCOPED_INGEST
               value: {{ gt (int .Values.server.replicas) 1 | quote }}
             - name: ADMIN_KEY
