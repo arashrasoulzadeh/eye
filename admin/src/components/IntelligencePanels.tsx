@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
 import { Button } from "./Button";
-import { ControlInput, Notice, Section } from "./DesignSystem";
+import { ControlInput, ControlSelect, Notice, Section } from "./DesignSystem";
 import { DataTable, type Column } from "./DataTable";
 import { JsonView } from "./JsonView";
 import { useConfirm } from "./useConfirm";
@@ -238,9 +238,9 @@ export function IntelligenceQuality({ tenant }: { tenant: string }) {
           <div key={key}><dt className="text-xs text-fg-muted">{t(key)}</dt><dd className="font-medium">{String(value)}</dd></div>)}
       </dl>}</Resource>
     </Section>
-    <Section title={t("Intelligence alerts")} action={<select aria-label={t("Status")} className="eye-control" value={status} onChange={(e) => setStatus(e.target.value)}>
+    <Section title={t("Intelligence alerts")} action={<ControlSelect aria-label={t("Status")} value={status} onChange={(e) => setStatus(e.target.value)}>
       <option value="open">{t("Open")}</option><option value="resolved">{t("Resolved")}</option><option value="all">{t("All")}</option>
-    </select>}>
+    </ControlSelect>}>
       <Resource resource={alerts}>{(rows) => <DataTable columns={columns} rows={rows} rowKey={(row) => row.ID} showActions={false} />}</Resource>
     </Section>
   </div>;

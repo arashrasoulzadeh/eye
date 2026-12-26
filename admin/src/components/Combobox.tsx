@@ -21,6 +21,7 @@ export function Combobox({
   describedBy,
   invalid,
   required,
+  className,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -36,6 +37,7 @@ export function Combobox({
   describedBy?: string;
   invalid?: boolean | "true" | "false" | "grammar" | "spelling";
   required?: boolean;
+  className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
@@ -86,7 +88,7 @@ export function Combobox({
   const selectedLabel = options.find((o) => o.value === value)?.label || value;
 
   return (
-    <div ref={rootRef} className="relative">
+    <div ref={rootRef} className={`relative ${className ?? ""}`}>
       <input
         id={id}
         aria-describedby={describedBy}
@@ -179,6 +181,7 @@ export function Combobox({
                 tabIndex={selectionOnly ? -1 : undefined}
                 id={selectionOnly ? listId + "-" + i : undefined}
                 aria-selected={selectionOnly ? o.value === value : undefined}
+                aria-label={selectionOnly ? o.label || o.value : undefined}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => select(o.value)}
                 className={`flex w-full items-center justify-between px-3 py-1.5 text-left text-sm ${

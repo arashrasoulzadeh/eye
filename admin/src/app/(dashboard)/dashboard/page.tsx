@@ -13,6 +13,7 @@ import { DashboardEvents } from "@/components/DashboardEvents";
 import { PinnedFunnelCard } from "@/components/PinnedFunnelCard";
 import { CustomDashboardWidget } from "@/components/CustomDashboardWidget";
 import { DashboardWidgetPicker } from "@/components/DashboardWidgetPicker";
+import type { WidgetTemplate } from "@/lib/widget-templates";
 import { DashboardWidgetEditor } from "@/components/DashboardWidgetEditor";
 import { arrangeWidgets, placeWidget } from "@/lib/dashboard-grid";
 import { DashboardWidgetFrame } from "@/components/DashboardWidgetFrame";
@@ -204,7 +205,7 @@ export default function Dashboard() {
         },
     );
   }
-  function addWidget(type: WidgetType) {
+  function addWidget(type: WidgetType, template?: WidgetTemplate) {
     const id = makeId();
     setDraft(
       (d) =>
@@ -216,7 +217,7 @@ export default function Dashboard() {
               id,
               type,
               size: WIDGETS[type].size,
-              ...(type === "custom" ? { config: defaultCustomConfig() } : {}),
+              ...(type === "custom" ? { config: template?.config ?? defaultCustomConfig(), title: template?.label } : {}),
             },
           ]),
         },

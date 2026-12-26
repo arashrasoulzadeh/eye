@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Dialog } from "./Dialog";
 import { Button } from "./Button";
+import { SmartSelect } from "./SmartSelect";
 import { CustomDashboardWidget } from "./CustomDashboardWidget";
 import { translate, useLanguage } from "./LanguageContext";
 import { defaultCustomConfig, widgetColumns, widgetQueryConfig, WIDGETS } from "@/lib/dashboard-layout";
@@ -39,7 +40,7 @@ export function DashboardWidgetEditor({ widget, tenant, from, to, onClose, onApp
         </label>
       </div>
       {widget.type !== "custom" && <label className="eye-field">{t("Data source")}
-        <select value={custom ? "custom" : "preset"} onChange={e => {
+        <SmartSelect value={custom ? "custom" : "preset"} onChange={e => {
           const useQuery = e.target.value === "custom";
           setCustom(useQuery);
           if (useQuery && !draft.config) setDraft({ ...draft, config: widgetQueryConfig(widget.type) });
@@ -47,17 +48,19 @@ export function DashboardWidgetEditor({ widget, tenant, from, to, onClose, onApp
           className="rounded border border-border bg-surface px-3 py-2">
           <option value="preset">{t(WIDGETS[widget.type].label)}</option>
           <option value="custom">{t("Custom query")}</option>
-        </select>
+        </SmartSelect>
       </label>}
       {custom && <>
       {widget.type !== "custom" && <p className="text-sm text-fg-muted">{t("Custom queries replace the preset data source.")}</p>}
+      {["online", "retention", "technical", "funnel"].includes(widget.type) &&
+        <p className="text-sm text-fg-muted">{t("The starter query uses event data and does not reproduce the specialized preset calculation.")}</p>}
         <label className="eye-field">{t("Widget time range")}
-          <select value={config.timeRange ? "fixed" : "dashboard"} className="rounded border border-border bg-surface px-3 py-2"
+          <SmartSelect value={config.timeRange ? "fixed" : "dashboard"} className="rounded border border-border bg-surface px-3 py-2"
             onChange={e => setDraft(d => ({ ...d, config: { ...(d.config ?? defaultCustomConfig()),
               timeRange: e.target.value === "fixed" ? { from, to } : undefined } }))}>
             <option value="dashboard">{t("Dashboard time range")}</option>
             <option value="fixed">{t("Fixed time range")}</option>
-          </select>
+          </SmartSelect>
         </label>
         {config.timeRange && <div className="grid gap-2 sm:grid-cols-2">
           {(["from", "to"] as const).map(key => {

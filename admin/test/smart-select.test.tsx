@@ -30,12 +30,15 @@ it("searches options and preserves the native change contract", async () => {
   expect(selected).toBe("purchase");
 });
 
-it("keeps short fixed choices native", () => {
+it("makes even short fixed choices searchable", async () => {
   render(
     <SmartSelect aria-label="Sort" defaultValue="asc">
       <option value="asc">Ascending</option>
       <option value="desc">Descending</option>
     </SmartSelect>,
   );
-  expect(screen.getByRole("combobox", { name: "Sort" })).toHaveValue("asc");
+  const combo = screen.getByRole("combobox", { name: "Sort" });
+  expect(combo).toHaveValue("Ascending");
+  await userEvent.click(combo);
+  expect(screen.getByRole("option", { name: "Descending" })).toBeInTheDocument();
 });

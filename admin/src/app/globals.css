@@ -92,6 +92,9 @@ html[lang="fa"] body {
 }
 
 @layer components {
+  .eye-data-table tr.eye-row-new > td {
+    background: color-mix(in srgb, var(--success) 16%, var(--surface));
+  }
   .eye-page-title {
     color: var(--fg);
     font-size: clamp(1.65rem, 1.35rem + 0.65vw, 2.15rem);

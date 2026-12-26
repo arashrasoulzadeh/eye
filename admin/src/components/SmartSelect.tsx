@@ -10,7 +10,6 @@ import {
   type ReactNode,
 } from "react";
 import { Combobox, type ComboOption } from "./Combobox";
-import { ControlSelect } from "./DesignSystem";
 import { translate, useLanguage } from "./LanguageContext";
 
 type Props = ComponentPropsWithRef<"select"> & { searchable?: boolean };
@@ -46,8 +45,8 @@ export function SmartSelect({ searchable, children, ...props }: Props) {
     const label = optionText(child.props.children);
     options.push({ value: String(child.props.value ?? label), label, disabled: child.props.disabled });
   });
-  if (props.multiple || !supported || (!searchable && options.length < 7)) {
-    return <ControlSelect {...props} ref={native}>{children}</ControlSelect>;
+  if (props.multiple || !supported || searchable === false) {
+    return <select {...props} ref={native} className={`eye-control ${props.className ?? ""}`}>{children}</select>;
   }
   const value = props.value === undefined ? local || options[0]?.value || "" : String(props.value);
   function select(next: string) {
@@ -61,6 +60,7 @@ export function SmartSelect({ searchable, children, ...props }: Props) {
     <>
       <Combobox
         selectionOnly
+        className={props.className}
         value={value}
         onChange={select}
         options={options}

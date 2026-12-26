@@ -19,6 +19,7 @@ export function DataTable<T>({
   columns,
   rows,
   rowKey,
+  rowClassName,
   emptyMessage = "No data yet.",
   pageSize = 10,
   defaultSortKey,
@@ -32,6 +33,7 @@ export function DataTable<T>({
   columns: Column<T>[];
   rows: T[];
   rowKey: (row: T) => string;
+  rowClassName?: (row: T) => string | undefined;
   emptyMessage?: string;
   pageSize?: number;
   defaultSortKey?: string;
@@ -207,7 +209,7 @@ export function DataTable<T>({
             </thead>
             <tbody>
               {pageRows.map((row) => (
-                <tr key={rowKey(row)} className="border-b border-border last:border-0 hover:bg-surface-2/60">
+                <tr key={rowKey(row)} className={`border-b border-border last:border-0 hover:bg-surface-2/60 ${rowClassName?.(row) ?? ""}`}>
                   {columns.map((col) => (
                     <td key={col.key} className="px-5 py-3 align-middle">
                       {col.render(row)}

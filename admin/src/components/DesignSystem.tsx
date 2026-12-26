@@ -1,4 +1,5 @@
 import type { ComponentPropsWithRef, HTMLAttributes, ReactNode } from "react";
+import { SmartSelect } from "./SmartSelect";
 
 export function PageTitle({ children }: { children: ReactNode }) {
   return <h1 className="eye-page-title">{children}</h1>;
@@ -98,7 +99,7 @@ export function ControlInput({ className = "", ...props }: ComponentPropsWithRef
   return <input {...props} className={`eye-control ${className}`} />;
 }
 export function ControlSelect({ className = "", ...props }: ComponentPropsWithRef<"select">) {
-  return <select {...props} className={`eye-control ${className}`} />;
+  return <SmartSelect {...props} className={className} />;
 }
 export function ControlTextarea({ className = "", ...props }: ComponentPropsWithRef<"textarea">) {
   return <textarea {...props} className={`eye-control ${className}`} />;
