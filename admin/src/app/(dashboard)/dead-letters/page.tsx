@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "@/components/useConfirm";
 import { Section, ControlInput, PageHeader } from "@/components/DesignSystem";
 import { SmartSelect as ControlSelect } from "@/components/SmartSelect";
 
@@ -16,6 +17,7 @@ type DeadLetter = {
   FailedAt: number;
 };
 export default function DeadLettersPage() {
+  const { confirm, confirmation } = useConfirm();
   const [rows, setRows] = useState<DeadLetter[]>([]),
     [total, setTotal] = useState(0),
     [page, setPage] = useState(0),
@@ -48,7 +50,7 @@ export default function DeadLettersPage() {
     void load();
   }, [load]);
   async function replay(id: string) {
-    if (!window.confirm("Replay this webhook delivery?")) return;
+    if (!await confirm({ title: "Replay this webhook delivery?", confirmLabel: "Replay" })) return;
     setBusy(id);
     try {
       await api.operations.replayDeadLetter(id);
@@ -60,7 +62,7 @@ export default function DeadLettersPage() {
     }
   }
   async function remove(id: string) {
-    if (!window.confirm("Delete this dead-letter record? This cannot be undone.")) return;
+    if (!await confirm({ title: "Delete this dead-letter record?", description: "This cannot be undone.", confirmLabel: "Delete", danger: true })) return;
     setBusy(id);
     try {
       await api.operations.deleteDeadLetter(id);
@@ -74,6 +76,7 @@ export default function DeadLettersPage() {
   return (
     <div>
       <div className="flex items-end justify-between gap-4">
+        {confirmation}
         <PageHeader
           title={<>Webhook Dead Letters</>}
           description={

@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "@/components/useConfirm";
 import { Section, ControlInput, PageHeader } from "@/components/DesignSystem";
 
 import { useCallback, useEffect, useState } from "react";
@@ -12,6 +13,7 @@ import { useTenant } from "@/components/TenantContext";
 type Flag = { TenantID: string; Key: string; Enabled: boolean; CreatedAt?: number; UpdatedAt?: number };
 
 export default function FeatureFlagsPage() {
+  const { confirm, confirmation } = useConfirm();
   const { tenantId: globalTenant } = useTenant();
   const [tenants, setTenants] = useState<Tenant[]>([]),
     [tenant, setTenant] = useState(""),
@@ -78,7 +80,7 @@ export default function FeatureFlagsPage() {
     setKey("");
   }
   async function remove(flagKey: string) {
-    if (!window.confirm(`Delete feature flag ${flagKey}?`)) return;
+    if (!await confirm({ title: "Delete feature flag?", description: flagKey, confirmLabel: "Delete", danger: true })) return;
     setBusy(flagKey);
     setError("");
     try {
@@ -131,6 +133,7 @@ export default function FeatureFlagsPage() {
   return (
     <div>
       <div className="flex flex-wrap items-end justify-between gap-4">
+        {confirmation}
         <PageHeader
           title={<>Feature Flags</>}
           description={

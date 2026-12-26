@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "@/components/useConfirm";
 import { Section, ControlInput, PageHeader } from "@/components/DesignSystem";
 
 import { useCallback, useEffect, useState } from "react";
@@ -18,6 +19,7 @@ type Aggregation = {
   Window: string;
 };
 export default function AggregationsPage() {
+  const { confirm, confirmation } = useConfirm();
   const { tenantId: globalTenant } = useTenant();
   const [tenants, setTenants] = useState<Tenant[]>([]),
     [tenant, setTenant] = useState(""),
@@ -101,7 +103,7 @@ export default function AggregationsPage() {
     }
   }
   async function remove(id: string) {
-    if (!globalThis.window.confirm("Delete this aggregation?")) return;
+    if (!await confirm({ title: "Delete this aggregation?", confirmLabel: "Delete", danger: true })) return;
     setBusy(id);
     try {
       await api.operations.deleteAggregation(id);
@@ -125,7 +127,7 @@ export default function AggregationsPage() {
     }
   }
   async function backfill(id: string) {
-    if (!globalThis.window.confirm("Backfill this aggregation? This may emit many derived events.")) return;
+    if (!await confirm({ title: "Backfill this aggregation?", description: "This may emit many derived events.", confirmLabel: "Backfill" })) return;
     setBusy(id);
     setError("");
     try {
@@ -187,6 +189,7 @@ export default function AggregationsPage() {
   return (
     <div>
       <div className="flex flex-wrap items-end justify-between gap-4">
+        {confirmation}
         <PageHeader
           title={<>Aggregations</>}
           description={

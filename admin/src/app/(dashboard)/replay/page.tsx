@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "@/components/useConfirm";
 import { PageHeader, Section, Notice } from "@/components/DesignSystem";
 
 import { useEffect, useRef, useState } from "react";
@@ -20,6 +21,7 @@ function newOperationID() {
 }
 
 export default function ReplayPage() {
+  const { confirm, confirmation } = useConfirm();
   const { language } = useLanguage();
   const t = (value: string) => translate(value, language);
   const { tenantId: globalTenant } = useTenant();
@@ -84,7 +86,7 @@ export default function ReplayPage() {
     }
   }
 
-  function start() {
+  async function start() {
     if (
       !selectedTenant ||
       !Number.isFinite(globalFrom) ||
@@ -95,12 +97,12 @@ export default function ReplayPage() {
       return;
     }
     if (pending || inFlight.current) return;
-    if (!window.confirm(t("Replay creates additional events. Confirm this tenant and range?"))) return;
+    if (!await confirm({ title: "Replay creates additional events. Confirm this tenant and range?", description: selectedTenant + " · " + new Date(globalFrom).toLocaleString(language) + " – " + new Date(globalTo).toLocaleString(language), confirmLabel: "Replay" })) return;
     void submit({ tenant: selectedTenant, from: globalFrom, to: globalTo, id: newOperationID() });
   }
 
-  function abandon() {
-    if (!window.confirm(t("Discard the uncertain operation? A new replay may create additional events.")))
+  async function abandon() {
+    if (!await confirm({ title: "Discard the uncertain operation?", description: "A new replay may create additional events.", confirmLabel: "Discard", danger: true }))
       return;
     setPending(null);
     setError("");
@@ -109,6 +111,7 @@ export default function ReplayPage() {
   const retryAllowed = pending && (!globalTenant || globalTenant === pending.tenant);
   return (
     <div>
+      {confirmation}
       <PageHeader
         title={<>{t("Event Replay")}</>}
         description={

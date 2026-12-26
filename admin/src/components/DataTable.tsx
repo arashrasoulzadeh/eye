@@ -2,6 +2,7 @@
 import { ControlInput, EmptyState, FilterBar } from "@/components/DesignSystem";
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { translate, useLanguage } from "./LanguageContext";
+import { createPortal } from "react-dom";
 import { useClipboardFeedback } from "./useClipboardFeedback";
 
 export type Column<T> = {
@@ -63,6 +64,7 @@ export function DataTable<T>({
   const [page, setPage] = useState(0);
   const [inspectRow, setInspectRow] = useState<T | null>(null);
   const { status: copyStatus, copy, reset: resetCopy } = useClipboardFeedback();
+  const filterInput = useRef<HTMLInputElement>(null);
   const detailsPanel = useRef<HTMLDivElement>(null);
   const detailClose = useRef<HTMLButtonElement>(null);
   const detailsOpen = inspectRow !== null;
@@ -134,6 +136,7 @@ export function DataTable<T>({
       {showFilter && (
         <FilterBar className="sticky top-0 z-10">
           <ControlInput
+            ref={filterInput}
             value={filter}
             onChange={(event) => {
               setFilter(event.target.value);
@@ -144,6 +147,16 @@ export function DataTable<T>({
             aria-label={t("Filter table")}
             className="w-full max-w-xs rounded-md border border-border bg-surface px-3 py-1.5 text-sm text-fg outline-none placeholder:text-fg-muted focus:border-accent"
           />
+          {filter && (
+            <button type="button" className="rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-surface-2"
+              onClick={() => {
+                setFilter("");
+                notify({ filter: "", page: 0 });
+                filterInput.current?.focus();
+              }}>
+              {t("Clear filter")}
+            </button>
+          )}
           <span className="text-xs text-fg-muted">
             {t("{count} rows").replace(
               "{count}",
@@ -252,7 +265,7 @@ export function DataTable<T>({
           </div>
         </div>
       )}
-      {inspectRow !== null && (
+      {inspectRow !== null && typeof document !== "undefined" && createPortal(
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
           onMouseDown={() => setInspectRow(null)}
@@ -315,7 +328,8 @@ export function DataTable<T>({
               {JSON.stringify(inspectRow, null, 2)}
             </pre>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

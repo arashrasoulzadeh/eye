@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "@/components/useConfirm";
 import { Section, PageHeader } from "@/components/DesignSystem";
 
 import { useCallback, useEffect, useState } from "react";
@@ -10,6 +11,7 @@ import { useToast } from "@/components/Toast";
 import { DataTable, Column, TableQuery } from "@/components/DataTable";
 
 export default function AdminTeamsPage() {
+  const { confirm, confirmation } = useConfirm();
   const [teams, setTeams] = useState<AdminTeam[]>([]),
     [total, setTotal] = useState(0),
     [users, setUsers] = useState<AdminUser[]>([]),
@@ -96,7 +98,7 @@ export default function AdminTeamsPage() {
     }
   }
   async function deleteTeam() {
-    if (!selected || !globalThis.window.confirm("Delete this team and all memberships?")) return;
+    if (!selected || !await confirm({ title: "Delete this team and all memberships?", confirmLabel: "Delete", danger: true })) return;
     try {
       await api.adminTeams.delete(selected);
       setTeams((items) => items.filter((item) => item.id !== selected));
@@ -108,7 +110,7 @@ export default function AdminTeamsPage() {
     }
   }
   async function removeMember(id: string) {
-    if (!selected || !globalThis.window.confirm("Remove this member from the team?")) return;
+    if (!selected || !await confirm({ title: "Remove this member from the team?", confirmLabel: "Remove", danger: true })) return;
     try {
       await api.adminTeams.removeMember(selected, id);
       setMembers((items) => items.filter((item) => item.user_id !== id));
@@ -164,6 +166,7 @@ export default function AdminTeamsPage() {
   return (
     <div>
       <div className="flex items-end justify-between gap-4">
+        {confirmation}
         <PageHeader
           title={<>Admin Teams</>}
           description={<>Group workspace users and assign team-scoped roles.</>}

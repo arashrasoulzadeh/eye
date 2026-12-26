@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "@/components/useConfirm";
 import { Tabs } from "@/components/Tabs";
 import { Dialog } from "@/components/Dialog";
 import { PageHeader, Section, ControlInput, Notice } from "@/components/DesignSystem";
@@ -937,6 +938,7 @@ function GuidedAnalytics({
   initialReport,
   onAdvanced,
 }: { initialReport?: string; onAdvanced?: () => void } = {}) {
+  const { confirm, confirmation } = useConfirm();
   const { language } = useLanguage();
   const { tenantId, loading: scopeLoading } = useTenant();
   const { hours, from, to } = useTimeRange();
@@ -1891,6 +1893,7 @@ function GuidedAnalytics({
   }
   return (
     <div className="grid min-w-0 gap-5">
+      {confirmation}
       <div className="min-w-0 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -2069,8 +2072,8 @@ function GuidedAnalytics({
                             />
                             <button
                               disabled={saving}
-                              onClick={() => {
-                                if (window.confirm("Delete this saved report?")) void deleteReport(v.id);
+                              onClick={async () => {
+                                if (await confirm({ title: "Delete this saved report?", description: v.name, confirmLabel: "Delete", danger: true })) void deleteReport(v.id);
                               }}
                               className="text-danger"
                             >
