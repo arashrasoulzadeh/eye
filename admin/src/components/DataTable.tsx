@@ -1,4 +1,5 @@
 "use client";
+import { ControlInput, EmptyState, FilterBar } from "@/components/DesignSystem";
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { translate, useLanguage } from "./LanguageContext";
 import { useClipboardFeedback } from "./useClipboardFeedback";
@@ -43,11 +44,21 @@ export function DataTable<T>({
   const { language } = useLanguage();
   const t = (value: string) => translate(value, language);
   const [filter, setFilter] = useState("");
-  const [sortKey, setSortKey] = useState<string | null>(() =>
-    defaultSortKey ?? columns.find((column) => ["last_seen", "last_fired", "fired", "time", "created", "started", "version"].includes(column.key))?.key ?? null,
+  const [sortKey, setSortKey] = useState<string | null>(
+    () =>
+      defaultSortKey ??
+      columns.find((column) =>
+        ["last_seen", "last_fired", "fired", "time", "created", "started", "version"].includes(column.key),
+      )?.key ??
+      null,
   );
   const [sortDir, setSortDir] = useState<"asc" | "desc">(() =>
-    defaultSortKey || columns.some((column) => ["last_seen", "last_fired", "fired", "time", "created", "started", "version"].includes(column.key)) ? "desc" : "asc",
+    defaultSortKey ||
+    columns.some((column) =>
+      ["last_seen", "last_fired", "fired", "time", "created", "started", "version"].includes(column.key),
+    )
+      ? "desc"
+      : "asc",
   );
   const [page, setPage] = useState(0);
   const [inspectRow, setInspectRow] = useState<T | null>(null);
@@ -76,8 +87,10 @@ export function DataTable<T>({
     if (serverSide || !query) return rows;
     return rows.filter((row) => {
       const values = columns.map((column) => column.filterValue?.(row) ?? column.sortValue?.(row));
-      return values.some((value) => value !== undefined && String(value).toLowerCase().includes(query)) ||
-        JSON.stringify(row).toLowerCase().includes(query);
+      return (
+        values.some((value) => value !== undefined && String(value).toLowerCase().includes(query)) ||
+        JSON.stringify(row).toLowerCase().includes(query)
+      );
     });
   }, [rows, columns, filter, serverSide]);
 
@@ -95,9 +108,14 @@ export function DataTable<T>({
     return copy;
   }, [filtered, sortKey, sortDir, columns, serverSide]);
 
-  const pageCount = Math.max(1, Math.ceil((serverSide ? totalRows ?? rows.length : sorted.length) / pageSize));
+  const pageCount = Math.max(
+    1,
+    Math.ceil((serverSide ? (totalRows ?? rows.length) : sorted.length) / pageSize),
+  );
   const clampedPage = Math.min(page, pageCount - 1);
-  const pageRows = serverSide ? rows : sorted.slice(clampedPage * pageSize, clampedPage * pageSize + pageSize);
+  const pageRows = serverSide
+    ? rows
+    : sorted.slice(clampedPage * pageSize, clampedPage * pageSize + pageSize);
 
   function toggleSort(col: Column<T>) {
     if (sortKey === col.key) {
@@ -111,72 +129,110 @@ export function DataTable<T>({
     }
   }
 
-
   return (
     <div>
-      {showFilter && <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-5 py-3">
-        <input
-          value={filter}
-          onChange={(event) => {
-            setFilter(event.target.value);
-            setPage(0);
-            notify({ filter: event.target.value, page: 0 });
-          }}
-          placeholder={t("Filter all fields…")}
-          aria-label={t("Filter table")}
-          className="w-full max-w-xs rounded-md border border-border bg-surface px-3 py-1.5 text-sm text-fg outline-none placeholder:text-fg-muted focus:border-accent"
-        />
-        <span className="text-xs text-fg-muted">{t("{count} rows").replace("{count}", (serverSide ? totalRows ?? rows.length : filtered.length).toLocaleString(language))}</span>
-      </div>}
-      {loading && pageRows.length > 0 && <div className="h-1 animate-pulse bg-accent" role="status" aria-label={t("Refreshing table")} />}
-      {loading && pageRows.length === 0 ? <div className="space-y-3 px-5 py-10" role="status" aria-label={t("Loading table")}><div className="h-4 animate-pulse rounded bg-surface-2"/><div className="h-4 animate-pulse rounded bg-surface-2"/><div className="h-4 animate-pulse rounded bg-surface-2"/></div> : pageRows.length === 0 ? <div role="status" className="px-5 py-10 text-center text-sm text-fg-muted">{t(filter.trim() ? "No matching rows." : emptyMessage)}</div> : <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="sticky top-0 border-b border-border bg-surface-2 text-start text-xs font-medium uppercase tracking-wide text-fg-muted">
-              {columns.map((col) => (
-                <th
-                  key={col.key}
-                  aria-sort={sortKey === col.key ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
-                  className="select-none px-5 py-2.5"
-                >
-                  <button type="button" onClick={() => toggleSort(col)} className="flex w-full items-center gap-1 text-start hover:text-fg" title={`${t("Sort by")} ${t(col.header)}`}>
-                    {t(col.header)}<span aria-hidden="true" className="text-[10px]">{sortKey === col.key ? (sortDir === "asc" ? "▲" : "▼") : "↕"}</span>
-                  </button>
-                </th>
-              ))}
-              {showActions && <th className="px-5 py-2.5 text-end">{t("Actions")}</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {pageRows.map((row) => (
-              <tr key={rowKey(row)} className="border-b border-border last:border-0 hover:bg-surface-2/60">
+      {showFilter && (
+        <FilterBar className="sticky top-0 z-10">
+          <ControlInput
+            value={filter}
+            onChange={(event) => {
+              setFilter(event.target.value);
+              setPage(0);
+              notify({ filter: event.target.value, page: 0 });
+            }}
+            placeholder={t("Filter all fields…")}
+            aria-label={t("Filter table")}
+            className="w-full max-w-xs rounded-md border border-border bg-surface px-3 py-1.5 text-sm text-fg outline-none placeholder:text-fg-muted focus:border-accent"
+          />
+          <span className="text-xs text-fg-muted">
+            {t("{count} rows").replace(
+              "{count}",
+              (serverSide ? (totalRows ?? rows.length) : filtered.length).toLocaleString(language),
+            )}
+          </span>
+        </FilterBar>
+      )}
+      {loading && pageRows.length > 0 && (
+        <div className="h-1 animate-pulse bg-accent" role="status" aria-label={t("Refreshing table")} />
+      )}
+      {loading && pageRows.length === 0 ? (
+        <div className="space-y-3 px-5 py-10" role="status" aria-label={t("Loading table")}>
+          <div className="h-4 animate-pulse rounded bg-surface-2" />
+          <div className="h-4 animate-pulse rounded bg-surface-2" />
+          <div className="h-4 animate-pulse rounded bg-surface-2" />
+        </div>
+      ) : pageRows.length === 0 ? (
+        <EmptyState title={t(filter.trim() ? "No matching rows." : emptyMessage)} />
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="eye-data-table w-full text-sm">
+            <thead>
+              <tr className="sticky top-0 border-b border-border bg-surface-2 text-start text-xs font-medium uppercase tracking-wide text-fg-muted">
                 {columns.map((col) => (
-                  <td key={col.key} className="px-5 py-3 align-middle">
-                    {col.render(row)}
-                  </td>
-                ))}
-                {showActions && (
-                  <td className="px-5 py-3 text-end">
+                  <th
+                    key={col.key}
+                    aria-sort={
+                      sortKey === col.key ? (sortDir === "asc" ? "ascending" : "descending") : "none"
+                    }
+                    className="select-none px-5 py-2.5"
+                  >
                     <button
                       type="button"
-                      aria-label={`${t("Inspect row")} ${rowKey(row)}`}
-                      title={t("Inspect row")}
-                      onClick={() => { resetCopy(); setInspectRow(row); }}
-                      className="rounded-md p-1.5 text-fg-muted hover:bg-surface-2 hover:text-fg"
+                      onClick={() => toggleSort(col)}
+                      className="flex w-full items-center gap-1 text-start hover:text-fg"
+                      title={`${t("Sort by")} ${t(col.header)}`}
                     >
-                      ◉
+                      {t(col.header)}
+                      <span aria-hidden="true" className="text-[10px]">
+                        {sortKey === col.key ? (sortDir === "asc" ? "▲" : "▼") : "↕"}
+                      </span>
                     </button>
-                  </td>
-                )}
+                  </th>
+                ))}
+                {showActions && <th className="px-5 py-2.5 text-end">{t("Actions")}</th>}
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>}
+            </thead>
+            <tbody>
+              {pageRows.map((row) => (
+                <tr key={rowKey(row)} className="border-b border-border last:border-0 hover:bg-surface-2/60">
+                  {columns.map((col) => (
+                    <td key={col.key} className="px-5 py-3 align-middle">
+                      {col.render(row)}
+                    </td>
+                  ))}
+                  {showActions && (
+                    <td className="px-5 py-3 text-end">
+                      <button
+                        type="button"
+                        aria-label={`${t("Inspect row")} ${rowKey(row)}`}
+                        title={t("Inspect row")}
+                        onClick={() => {
+                          resetCopy();
+                          setInspectRow(row);
+                        }}
+                        className="rounded-md p-1.5 text-fg-muted hover:bg-surface-2 hover:text-fg"
+                      >
+                        ◉
+                      </button>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       {pageCount > 1 && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3 text-xs text-fg-muted">
           <span>
-            {t("Page {page} of {pages}").replace("{page}", (clampedPage + 1).toLocaleString(language)).replace("{pages}", pageCount.toLocaleString(language))} · {t("{count} rows").replace("{count}", (serverSide ? totalRows ?? rows.length : filtered.length).toLocaleString(language))}
+            {t("Page {page} of {pages}")
+              .replace("{page}", (clampedPage + 1).toLocaleString(language))
+              .replace("{pages}", pageCount.toLocaleString(language))}{" "}
+            ·{" "}
+            {t("{count} rows").replace(
+              "{count}",
+              (serverSide ? (totalRows ?? rows.length) : filtered.length).toLocaleString(language),
+            )}
           </span>
           <div className="flex gap-1">
             <button
@@ -197,35 +253,67 @@ export function DataTable<T>({
         </div>
       )}
       {inspectRow !== null && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onMouseDown={() => setInspectRow(null)}>
-          <div ref={detailsPanel} role="dialog" aria-modal="true" aria-label={t("Row details")}
-            onMouseDown={event => event.stopPropagation()}
-            onKeyDown={event => {
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onMouseDown={() => setInspectRow(null)}
+        >
+          <div
+            ref={detailsPanel}
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("Row details")}
+            onMouseDown={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
               if (event.key === "Escape") {
                 event.preventDefault();
                 setInspectRow(null);
               } else if (event.key === "Tab") {
-                const controls = detailsPanel.current?.querySelectorAll<HTMLElement>("button:not(:disabled), pre[tabindex]");
+                const controls = detailsPanel.current?.querySelectorAll<HTMLElement>(
+                  "button:not(:disabled), pre[tabindex]",
+                );
                 if (!controls?.length) return;
-                const first = controls[0], last = controls[controls.length - 1];
-                if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-                else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+                const first = controls[0],
+                  last = controls[controls.length - 1];
+                if (event.shiftKey && document.activeElement === first) {
+                  event.preventDefault();
+                  last.focus();
+                } else if (!event.shiftKey && document.activeElement === last) {
+                  event.preventDefault();
+                  first.focus();
+                }
               }
             }}
-            className="max-h-[85dvh] w-full max-w-2xl overflow-hidden rounded-xl border bg-surface shadow-xl">
+            className="max-h-[85dvh] w-full max-w-2xl overflow-hidden rounded-xl border bg-surface shadow-xl"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
               <h2 className="font-semibold text-fg">{t("Row details")}</h2>
               <div className="flex gap-2">
-                <button type="button" onClick={() => void copy(JSON.stringify(inspectRow, null, 2))}
-                  className="rounded-md border px-3 py-1.5 text-xs text-fg-muted hover:bg-surface-2">
+                <button
+                  type="button"
+                  onClick={() => void copy(JSON.stringify(inspectRow, null, 2))}
+                  className="rounded-md border px-3 py-1.5 text-xs text-fg-muted hover:bg-surface-2"
+                >
                   {t(copyStatus === "copied" ? "Copied" : "Copy values")}
                 </button>
-                <button ref={detailClose} type="button" aria-label={t("Close row details")} onClick={() => setInspectRow(null)}
-                  className="rounded-md px-2 py-1 text-fg-muted hover:bg-surface-2">×</button>
+                <button
+                  ref={detailClose}
+                  type="button"
+                  aria-label={t("Close row details")}
+                  onClick={() => setInspectRow(null)}
+                  className="rounded-md px-2 py-1 text-fg-muted hover:bg-surface-2"
+                >
+                  ×
+                </button>
               </div>
             </div>
-            {copyStatus === "error" && <p role="alert" className="px-4 pt-3 text-xs text-danger">{t("Could not copy values.")}</p>}
-            <pre dir="ltr" tabIndex={0} className="max-h-[65dvh] overflow-auto p-4 text-xs text-fg-muted">{JSON.stringify(inspectRow, null, 2)}</pre>
+            {copyStatus === "error" && (
+              <p role="alert" className="px-4 pt-3 text-xs text-danger">
+                {t("Could not copy values.")}
+              </p>
+            )}
+            <pre dir="ltr" tabIndex={0} className="max-h-[65dvh] overflow-auto p-4 text-xs text-fg-muted">
+              {JSON.stringify(inspectRow, null, 2)}
+            </pre>
           </div>
         </div>
       )}

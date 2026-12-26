@@ -1,5 +1,6 @@
 "use client";
 
+import { ControlInput, ControlSelect, Notice, PageTitle } from "@/components/DesignSystem";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { useTenant } from "@/components/TenantContext";
@@ -337,7 +338,7 @@ export default function Dashboard() {
             <p className="mb-1 text-xs font-semibold uppercase tracking-widest text-accent">
               Eye · {t("Analytics")}
             </p>
-            <h1 className="text-2xl font-semibold tracking-tight text-fg">{t("Dashboard")}</h1>
+            <PageTitle>{t("Dashboard")}</PageTitle>
             <p className="mt-1 text-sm text-fg-muted">{t("Monitor activity and explore your metrics.")}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2 print:hidden">
@@ -366,7 +367,7 @@ export default function Dashboard() {
             <label className="text-sm font-medium text-fg-muted" htmlFor="dashboard-select">
               {t("Dashboard")}
             </label>
-            <select
+            <ControlSelect
               id="dashboard-select"
               className="rounded-lg border border-border bg-surface px-3 py-2 text-sm text-fg"
               value={board.id}
@@ -381,7 +382,7 @@ export default function Dashboard() {
                   {b.id === "overview" && b.name === "Overview" ? t("Overview") : b.name}
                 </option>
               ))}
-            </select>
+            </ControlSelect>
             <Button
               variant="ghost"
               disabled={!ready || !!draft || saving || layouts.dashboards.length >= 20}
@@ -424,7 +425,7 @@ export default function Dashboard() {
           >
             <label className="flex flex-col gap-1 text-sm text-fg">
               {t("Dashboard name")}
-              <input
+              <ControlInput
                 autoFocus
                 maxLength={80}
                 required
@@ -462,17 +463,13 @@ export default function Dashboard() {
           </Button>
         </div>
       )}
-      {dataError && needsCache && (
-        <p role="alert" className="mt-4 text-sm text-danger">
-          {t(dataError)}
-        </p>
-      )}
+      {dataError && needsCache && <Notice tone="danger">{t(dataError)}</Notice>}
       {draft && (
         <section className="mt-5 rounded-xl border border-accent/40 bg-surface p-4 print:hidden">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <label className="flex flex-col gap-1 text-sm font-medium text-fg">
               {t("Dashboard name")}
-              <input
+              <ControlInput
                 value={draft.name}
                 maxLength={80}
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}

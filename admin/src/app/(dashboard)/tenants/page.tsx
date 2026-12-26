@@ -1,7 +1,9 @@
 "use client";
+import { PageHeader, Section } from "@/components/DesignSystem";
+
 import { useCallback, useEffect, useState } from "react";
 import { api, Tenant, ApiError } from "@/lib/api";
-import { Card, CardHeader } from "@/components/Card";
+
 import { Button } from "@/components/Button";
 import { Input, Label } from "@/components/Input";
 import { DataTable, Column, TableQuery } from "@/components/DataTable";
@@ -19,14 +21,27 @@ export default function TenantsPage() {
   const [rotated, setRotated] = useState<{ tenant: Tenant; key: string } | null>(null);
   const { push } = useToast();
 
-  const refresh = useCallback(async (query: TableQuery = { filter: "", sortKey: "created", sortDir: "desc", page: 0 }) => {
-    setLoading(true);
-    try {
-      const page = await api.tenants.listPage({ filter: query.filter, sort: query.sortKey ?? "created", dir: query.sortDir, limit: 10, offset: query.page * 10 }); setTenants(page.items); setTotalTenants(page.total);
-    } catch (e) {
-      push("error", e instanceof ApiError ? e.message : "Failed to load tenants");
-    } finally { setLoading(false); }
-  }, [push]);
+  const refresh = useCallback(
+    async (query: TableQuery = { filter: "", sortKey: "created", sortDir: "desc", page: 0 }) => {
+      setLoading(true);
+      try {
+        const page = await api.tenants.listPage({
+          filter: query.filter,
+          sort: query.sortKey ?? "created",
+          dir: query.sortDir,
+          limit: 10,
+          offset: query.page * 10,
+        });
+        setTenants(page.items);
+        setTotalTenants(page.total);
+      } catch (e) {
+        push("error", e instanceof ApiError ? e.message : "Failed to load tenants");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [push],
+  );
 
   useEffect(() => {
     void refresh();
@@ -81,7 +96,12 @@ export default function TenantsPage() {
       sortValue: (t) => t.Name,
     },
     { key: "id", header: "ID", render: (t) => <CopyButton value={t.ID} label={t.ID.slice(0, 10) + "…"} /> },
-    { key: "created", header: "Created", render: (t) => (t.CreatedAt ? new Date(t.CreatedAt).toLocaleString() : "—"), sortValue: (t) => t.CreatedAt },
+    {
+      key: "created",
+      header: "Created",
+      render: (t) => (t.CreatedAt ? new Date(t.CreatedAt).toLocaleString() : "—"),
+      sortValue: (t) => t.CreatedAt,
+    },
     {
       key: "actions",
       header: "",
@@ -100,30 +120,47 @@ export default function TenantsPage() {
 
   return (
     <div>
-      <h1 className="text-xl font-semibold text-fg">Tenants</h1>
-      <p className="mt-1 text-sm text-fg-muted">Create tenants, rotate API keys, configure quotas, and remove tenant records.</p>
+      <PageHeader
+        title={<>Tenants</>}
+        description={<>Create tenants, rotate API keys, configure quotas, and remove tenant records.</>}
+      />
       <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm">
         <summary className="cursor-pointer font-medium text-fg">Tenant management help</summary>
-        <p className="mt-2 text-fg-muted">API keys are shown only when created or rotated. Open a tenant to review usage, set monthly quotas, inspect sessions, and view event activity.</p>
+        <p className="mt-2 text-fg-muted">
+          API keys are shown only when created or rotated. Open a tenant to review usage, set monthly quotas,
+          inspect sessions, and view event activity.
+        </p>
       </details>
 
-      <Card className="mt-6">
-        <CardHeader title="New tenant" />
+      <Section title="New tenant" className="mt-6">
         <div className="flex flex-wrap items-end gap-3 p-5">
           <div className="min-w-[220px] flex-1">
             <Label>Name</Label>
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="acme-corp" onKeyDown={(e) => e.key === "Enter" && create()} />
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="acme-corp"
+              onKeyDown={(e) => e.key === "Enter" && create()}
+            />
           </div>
           <Button onClick={create} loading={creating} disabled={!name.trim()}>
             Create tenant
           </Button>
         </div>
-      </Card>
+      </Section>
 
-      <Card className="mt-6">
-        <CardHeader title={`All tenants (${tenants.length})`} />
-        <DataTable columns={columns} rows={tenants} rowKey={(t) => t.ID} emptyMessage="No tenants yet — create one above." loading={loading} serverSide onQueryChange={(query) => void refresh(query)} totalRows={totalTenants} />
-      </Card>
+      <Section title={`All tenants (${tenants.length})`} className="mt-6">
+        <DataTable
+          columns={columns}
+          rows={tenants}
+          rowKey={(t) => t.ID}
+          emptyMessage="No tenants yet — create one above."
+          loading={loading}
+          serverSide
+          onQueryChange={(query) => void refresh(query)}
+          totalRows={totalTenants}
+        />
+      </Section>
 
       <ConfirmDialog
         open={!!toDelete}

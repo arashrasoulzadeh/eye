@@ -1,7 +1,9 @@
 "use client";
+import { PageHeader, Section, Notice } from "@/components/DesignSystem";
+
 import { useEffect, useRef, useState } from "react";
 import { api, Tenant, ApiError } from "@/lib/api";
-import { Card, CardHeader } from "@/components/Card";
+
 import { Button } from "@/components/Button";
 import { Combobox } from "@/components/Combobox";
 import { useTenant } from "@/components/TenantContext";
@@ -14,7 +16,7 @@ type Result = Awaited<ReturnType<typeof api.operations.replay>>;
 function newOperationID() {
   const bytes = new Uint8Array(16);
   window.crypto.getRandomValues(bytes);
-  return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 export default function ReplayPage() {
@@ -32,12 +34,19 @@ export default function ReplayPage() {
 
   useEffect(() => {
     let active = true;
-    api.tenants.list().then(rows => {
-      if (!active) return;
-      setTenants(rows);
-      setTenant(previous => previous || rows[0]?.ID || "");
-    }).catch(() => { if (active) setError("Could not load tenants"); });
-    return () => { active = false; };
+    api.tenants
+      .list()
+      .then((rows) => {
+        if (!active) return;
+        setTenants(rows);
+        setTenant((previous) => previous || rows[0]?.ID || "");
+      })
+      .catch(() => {
+        if (active) setError("Could not load tenants");
+      });
+    return () => {
+      active = false;
+    };
   }, []);
   const selectedTenant = globalTenant || tenant;
 
@@ -49,11 +58,18 @@ export default function ReplayPage() {
     setResult(null);
     setPending(operation);
     try {
-      const response = await api.operations.replay(operation.tenant, operation.from, operation.to, operation.id);
+      const response = await api.operations.replay(
+        operation.tenant,
+        operation.from,
+        operation.to,
+        operation.id,
+      );
       setResult(response);
       setPending(null);
       if (response.operation_id !== operation.id) {
-        setError("Server did not confirm the replay operation ID. Do not retry until all replicas are upgraded.");
+        setError(
+          "Server did not confirm the replay operation ID. Do not retry until all replicas are upgraded.",
+        );
       }
     } catch (e) {
       if (e instanceof ApiError && e.status === 422) {
@@ -69,7 +85,12 @@ export default function ReplayPage() {
   }
 
   function start() {
-    if (!selectedTenant || !Number.isFinite(globalFrom) || !Number.isFinite(globalTo) || globalFrom >= globalTo) {
+    if (
+      !selectedTenant ||
+      !Number.isFinite(globalFrom) ||
+      !Number.isFinite(globalTo) ||
+      globalFrom >= globalTo
+    ) {
       setError("Choose a valid replay range");
       return;
     }
@@ -79,7 +100,8 @@ export default function ReplayPage() {
   }
 
   function abandon() {
-    if (!window.confirm(t("Discard the uncertain operation? A new replay may create additional events."))) return;
+    if (!window.confirm(t("Discard the uncertain operation? A new replay may create additional events.")))
+      return;
     setPending(null);
     setError("");
   }
@@ -87,44 +109,91 @@ export default function ReplayPage() {
   const retryAllowed = pending && (!globalTenant || globalTenant === pending.tenant);
   return (
     <div>
-      <h1 className="text-xl font-semibold text-fg">{t("Event Replay")}</h1>
-      <p className="mt-1 text-sm text-fg-muted">{t("Replay admits historical events to the durable queue with new event identities. Results report admission, not completed processing.")}</p>
+      <PageHeader
+        title={<>{t("Event Replay")}</>}
+        description={
+          <>
+            {t(
+              "Replay admits historical events to the durable queue with new event identities. Results report admission, not completed processing.",
+            )}
+          </>
+        }
+      />
       <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm">
         <summary className="cursor-pointer font-medium text-fg">{t("How to use replay")}</summary>
-        <p className="mt-2 text-fg-muted">{t("Choose a tenant and time range of at most 500 retained events and 16 MiB. A new operation is additive. Retry an uncertain operation with the same ID while its receipt or raw event remains retained.")}</p>
+        <p className="mt-2 text-fg-muted">
+          {t(
+            "Choose a tenant and time range of at most 500 retained events and 16 MiB. A new operation is additive. Retry an uncertain operation with the same ID while its receipt or raw event remains retained.",
+          )}
+        </p>
       </details>
-      <Card className="mt-6">
-        <CardHeader title={t("Replay range")}/>
+      <Section title={t("Replay range")} className="mt-6">
         <div className="flex flex-wrap items-end gap-3 p-5">
-          <label className="text-sm text-fg-muted">{t("Tenant")}
-            <Combobox value={selectedTenant} onChange={setTenant} options={tenants.filter(row => !globalTenant || row.ID === globalTenant).map(row => ({ value: row.ID, label: row.Name }))} placeholder={t("Select tenant")}/>
+          <label className="text-sm text-fg-muted">
+            {t("Tenant")}
+            <Combobox
+              value={selectedTenant}
+              onChange={setTenant}
+              options={tenants
+                .filter((row) => !globalTenant || row.ID === globalTenant)
+                .map((row) => ({ value: row.ID, label: row.Name }))}
+              placeholder={t("Select tenant")}
+            />
           </label>
-          <p className="text-sm text-fg-muted">{t("Global range")}: <span className="font-medium text-fg">{formatTimeRange(hours, language)}</span>.</p>
-          <Button onClick={start} loading={loading} disabled={!selectedTenant || Boolean(pending)}>{t("Replay events")}</Button>
+          <p className="text-sm text-fg-muted">
+            {t("Global range")}:{" "}
+            <span className="font-medium text-fg">{formatTimeRange(hours, language)}</span>.
+          </p>
+          <Button onClick={start} loading={loading} disabled={!selectedTenant || Boolean(pending)}>
+            {t("Replay events")}
+          </Button>
         </div>
-      </Card>
-      {error && <p role="alert" className="mt-4 rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{t(error)}</p>}
-      {pending && !loading && <Card className="mt-6">
-        <CardHeader title={t("Uncertain replay operation")}/>
-        <div className="space-y-3 p-5 text-sm text-fg-muted">
-          <p>{t("Operation ID")}: <code>{pending.id}</code></p>
-          <p>{t("Tenant")}: {tenants.find(row => row.ID === pending.tenant)?.Name || pending.tenant}</p>
-          <p>{new Date(pending.from).toLocaleString(language)} – {new Date(pending.to).toLocaleString(language)}</p>
-          {!retryAllowed && <p>{t("Select the original tenant before retrying.")}</p>}
-          <div className="flex flex-wrap gap-3">
-            <Button disabled={!retryAllowed} onClick={() => void submit(pending)}>{t("Retry same operation")}</Button>
-            <Button onClick={abandon}>{t("Discard operation")}</Button>
+      </Section>
+      {error && <Notice tone="danger">{t(error)}</Notice>}
+      {pending && !loading && (
+        <Section title={t("Uncertain replay operation")} className="mt-6">
+          <div className="space-y-3 p-5 text-sm text-fg-muted">
+            <p>
+              {t("Operation ID")}: <code>{pending.id}</code>
+            </p>
+            <p>
+              {t("Tenant")}: {tenants.find((row) => row.ID === pending.tenant)?.Name || pending.tenant}
+            </p>
+            <p>
+              {new Date(pending.from).toLocaleString(language)} –{" "}
+              {new Date(pending.to).toLocaleString(language)}
+            </p>
+            {!retryAllowed && <p>{t("Select the original tenant before retrying.")}</p>}
+            <div className="flex flex-wrap gap-3">
+              <Button disabled={!retryAllowed} onClick={() => void submit(pending)}>
+                {t("Retry same operation")}
+              </Button>
+              <Button onClick={abandon}>{t("Discard operation")}</Button>
+            </div>
           </div>
-        </div>
-      </Card>}
-      {result && <Card className="mt-6">
-        <CardHeader title={t("Replay result")}/>
-        <div className="space-y-2 p-5 text-sm text-fg-muted">
-          <p>{t("Newly admitted")}: <span className="font-medium text-fg">{result.replayed.toLocaleString(language)}</span></p>
-          {typeof result.rejected === "number" && <p>{t("Not admitted (duplicate, quota or validation)")}: {result.rejected.toLocaleString(language)}</p>}
-          {result.operation_id && <p>{t("Operation ID")}: <code>{result.operation_id}</code></p>}
-        </div>
-      </Card>}
+        </Section>
+      )}
+      {result && (
+        <Section title={t("Replay result")} className="mt-6">
+          <div className="space-y-2 p-5 text-sm text-fg-muted">
+            <p>
+              {t("Newly admitted")}:{" "}
+              <span className="font-medium text-fg">{result.replayed.toLocaleString(language)}</span>
+            </p>
+            {typeof result.rejected === "number" && (
+              <p>
+                {t("Not admitted (duplicate, quota or validation)")}:{" "}
+                {result.rejected.toLocaleString(language)}
+              </p>
+            )}
+            {result.operation_id && (
+              <p>
+                {t("Operation ID")}: <code>{result.operation_id}</code>
+              </p>
+            )}
+          </div>
+        </Section>
+      )}
     </div>
   );
 }

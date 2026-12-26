@@ -24,6 +24,7 @@ export default defineConfig({
       timeout: 60_000,
       env: {
         BACKEND_URL: "http://localhost:8099",
+        ADMIN_API_KEY: "dev-admin-key-1234567890",
       },
     },
   ],

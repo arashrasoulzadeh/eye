@@ -1,5 +1,6 @@
 "use client";
 
+import { ControlInput, ControlSelect } from "@/components/DesignSystem";
 import type { ReactNode } from "react";
 import { Button } from "@/components/Button";
 import { translate, useLanguage } from "@/components/LanguageContext";
@@ -47,7 +48,7 @@ export function DashboardWidgetFrame({
   const metric = metricTypes.includes(widget.type);
   return (
     <article
-      className={`min-w-0 overflow-hidden rounded-xl border border-border bg-surface shadow-sm ${
+      className={`eye-surface min-w-0 overflow-hidden ${
         widget.size === "full" ? "md:col-span-12" : widget.size === "wide" ? "md:col-span-6" : "md:col-span-3"
       }`}
     >
@@ -78,7 +79,7 @@ export function DashboardWidgetFrame({
         <div className="mx-4 mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-surface-2 p-2 text-xs print:hidden">
           <label className="flex flex-col gap-1">
             {t("Widget title")}
-            <input
+            <ControlInput
               maxLength={80}
               placeholder={t(WIDGETS[widget.type].label)}
               value={widget.title ?? ""}
@@ -88,7 +89,7 @@ export function DashboardWidgetFrame({
           </label>
           <label className="flex flex-col gap-1">
             {t("Size")}
-            <select
+            <ControlSelect
               value={widget.size}
               onChange={(e) => onChange({ size: e.target.value as WidgetSize })}
               className="rounded border border-border bg-surface px-2 py-1"
@@ -98,7 +99,7 @@ export function DashboardWidgetFrame({
                   {t(sizeLabels[size])}
                 </option>
               ))}
-            </select>
+            </ControlSelect>
           </label>
           <Button variant="ghost" disabled={index === 0} onClick={() => onMove(-1)}>
             {t("Move up")}
