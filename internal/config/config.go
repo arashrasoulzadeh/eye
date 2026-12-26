@@ -13,6 +13,7 @@ import (
 )
 
 type Config struct {
+	AllowComposePostgresPlaintext bool `mapstructure:"allow_compose_postgres_plaintext"`
 	Port                int    `mapstructure:"port"`
 	DBPath              string `mapstructure:"db_path"`
 	DBDriver            string `mapstructure:"db_driver"`
@@ -74,6 +75,7 @@ func Load() (*Config, error) {
 	// AutomaticEnv alone does not make environment-only keys visible to Unmarshal.
 	// Bind every declared setting, including options without defaults.
 	for _, key := range []string{
+		"allow_compose_postgres_plaintext",
 		"port",
 		"db_path",
 		"db_driver",
