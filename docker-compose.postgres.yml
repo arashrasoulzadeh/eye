@@ -14,6 +14,9 @@ services:
   server:
     environment:
       DB_DRIVER: postgres
+      # The bundled database uses the private Compose service network.
+      # Disable this when using verified TLS to the service.
+      ALLOW_COMPOSE_POSTGRES_PLAINTEXT: ${ALLOW_COMPOSE_POSTGRES_PLAINTEXT:-true}
       ENABLE_POSTGRES_RLS: ${ENABLE_POSTGRES_RLS:-false}
       DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-eye}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-eye}?sslmode=disable}
     depends_on:

@@ -12,6 +12,14 @@ connection or deployed ingress TLS. Test those separately before rollout.
 Migration-only mode does not enforce this runtime check. Existing remote
 deployments using weaker modes must provision certificates before upgrading.
 
+The bundled `docker-compose.postgres.yml` sets
+`ALLOW_COMPOSE_POSTGRES_PLAINTEXT=true` for the exact hostname `postgres`.
+This permits the existing unencrypted connection on the trusted Compose
+network. It does not permit other remote hosts or fallbacks. Network traffic
+to that service remains unencrypted. Configure PostgreSQL TLS and set
+`ALLOW_COMPOSE_POSTGRES_PLAINTEXT=false` to require verification there too.
+Standalone deployments keep the flag disabled by default.
+
 | Key | Source default |
 |---|---|
 | `port` | `8080` |

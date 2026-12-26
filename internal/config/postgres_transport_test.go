@@ -38,7 +38,29 @@ func TestProductionChecksIngestTransportAndFallbacks(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "ingest_database_url") || strings.Contains(err.Error(), "secret") {
 		t.Fatalf("expected a redacted ingest transport error, got %v", err)
 	}
-	if err := validatePostgresTransport("host=localhost,remote.example.test user=test sslmode=disable"); err == nil {
+	if err := validatePostgresTransport("host=localhost,remote.example.test user=test sslmode=disable", false); err == nil {
 		t.Fatal("unverified remote fallback must be rejected")
+	}
+}
+
+func TestComposePostgresPlaintextRequiresExplicitOptIn(t *testing.T) {
+	t.Setenv("EYE_ENV", "production")
+	cfg := &Config{
+		AdminKey: "configured-admin", APIKeySalt: "configured-salt",
+		DBDriver: "postgres", DatabaseURL: "postgres://user:secret@postgres/eye?sslmode=disable",
+	}
+	if err := cfg.ValidateForProduction(); err == nil {
+		t.Fatal("plaintext Compose host must be rejected by default")
+	}
+	cfg.AllowComposePostgresPlaintext = true
+	if err := cfg.ValidateForProduction(); err != nil {
+		t.Fatalf("explicit Compose host opt-in rejected: %v", err)
+	}
+	cfg.IngestDatabaseURL = "postgres://user:secret@other.example.test/eye?sslmode=disable"
+	if err := cfg.ValidateForProduction(); err == nil {
+		t.Fatal("Compose opt-in must not allow other remote hosts")
+	}
+	if err := validatePostgresTransport("host=postgres,other.example.test user=test sslmode=disable", true); err == nil {
+		t.Fatal("Compose opt-in must not allow unverified remote fallbacks")
 	}
 }
