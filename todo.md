@@ -57,7 +57,7 @@ The dashboard now supports a 12-column draggable and resizable grid, a searchabl
 
 Review date 2026-12-26. Findings are based on the current route components and their shared controls. These are proposed improvements and verification tasks. Route names refer to `admin/src/app`, with authenticated routes under `(dashboard)`. The route coverage includes detail clients and legacy redirects. Validate behavior with populated data and different permissions before marking work complete.
 
-Completed in the latest admin update: searchable shared selectors, grouped editable widget templates, live arrival highlighting, query result stale warnings, and retention percentage formatting and table descriptions. Remaining verification is tracked below.
+Completed in the latest admin update: shared UI primitives consolidated in DesignSystem.tsx, confirmation dialogs using the shared dialog, searchable shared selectors, grouped editable widget templates, live arrival highlighting, query result stale warnings, and retention percentage formatting and table descriptions. Remaining verification is tracked below.
 
 ### Shared design and interaction
 
