@@ -1,4 +1,5 @@
 "use client";
+import { ActionDialog } from "@/components/ActionDialog";
 import { PageHeader, Section, FormField, Button, Input, Label, Select, Textarea, Badge } from "@/components/DesignSystem";
 
 import { useCallback, useEffect, useState } from "react";
@@ -9,6 +10,7 @@ import { useToast } from "@/components/Toast";
 import { useTenant } from "@/components/TenantContext";
 
 export default function SchemasPage() {
+  const [createOpen, setCreateOpen] = useState(false);
   const { tenantId: globalTenant } = useTenant();
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [tenantId, setTenantId] = useState("");
@@ -73,6 +75,7 @@ export default function SchemasPage() {
       await api.schemas.register(tenantId, name.trim(), definition);
       push("success", `Registered "${name.trim()}"`);
       setName("");
+      setCreateOpen(false);
       await loadSchemas(tenantId);
     } catch (e) {
       push("error", e instanceof ApiError ? e.message : "Failed to register schema");
@@ -108,8 +111,7 @@ export default function SchemasPage() {
         description={<>Register and version event payload schemas per tenant.</>}
       />
 
-      <Section title="Register schema" className="mt-6">
-        <div className="space-y-3 p-5">
+      <div className="mt-4 max-w-sm">
           <div>
             <Label>Tenant</Label>
             <Select searchable value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
@@ -121,6 +123,9 @@ export default function SchemasPage() {
               ))}
             </Select>
           </div>
+      </div>
+      <div className="mt-4"><ActionDialog title="Register schema" open={createOpen} onOpenChange={setCreateOpen}>
+        <div className="space-y-3 p-5">
           <FormField label={<>Schema name</>}>
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="click_event" />
           </FormField>
@@ -133,7 +138,7 @@ export default function SchemasPage() {
             Register version
           </Button>
         </div>
-      </Section>
+      </ActionDialog></div>
 
       <Section title={`Versions for this tenant (${schemas.length})`} className="mt-6">
         <DataTable

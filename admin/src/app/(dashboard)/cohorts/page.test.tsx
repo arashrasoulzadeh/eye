@@ -56,6 +56,7 @@ describe("CohortsPage", () => {
     renderPage();
     await waitFor(() => expect(screen.getByText("power_users")).toBeInTheDocument());
 
+    fireEvent.click(screen.getByRole("button", { name: "New cohort" }));
     fireEvent.change(screen.getByPlaceholderText("power_users"), { target: { value: "new" } });
     fireEvent.change(screen.getByPlaceholderText("purchase"), { target: { value: "signup" } });
     fireEvent.click(screen.getByText("Create cohort"));

@@ -16,6 +16,7 @@ import (
 type DimensionFilter struct { Key string `json:"key"`; Value string `json:"value"`; Mode string `json:"mode"` }
 type DimensionInput struct {
  PageViewDetails bool `json:"page_view_details"`
+ PageViewRoutes []string `json:"page_view_routes"`
  PageViewParent *string `json:"page_view_parent"`
  DiscoverCorrelations bool `json:"discover_correlations"`
  Filters []DimensionFilter `json:"filters"`
@@ -133,6 +134,7 @@ func (q *QueryService) analyzeDimensions(ctx context.Context,in DimensionInput)(
  for _,f:=range in.Filters{if f.Key==""{return out,fmt.Errorf("empty filter key")};switch f.Mode{case "equal","not_equal","contains","exists","missing":default:return out,fmt.Errorf("invalid filter operator")}}
  switch in.TimeBucket{case "","hour","day","month":default:return out,fmt.Errorf("invalid time bucket")}
  ctx,cancel:=context.WithTimeout(ctx,8*time.Second);defer cancel()
+ if len(in.PageViewRoutes)>0 && !in.PageViewDetails {return DimensionResult{}, fmt.Errorf("page view routes require page view details")}
  if in.PageViewDetails {return q.pageViewDetails(ctx,in)}
  type bucket struct{row DimensionRow; n int; distinct map[string]bool; samples []float64; mean,m2 float64}
  sampleCount:=0

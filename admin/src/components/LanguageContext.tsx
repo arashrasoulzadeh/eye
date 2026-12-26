@@ -7,6 +7,15 @@ type LanguageContextValue = { language: Language; setLanguage: (language: Langua
 const LanguageContext = createContext<LanguageContextValue | null>(null);
 const STORAGE_KEY = "eye.admin.language";
 const BOARD_LABELS: Record<string, string> = {
+  "Edit route templates": "ویرایش الگوهای مسیر",
+  "Route templates": "الگوهای مسیر",
+  "Enter one path per line. Use :name for a variable segment. The first matching template wins. Saved in this browser for this tenant.": "هر مسیر را در یک خط وارد کنید. برای بخش متغیر از :name استفاده کنید. اولین الگوی منطبق انتخاب می‌شود. تنظیمات در این مرورگر برای این تنانت ذخیره می‌شود.",
+  "Invalid or duplicate route template": "الگوی مسیر نامعتبر یا تکراری است",
+  "Apply": "اعمال",
+  "Register schema": "ثبت طرح‌واره",
+  "Create or update flag": "ایجاد یا به‌روزرسانی پرچم",
+  "New cohort": "گروه جدید",
+  "New tenant": "تنانت جدید",
   "Search user profiles": "جست‌وجوی پروفایل کاربران",
   "Search IP or browser": "جست‌وجوی IP یا مرورگر",
   "Saved visualization": "نمایش ذخیره‌شده",

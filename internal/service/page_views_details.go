@@ -22,6 +22,9 @@ func (q *QueryService) pageViewDetails(ctx context.Context, in DimensionInput) (
 		(in.PageViewParent != nil && (in.Group != "@path" || len(*in.PageViewParent) > 2048)) {
 		return out, fmt.Errorf("invalid page view detail scope")
 	}
+	if err := validatePageViewRoutes(in.PageViewRoutes); err != nil {
+		return out, err
+	}
 	type bucket struct {
 		row             DimensionRow
 		users, sessions map[string]struct{}
@@ -72,10 +75,10 @@ func (q *QueryService) pageViewDetails(ctx context.Context, in DimensionInput) (
 			if json.Unmarshal([]byte(raw.String), &dims) != nil {
 				continue
 			}
-			if in.PageViewParent != nil && pageViewGroup(dims, "@smart_path") != *in.PageViewParent {
+			if in.PageViewParent != nil && pageViewRouteGroup(dims, "@smart_path", in.PageViewRoutes) != *in.PageViewParent {
 				continue
 			}
-			group := pageViewGroup(dims, in.Group)
+			group := pageViewRouteGroup(dims, in.Group, in.PageViewRoutes)
 			if group == "(missing)" {
 				continue
 			}

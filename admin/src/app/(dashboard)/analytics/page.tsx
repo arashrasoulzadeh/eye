@@ -3,6 +3,7 @@ import { useConfirm } from "@/components/useConfirm";
 import { Tabs, Dialog, PageHeader, Section, ControlInput, Notice, SmartSelect as ControlSelect, Button, Card, Combobox, JsonView } from "@/components/DesignSystem";
 
 
+import { parsePageViewRoutes } from "@/lib/page-view-routes";
 import { SavedReportRename } from "@/components/SavedReportRename";
 import { SavedReportShare, SharedReportGate } from "@/components/SharedReportGate";
 import { parseSharedReport } from "@/lib/shared-report";
@@ -812,6 +813,8 @@ function MetricSparkline({ values }: { values: number[] }) {
     </svg>
   );
 }
+const EMPTY_PAGE_ROUTES: string[] = [];
+
 function TopPageViews({
   tenantId,
   from,
@@ -826,7 +829,18 @@ function TopPageViews({
   const [mode, setMode] = useState("@smart_path");
   const { language } = useLanguage();
   const t = (value: string) => translate(value, language);
-  const scope = JSON.stringify([tenantId, from, to]);
+  const [routeSettings, setRouteSettings] = useState<{ tenant: string; routes: string[] }>({ tenant: "", routes: [] });
+  const routes = routeSettings.tenant === tenantId ? routeSettings.routes : EMPTY_PAGE_ROUTES;
+  const [routeOpen, setRouteOpen] = useState(false);
+  const [routeDraft, setRouteDraft] = useState("");
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem("eye.page-view-routes." + tenantId);
+      setRouteSettings({ tenant: tenantId, routes: parsePageViewRoutes(stored ?? "") ?? [] });
+    } catch { setRouteSettings({ tenant: tenantId, routes: [] }); }
+  }, [tenantId]);
+  const parsedRoutes = parsePageViewRoutes(routeDraft);
+  const scope = JSON.stringify([tenantId, from, to, routes]);
   const [drill, setDrill] = useState<{ scope: string; group: string } | null>(null);
   const parent = drill?.scope === scope && mode === "@smart_path" ? drill.group : undefined;
   const [result, setResult] = useState<{
@@ -836,7 +850,7 @@ function TopPageViews({
     matched?: number;
     error?: string;
   }>();
-  const key = JSON.stringify([tenantId, from, to, revision, mode, parent]);
+  const key = JSON.stringify([tenantId, from, to, revision, mode, parent, routes]);
   useEffect(() => {
     if (!tenantId || !to) return;
     const controller = new AbortController();
@@ -854,6 +868,7 @@ function TopPageViews({
         full_range: true,
         page_view_details: true,
         page_view_parent: parent,
+        page_view_routes: mode === "@smart_path" ? routes : [],
       }),
     })
       .then(async (r) => {
@@ -868,7 +883,7 @@ function TopPageViews({
         if (!controller.signal.aborted) setResult({ key, rows: [], error: "Page views unavailable" });
       });
     return () => controller.abort();
-  }, [key, tenantId, from, to, mode, parent]);
+  }, [key, tenantId, from, to, mode, parent, routes]);
   const current = result?.key === key ? result : undefined;
   const rows = (current?.rows ?? [])
     .filter((r) => r.group !== "(missing)")
@@ -894,6 +909,22 @@ function TopPageViews({
         <p className="text-xs text-fg-muted">
           {t("Page views in the selected time range. Smart paths group numeric IDs and UUIDs; page titles fall back to paths.")}
         </p>
+        {mode === "@smart_path" && <Button variant="secondary" onClick={() => {
+          setRouteDraft(routes.join("\n")); setRouteOpen(true);
+        }}>{t("Edit route templates")}</Button>}
+        {routeOpen && <Dialog title={t("Edit route templates")} onClose={() => setRouteOpen(false)}>
+          <div className="space-y-3">
+            <p className="text-sm text-fg-muted">{t("Enter one path per line. Use :name for a variable segment. The first matching template wins. Saved in this browser for this tenant.")}</p>
+            <textarea aria-label={t("Route templates")} className="w-full rounded border border-border bg-surface p-3 font-mono text-sm" rows={6}
+              value={routeDraft} onChange={(e) => setRouteDraft(e.target.value)} placeholder="/products/:product" />
+            {!parsedRoutes && <Notice tone="danger">{t("Invalid or duplicate route template")}</Notice>}
+            <Button disabled={!parsedRoutes} onClick={() => {
+              if (!parsedRoutes) return;
+              setRouteSettings({ tenant: tenantId, routes: parsedRoutes }); setDrill(null); setRouteOpen(false);
+              try { localStorage.setItem("eye.page-view-routes." + tenantId, parsedRoutes.join("\n")); } catch {}
+            }}>{t("Apply")}</Button>
+          </div>
+        </Dialog>}
         {parent && <button type="button" className="text-sm text-accent" onClick={() => setDrill(null)}>
           ← {t("Back to smart paths")} · <bdi>{parent}</bdi>
         </button>}
