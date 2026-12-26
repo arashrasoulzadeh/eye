@@ -238,7 +238,7 @@ jobs:
   promote:
     needs: [prepare, publish, validate-main]
     if: >-
-      needs.publish.result == 'success' && needs.validate-main.result == 'success' &&
+      always() && needs.publish.result == 'success' && needs.validate-main.result == 'success' &&
       github.ref == 'refs/heads/main'
     concurrency:
       group: eye-promote-main
