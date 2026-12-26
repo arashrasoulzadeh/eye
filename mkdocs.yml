@@ -38,6 +38,7 @@ nav:
     - Admin overview: admin/README.md
     - Application routes: admin/routes.md
     - Analytics and SQL: admin/exploration.md
+    - Page view grouping: page-view-grouping.md
     - SQL reference: admin/sql.md
     - Management handbook: admin/management.md
   - API Reference:
