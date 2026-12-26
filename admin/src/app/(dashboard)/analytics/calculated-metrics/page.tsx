@@ -1,14 +1,10 @@
 "use client";
-import { PageHeader, Section, ControlInput } from "@/components/DesignSystem";
-import { SmartSelect as ControlSelect } from "@/components/SmartSelect";
+import { PageHeader, Section, ControlInput, SmartSelect as ControlSelect, Button, StatCard, ConfirmDialog } from "@/components/DesignSystem";
 
-import { Button } from "@/components/Button";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api";
-import { StatCard } from "@/components/Card";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { translate, useLanguage } from "@/components/LanguageContext";
 import { useTenant } from "@/components/TenantContext";
 import { formatTimeRange, useTimeRange } from "@/components/TimeRangeContext";

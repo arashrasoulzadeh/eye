@@ -1,14 +1,10 @@
 "use client";
-import { PageHeader, Section } from "@/components/DesignSystem";
+import { PageHeader, Section, Button, Input, Label, ConfirmDialog, CopyButton } from "@/components/DesignSystem";
 
 import { useCallback, useEffect, useState } from "react";
 import { api, Tenant, ApiError } from "@/lib/api";
 
-import { Button } from "@/components/Button";
-import { Input, Label } from "@/components/Input";
 import { DataTable, Column, TableQuery } from "@/components/DataTable";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { CopyButton } from "@/components/CopyButton";
 import { useToast } from "@/components/Toast";
 
 export default function TenantsPage() {

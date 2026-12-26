@@ -1,15 +1,11 @@
 "use client";
-import { Section, PageHeader } from "@/components/DesignSystem";
+import { Section, PageHeader, StatCard, Combobox, Badge, JsonView } from "@/components/DesignSystem";
 
 import { IntelligenceTags } from "@/components/IntelligenceTags";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, Event, Session, Tenant, ApiError } from "@/lib/api";
-import { StatCard } from "@/components/Card";
-import { Combobox } from "@/components/Combobox";
 import { LineTrend, BarBreakdown } from "@/components/Chart";
-import { Badge } from "@/components/Badge";
 import { EntityLink } from "@/components/EntityLink";
-import { JsonView } from "@/components/JsonView";
 import { useTenant } from "@/components/TenantContext";
 import { useTimeRange } from "@/components/TimeRangeContext";
 

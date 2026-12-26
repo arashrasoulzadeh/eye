@@ -1,12 +1,10 @@
 "use client";
 import { useConfirm } from "@/components/useConfirm";
-import { PageHeader, Section, ControlInput } from "@/components/DesignSystem";
+import { PageHeader, Section, ControlInput, Combobox, Button } from "@/components/DesignSystem";
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { api, Question, Tenant } from "@/lib/api";
 
-import { Combobox } from "@/components/Combobox";
-import { Button } from "@/components/Button";
 import { DataTable, Column, TableQuery } from "@/components/DataTable";
 import { useTenant } from "@/components/TenantContext";
 

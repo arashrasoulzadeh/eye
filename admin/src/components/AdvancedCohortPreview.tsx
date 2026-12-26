@@ -1,10 +1,9 @@
 "use client";
 
-import { ControlInput } from "@/components/DesignSystem";
-import { SmartSelect as ControlSelect } from "@/components/SmartSelect";
+import { ControlInput, SmartSelect as ControlSelect } from "@/components/DesignSystem";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
-import { Card, CardHeader } from "./Card";
+import { Card, CardHeader } from "./DesignSystem";
 import { translate, useLanguage } from "./LanguageContext";
 import { useTimeRange } from "./TimeRangeContext";
 

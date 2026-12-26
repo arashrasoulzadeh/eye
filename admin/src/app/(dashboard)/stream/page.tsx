@@ -1,10 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { PageHeader, Notice } from "@/components/DesignSystem";
-import { Button } from "@/components/Button";
+import { PageHeader, Notice, Button, FilterBar } from "@/components/DesignSystem";
 import { EventNameSelect } from "@/components/EventNameSelect";
-import { FilterBar } from "@/components/FilterBar";
 import { DataTable } from "@/components/DataTable";
 import { EventExplorer } from "@/components/EventExplorer";
 import { eventColumns } from "@/components/EventColumns";

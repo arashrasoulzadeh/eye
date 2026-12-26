@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Combobox, type ComboOption } from "./Combobox";
+import { Combobox, type ComboOption } from "./DesignSystem";
 import { translate, useLanguage } from "./LanguageContext";
 
 export function RemoteSelect({ id, value, onChange, loadOptions, placeholder }: {

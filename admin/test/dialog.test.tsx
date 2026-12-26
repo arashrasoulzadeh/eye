@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { Dialog } from "@/components/Dialog";
+import { Dialog } from "@/components/DesignSystem";
 
 afterEach(cleanup);
 

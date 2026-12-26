@@ -1,13 +1,11 @@
 "use client";
-import { PageHeader, Section } from "@/components/DesignSystem";
+import { PageHeader, Section, StatCard, JsonView } from "@/components/DesignSystem";
 
 import { useTenant } from "@/components/TenantContext";
 import { IntelligenceTags } from "@/components/IntelligenceTags";
 import { useEffect, useMemo, useState } from "react";
 import { api, Event, Session } from "@/lib/api";
-import { StatCard } from "@/components/Card";
 import { EntityLink } from "@/components/EntityLink";
-import { JsonView } from "@/components/JsonView";
 import Link from "next/link";
 import { useTimeRange } from "@/components/TimeRangeContext";
 

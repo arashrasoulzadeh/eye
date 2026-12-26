@@ -1,10 +1,9 @@
 "use client";
-import { Section, ControlInput, Notice } from "@/components/DesignSystem";
+import { Section, ControlInput, Notice, Button } from "@/components/DesignSystem";
 
 import { useTimeRange } from "@/components/TimeRangeContext";
 import { useEffect, useState } from "react";
 import { useTenant } from "@/components/TenantContext";
-import { Button } from "@/components/Button";
 
 import { translate, useLanguage } from "@/components/LanguageContext";
 

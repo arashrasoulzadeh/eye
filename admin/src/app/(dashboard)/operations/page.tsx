@@ -1,11 +1,9 @@
 "use client";
-import { Section, ControlInput, PageHeader } from "@/components/DesignSystem";
+import { Section, ControlInput, PageHeader, Button, Combobox } from "@/components/DesignSystem";
 
 import { useCallback, useEffect, useState } from "react";
 import { api, Tenant, ApiError } from "@/lib/api";
 
-import { Button } from "@/components/Button";
-import { Combobox } from "@/components/Combobox";
 import { useTenant } from "@/components/TenantContext";
 
 function JsonRows({ values }: { values: unknown[] }) {

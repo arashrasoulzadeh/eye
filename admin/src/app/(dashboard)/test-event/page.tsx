@@ -1,15 +1,11 @@
 "use client";
-import { Section, ControlInput, PageTitle } from "@/components/DesignSystem";
+import { Section, ControlInput, PageTitle, FormField, Button, Input, Label, Select, Textarea, Badge } from "@/components/DesignSystem";
 
-import { FormField } from "@/components/FormField";
 import { IntelligenceTags } from "@/components/IntelligenceTags";
 import { useTimeRange } from "@/components/TimeRangeContext";
 import { useCallback, useEffect, useState } from "react";
 import { api, Tenant, Session, Event, ApiError } from "@/lib/api";
 
-import { Button } from "@/components/Button";
-import { Input, Label, Select, Textarea } from "@/components/Input";
-import { Badge } from "@/components/Badge";
 import { EntityLink } from "@/components/EntityLink";
 import { useToast } from "@/components/Toast";
 import { useTenant } from "@/components/TenantContext";

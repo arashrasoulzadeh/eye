@@ -1,5 +1,5 @@
 "use client";
-import { PageHeader, Section, PageTitle } from "@/components/DesignSystem";
+import { PageHeader, Section, PageTitle, Badge, JsonView } from "@/components/DesignSystem";
 
 import { useRequestGate } from "@/lib/request-gate";
 import { useTenant } from "@/components/TenantContext";
@@ -11,9 +11,7 @@ import Link from "next/link";
 import { api, Session, Event, Tenant, ApiError } from "@/lib/api";
 
 import { DataTable, Column, TableQuery } from "@/components/DataTable";
-import { Badge } from "@/components/Badge";
 import { EntityLink } from "@/components/EntityLink";
-import { JsonView } from "@/components/JsonView";
 import { useToast } from "@/components/Toast";
 import { translate, useLanguage } from "@/components/LanguageContext";
 import { startDurableSessionStream, type DurableSessionStatus } from "@/lib/durable-session-stream";

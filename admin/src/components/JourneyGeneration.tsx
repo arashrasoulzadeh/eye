@@ -1,10 +1,7 @@
 "use client";
 
-import { ControlInput } from "@/components/DesignSystem";
-import { SmartSelect as ControlSelect } from "@/components/SmartSelect";
+import { ControlInput, SmartSelect as ControlSelect, Button, Card, CardHeader } from "@/components/DesignSystem";
 import { useState } from "react";
-import { Button } from "@/components/Button";
-import { Card, CardHeader } from "@/components/Card";
 import { translate, useLanguage } from "@/components/LanguageContext";
 
 type Result = {

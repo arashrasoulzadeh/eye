@@ -1,11 +1,9 @@
 "use client";
-import { PageHeader, Section } from "@/components/DesignSystem";
+import { PageHeader, Section, Button, Combobox } from "@/components/DesignSystem";
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 
-import { Button } from "@/components/Button";
-import { Combobox } from "@/components/Combobox";
 import { useTenant } from "@/components/TenantContext";
 import { translate, useLanguage } from "@/components/LanguageContext";
 import { useTimeRange } from "@/components/TimeRangeContext";

@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
-import { CopyButton } from "./CopyButton";
+import { CopyButton } from "./DesignSystem";
 
 it("reports clipboard rejection instead of pretending it succeeded, and does not submit its form", async () => {
   const user = userEvent.setup();

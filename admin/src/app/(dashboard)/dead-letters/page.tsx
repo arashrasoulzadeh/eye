@@ -1,13 +1,10 @@
 "use client";
 import { useConfirm } from "@/components/useConfirm";
-import { Section, ControlInput, PageHeader } from "@/components/DesignSystem";
-import { SmartSelect as ControlSelect } from "@/components/SmartSelect";
+import { Section, ControlInput, PageHeader, SmartSelect as ControlSelect, Button, JsonView } from "@/components/DesignSystem";
 
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 
-import { Button } from "@/components/Button";
-import { JsonView } from "@/components/JsonView";
 type DeadLetter = {
   ID: string;
   URL: string;

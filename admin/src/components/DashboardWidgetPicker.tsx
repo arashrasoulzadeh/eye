@@ -1,8 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Dialog } from "./Dialog";
-import { Button } from "./Button";
+import { Dialog, Button } from "./DesignSystem";
 import { translate, useLanguage } from "./LanguageContext";
 import { WIDGETS } from "@/lib/dashboard-layout";
 import type { WidgetType, WidgetVisualization } from "@/lib/api";

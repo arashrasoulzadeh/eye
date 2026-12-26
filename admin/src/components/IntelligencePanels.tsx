@@ -2,10 +2,8 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
-import { Button } from "./Button";
-import { ControlInput, ControlSelect, Notice, Section } from "./DesignSystem";
+import { Button, ControlInput, ControlSelect, Notice, Section, JsonView } from "./DesignSystem";
 import { DataTable, type Column } from "./DataTable";
-import { JsonView } from "./JsonView";
 import { useConfirm } from "./useConfirm";
 import { translate, useLanguage } from "./LanguageContext";
 

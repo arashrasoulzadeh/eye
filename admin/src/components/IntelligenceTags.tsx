@@ -1,6 +1,6 @@
 "use client";
 
-import { Badge } from "@/components/Badge";
+import { Badge } from "@/components/DesignSystem";
 import { translate, useLanguage } from "@/components/LanguageContext";
 
 export function IntelligenceTags({ tags, compact = false }: { tags?: string[] | null; compact?: boolean }) {

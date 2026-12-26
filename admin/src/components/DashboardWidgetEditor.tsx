@@ -1,9 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Dialog } from "./Dialog";
-import { Button } from "./Button";
-import { SmartSelect } from "./SmartSelect";
+import { Dialog, Button, SmartSelect } from "./DesignSystem";
 import { CustomDashboardWidget } from "./CustomDashboardWidget";
 import { translate, useLanguage } from "./LanguageContext";
 import { defaultCustomConfig, widgetColumns, widgetQueryConfig, WIDGETS } from "@/lib/dashboard-layout";

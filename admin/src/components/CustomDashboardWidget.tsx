@@ -2,14 +2,7 @@
 
 import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
-import {
-  ControlInput,
-  ControlSelect,
-  ControlTextarea,
-  EmptyState,
-  Notice,
-} from "./DesignSystem";
-import { Button } from "./Button";
+import { ControlInput, ControlSelect, ControlTextarea, EmptyState, Notice, Button } from "./DesignSystem";
 import { translate, useLanguage } from "./LanguageContext";
 import type { CustomWidgetConfig, WidgetVisualization } from "@/lib/api";
 

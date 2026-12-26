@@ -1,6 +1,5 @@
 "use client";
-import { ControlInput, Notice, PageTitle } from "@/components/DesignSystem";
-import { SmartSelect as ControlSelect } from "@/components/SmartSelect";
+import { ControlInput, Notice, PageTitle, SmartSelect as ControlSelect } from "@/components/DesignSystem";
 import { useState, useEffect, useRef } from "react";
 import {
   BarChart,

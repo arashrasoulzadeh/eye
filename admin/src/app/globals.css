@@ -394,6 +394,9 @@ html[lang="fa"] .eye-surface-title {
     color: var(--fg);
     box-shadow: 0 16px 48px rgb(0 0 0 / 0.18);
   }
+  .eye-command-panel.eye-dialog-compact {
+    max-width: 24rem;
+  }
   .eye-command-search {
     display: flex;
     align-items: center;

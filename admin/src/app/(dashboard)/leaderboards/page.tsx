@@ -1,8 +1,7 @@
 "use client";
 import { useConfirm } from "@/components/useConfirm";
 
-import { ControlInput, PageTitle } from "@/components/DesignSystem";
-import { SmartSelect as ControlSelect } from "@/components/SmartSelect";
+import { ControlInput, PageTitle, SmartSelect as ControlSelect } from "@/components/DesignSystem";
 import { useEffect, useState } from "react";
 import { useTenant } from "@/components/TenantContext";
 import { translate, useLanguage } from "@/components/LanguageContext";

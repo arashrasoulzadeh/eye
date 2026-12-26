@@ -1,15 +1,10 @@
 "use client";
-import { PageHeader, Section } from "@/components/DesignSystem";
+import { PageHeader, Section, Button, Input, Label, Select, Combobox, ComboOption, Badge, ConfirmDialog } from "@/components/DesignSystem";
 
 import { useCallback, useEffect, useState } from "react";
 import { api, AlertRule, Tenant, ApiError } from "@/lib/api";
 
-import { Button } from "@/components/Button";
-import { Input, Label, Select } from "@/components/Input";
-import { Combobox, ComboOption } from "@/components/Combobox";
 import { DataTable, Column, TableQuery } from "@/components/DataTable";
-import { Badge } from "@/components/Badge";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useToast } from "@/components/Toast";
 import { useTenant } from "@/components/TenantContext";
 

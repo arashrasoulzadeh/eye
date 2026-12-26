@@ -27,7 +27,7 @@ it("provides semantic sections and distinct feedback states", () => {
 });
 
 it("associates form labels and errors with their controls", async () => {
-  const { FormField } = await import("@/components/FormField");
+  const { FormField } = await import("@/components/DesignSystem");
   render(
     <FormField label="Name" error="Name is required">
       <input />

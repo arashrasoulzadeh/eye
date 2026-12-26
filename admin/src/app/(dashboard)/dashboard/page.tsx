@@ -1,14 +1,12 @@
 "use client";
 import { useConfirm } from "@/components/useConfirm";
 
-import { ControlInput, Notice, PageTitle } from "@/components/DesignSystem";
-import { SmartSelect as ControlSelect } from "@/components/SmartSelect";
+import { ControlInput, Notice, PageTitle, SmartSelect as ControlSelect, Button } from "@/components/DesignSystem";
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import dynamic from "next/dynamic";
 import { useTenant } from "@/components/TenantContext";
 import { useTimeRange, formatTimeRange } from "@/components/TimeRangeContext";
 import { translate, useLanguage } from "@/components/LanguageContext";
-import { Button } from "@/components/Button";
 import { DashboardEvents } from "@/components/DashboardEvents";
 import { PinnedFunnelCard } from "@/components/PinnedFunnelCard";
 import { CustomDashboardWidget } from "@/components/CustomDashboardWidget";

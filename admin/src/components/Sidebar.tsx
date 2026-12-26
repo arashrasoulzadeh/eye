@@ -4,7 +4,7 @@ import Link from "next/link";
 import { EyeMark, NavigationGlyph } from "@/components/NavigationGlyph";
 import { useId, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Combobox } from "@/components/Combobox";
+import { Combobox } from "@/components/DesignSystem";
 import { useTenant } from "@/components/TenantContext";
 import { TimeRangeSelector } from "@/components/TimeRangeContext";
 import { LanguageSwitcher, translate, useLanguage } from "@/components/LanguageContext";

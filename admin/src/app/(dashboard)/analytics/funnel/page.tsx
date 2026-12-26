@@ -1,12 +1,9 @@
 "use client";
-import { PageHeader, Section, ControlInput, Notice } from "@/components/DesignSystem";
+import { PageHeader, Section, ControlInput, Notice, Card, StatCard, Button, Combobox } from "@/components/DesignSystem";
 
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
-import { Card, StatCard } from "@/components/Card";
-import { Button } from "@/components/Button";
-import { Combobox } from "@/components/Combobox";
 import { translate, useLanguage } from "@/components/LanguageContext";
 import { formatEventLabel, funnelSummary, type PinnedFunnel } from "@/lib/funnel";
 import { useTenant } from "@/components/TenantContext";

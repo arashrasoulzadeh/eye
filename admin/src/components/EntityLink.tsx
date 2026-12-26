@@ -1,6 +1,6 @@
 "use client";
 import { IntelligenceTags } from "@/components/IntelligenceTags";
-import { CopyButton } from "@/components/CopyButton";
+import { CopyButton } from "@/components/DesignSystem";
 
 /**
  * A short, navigable reference to a tenant or session: the truncated id

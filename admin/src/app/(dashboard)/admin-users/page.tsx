@@ -1,15 +1,10 @@
 "use client";
-import { Section, PageHeader } from "@/components/DesignSystem";
+import { Section, PageHeader, FormField, Button, ConfirmDialog, Input, Label, Select, Badge } from "@/components/DesignSystem";
 
-import { FormField } from "@/components/FormField";
 import { useCallback, useEffect, useState } from "react";
 import { api, AdminUser, ApiError } from "@/lib/api";
 
-import { Button } from "@/components/Button";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { Input, Label, Select } from "@/components/Input";
 import { DataTable, Column, TableQuery } from "@/components/DataTable";
-import { Badge } from "@/components/Badge";
 import { useToast } from "@/components/Toast";
 
 const empty = {
