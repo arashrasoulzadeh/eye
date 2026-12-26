@@ -4,7 +4,7 @@ import { Section, PageHeader, StatCard, Combobox, Badge, JsonView } from "@/comp
 import { PageControls } from "@/components/PageControls";
 import { translate, useLanguage } from "@/components/LanguageContext";
 import { IntelligenceTags } from "@/components/IntelligenceTags";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, Event, Session, Tenant, ApiError } from "@/lib/api";
 import { LineTrend, BarBreakdown } from "@/components/Chart";
 import { EntityLink } from "@/components/EntityLink";
@@ -55,6 +55,13 @@ export default function UsersPage() {
   const { language } = useLanguage();
   const t = (s: string) => translate(s, language);
   const [profilePage, setProfilePage] = useState(0), [eventPage, setEventPage] = useState(0);
+  const [search, setSearch] = useState(""), [profileFilter, setProfileFilter] = useState("");
+  const request = useRef(0);
+  const invalidateRequests = useCallback(() => { request.current++; }, []);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setProfileFilter(search.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
   const [profileTotal, setProfileTotal] = useState(0), [eventTotal, setEventTotal] = useState(0);
   const { tenantId: globalTenant, loading: scopeLoading, setTenantId: setGlobalTenant } = useTenant();
   const { from: globalFrom, to: globalTo } = useTimeRange();
@@ -67,6 +74,7 @@ export default function UsersPage() {
   useEffect(() => { setProfilePage(0); setEventPage(0); }, [globalTenant, globalFrom, globalTo]);
   const load = useCallback(async () => {
     if (scopeLoading || !globalTo) return;
+    const id = ++request.current;
     setLoading(true);
     setError("");
     try {
@@ -74,6 +82,7 @@ export default function UsersPage() {
         api.sessions.list({
           include_user_tags: true,
           profiles: true,
+          filter: profileFilter,
           ...(tenant ? { tenant_id: tenant } : {}),
           limit: 25,
           offset: profilePage * 25,
@@ -91,16 +100,17 @@ export default function UsersPage() {
           to_ts: globalTo,
         }),
       ]);
+      if (id !== request.current) return;
       setSessions(sessionPage.items);
       setProfileTotal(sessionPage.total);
       setEvents(recent.items);
       setEventTotal(recent.total);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Failed to load users");
+      if (id === request.current) setError(e instanceof ApiError ? e.message : "Failed to load users");
     } finally {
-      setLoading(false);
+      if (id === request.current) setLoading(false);
     }
-  }, [scopeLoading, globalFrom, globalTo, tenant, profilePage, eventPage]);
+  }, [scopeLoading, globalFrom, globalTo, tenant, profilePage, eventPage, profileFilter]);
   useEffect(() => {
     api.tenants
       .list()
@@ -116,8 +126,8 @@ export default function UsersPage() {
   useEffect(() => {
     void load();
     const timer = window.setInterval(() => void load(), 15000);
-    return () => window.clearInterval(timer);
-  }, [load]);
+    return () => { window.clearInterval(timer); invalidateRequests(); };
+  }, [load, invalidateRequests]);
 
   const tagsByUser = new Map<string, Set<string>>();
   sessions.forEach((session) => {
@@ -269,6 +279,13 @@ export default function UsersPage() {
         action={<span className="text-xs text-fg-muted">{loading ? "Refreshing…" : "Live snapshot"}</span>}
         className="mt-6"
       >
+        <div className="border-b border-border p-4">
+          <label className="block space-y-1 text-sm">
+            <span>{t("Search user profiles")}</span>
+            <input type="search" value={search} onChange={e => { setSearch(e.target.value); setProfilePage(0); }}
+              placeholder={t("Search IP or browser")} className="w-full max-w-sm rounded-lg border border-border bg-surface px-3 py-2" />
+          </label>
+        </div>
         {!users.length && !loading ? (
           <p className="p-5 text-sm text-fg-muted">No users found for this tenant.</p>
         ) : (
