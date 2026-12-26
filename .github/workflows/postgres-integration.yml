@@ -106,6 +106,69 @@ jobs:
           DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
           RUNTIME_DATABASE_URL: postgres://eye_runtime:eye-runtime-test@localhost:5432/eye?sslmode=disable
           INGEST_DATABASE_URL: postgres://eye_ingest:eye-ingest-test@localhost:5432/eye?sslmode=disable
+      - name: Sustained PostgreSQL ingestion and cleanup measurements
+        run: |
+          set -o pipefail
+          go test ./tests/server -run '^TestPostgresIngestSustainedLoad$' -v -count=1 -timeout=3m | tee postgres-ingest-load.txt
+          go test ./internal/storage -run '^TestPostgresReceiptCleanupCapacity$' -v -count=1 -timeout=2m | tee -a postgres-ingest-load.txt
+          grep -E 'INGEST_LOAD|RECEIPT_CLEANUP' postgres-ingest-load.txt >> "$GITHUB_STEP_SUMMARY"
+        env:
+          EYE_RUN_INGEST_LOAD: "1"
+          DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
+          RLS_DATABASE_URL: postgres://eye_app:eye-app-test@localhost:5432/eye?sslmode=disable
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: postgres-ingest-load
+          path: postgres-ingest-load.txt
+          if-no-files-found: ignore
+
+  postgres-recovery:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: timescale/timescaledb:latest-pg17
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: eye
+          POSTGRES_USER: eye
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U eye -d eye"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - name: Migrate disposable recovery database
+        run: go run ./server/cmd/server
+        env:
+          EYE_ENV: integration
+          DB_DRIVER: postgres
+          DB_MIGRATION_MODE: only
+          ENABLE_POSTGRES_RLS: "true"
+          DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
+      - name: Initialize recovery row-level security
+        run: |
+          export PGPASSWORD=test
+          psql -h localhost -U eye -d eye -v ON_ERROR_STOP=1 -c "CREATE ROLE eye_app LOGIN PASSWORD 'eye-app-test' NOSUPERUSER NOCREATEDB NOCREATEROLE;"
+          psql -h localhost -U eye -d eye -v ON_ERROR_STOP=1 -c "GRANT CONNECT ON DATABASE eye TO eye_app; GRANT USAGE ON SCHEMA public TO eye_app; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO eye_app; GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO eye_app;"
+          go test ./internal/storage -run '^TestPostgresRLSRejectsCrossTenantRead$' -v -count=1
+        env:
+          DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
+          RLS_DATABASE_URL: postgres://eye_app:eye-app-test@localhost:5432/eye?sslmode=disable
+      - name: Provision recovery roles and quota ledger
+        run: |
+          set -euo pipefail
+          export PGPASSWORD=test
+          for file in deploy/postgres/runtime-role.sql deploy/postgres/ingest-role.sql deploy/postgres/monthly-usage.sql; do
+            psql -h localhost -U eye -d eye -v ON_ERROR_STOP=1 -f "$file"
+          done
+          psql -h localhost -U eye -d eye -v ON_ERROR_STOP=1 -f deploy/postgres/runtime-role.sql
+          psql -h localhost -U eye -d eye -v ON_ERROR_STOP=1 -f deploy/postgres/ingest-role.sql
+          psql -h localhost -U eye -d eye -v ON_ERROR_STOP=1 -c "ALTER ROLE eye_runtime PASSWORD 'eye-runtime-test'; ALTER ROLE eye_ingest PASSWORD 'eye-ingest-test';"
       - name: Verify drain recovery after PostgreSQL backend termination
         run: go test ./server/cmd/server -run '^TestPostgresIngestWorkerConnectionLoss$' -v -count=1 -timeout=2m
         env:
@@ -133,19 +196,3 @@ jobs:
           EYE_TEST_POSTGRES_RESTART_CONTAINER: ${{ job.services.postgres.id }}
           RUNTIME_DATABASE_URL: postgres://eye_runtime:eye-runtime-test@localhost:5432/eye?sslmode=disable
           INGEST_DATABASE_URL: postgres://eye_ingest:eye-ingest-test@localhost:5432/eye?sslmode=disable
-      - name: Sustained PostgreSQL ingestion and cleanup measurements
-        run: |
-          set -o pipefail
-          go test ./tests/server -run '^TestPostgresIngestSustainedLoad$' -v -count=1 -timeout=3m | tee postgres-ingest-load.txt
-          go test ./internal/storage -run '^TestPostgresReceiptCleanupCapacity$' -v -count=1 -timeout=2m | tee -a postgres-ingest-load.txt
-          grep -E 'INGEST_LOAD|RECEIPT_CLEANUP' postgres-ingest-load.txt >> "$GITHUB_STEP_SUMMARY"
-        env:
-          EYE_RUN_INGEST_LOAD: "1"
-          DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
-          RLS_DATABASE_URL: postgres://eye_app:eye-app-test@localhost:5432/eye?sslmode=disable
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: postgres-ingest-load
-          path: postgres-ingest-load.txt
-          if-no-files-found: ignore

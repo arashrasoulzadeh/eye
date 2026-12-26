@@ -32,6 +32,24 @@ test("CI runs independent checks in parallel and scopes expensive training safel
   assert.equal(needsIntelligence(["unknown-file"]), true);
 });
 
+test("PostgreSQL recovery runs on its own disposable database", () => {
+  const pg = read(".github/workflows/postgres-integration.yml");
+  assert.match(pg, /\n  postgres-recovery:/);
+  const [core, recovery] = pg.split("\n  postgres-recovery:");
+  assert.ok(!core.includes("TestPostgresServerReplicaFailover"));
+  for (const name of ["TestPostgresIngestWorkerConnectionLoss", "TestPostgresIngestDatabaseRestart",
+    "TestPostgresServerReplicaFailover", "monthly-usage.sql", "ingest-role.sql", "go run ./server/cmd/server",
+    "DB_MIGRATION_MODE: only", "TestPostgresRLSRejectsCrossTenantRead"])
+    assert.ok(recovery.includes(name), name);
+  assert.match(recovery, /services:\s+postgres:/);
+});
+
+test("Kubernetes fixtures opt into integration while Helm defaults to production", () => {
+  assert.match(read("deploy/helm/eye/values.yaml"), /environment: production/);
+  assert.match(read("deploy/helm/eye/templates/server.yaml"), /\.Values\.server\.environment/);
+  assert.match(read("tests/deploy/kubernetes_rollout.py"), /server\.environment=integration/);
+});
+
 test("model scope fails closed for unverified main and incomplete comparisons", async () => {
   const { shouldRunIntelligence } = require("../../scripts/ci-scope.cjs");
   const context = { eventName: "push", ref: "refs/heads/main", sha: "new", payload: { before: "old" }, repo: { owner: "o", repo: "r" } };

@@ -3,6 +3,8 @@ image:
   admin: ghcr.io/arashrasoulzadeh/eye-admin:latest
 server:
   replicas: 1
+  # Production validates remote PostgreSQL TLS. Integration is for isolated fixtures.
+  environment: production
   # Multi-replica operation requires external PostgreSQL with separate roles.
   terminationGracePeriodSeconds: 35
   resources: {}
