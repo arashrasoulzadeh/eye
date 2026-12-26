@@ -125,7 +125,9 @@ func TestPostgresServerReplicaFailover(t *testing.T) {
 			"-p", "127.0.0.1::8080", "-p", "127.0.0.1::50052",
 			"--mount", "type=bind,source="+binary+",target=/eye-server,readonly",
 			"--entrypoint", "/eye-server",
-			"-e", "EYE_ENV=production", "-e", "DB_DRIVER=postgres", "-e", "DB_MIGRATION_MODE=external",
+			// This disposable Docker fixture has no TLS certificates. Production
+			// transport validation is covered separately in internal/config tests.
+			"-e", "EYE_ENV=integration", "-e", "DB_DRIVER=postgres", "-e", "DB_MIGRATION_MODE=external",
 			"-e", "ENABLE_POSTGRES_RLS=true", "-e", "MATERIALIZED_QUOTA_USAGE=true",
 			"-e", "DATABASE_URL="+runtimeURL, "-e", "INGEST_DATABASE_URL="+ingestURL,
 			"-e", "ADMIN_KEY="+admin, "-e", "API_KEY_SALT="+salt, "-e", "PORT=8080",
