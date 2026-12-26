@@ -218,12 +218,6 @@ export default function AggregationsPage() {
           </Button>
         </div>
       </div>
-      <details className="eye-page-guide">
-        <summary className="cursor-pointer font-medium text-fg">How to use this page</summary>
-        <p className="mt-2 text-fg-muted">
-          Create a rule, then backfill it to emit derived events. Filtering and sorting are API-backed.
-        </p>
-      </details>
       {error && (
         <p className="mt-4 rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}</p>
       )}

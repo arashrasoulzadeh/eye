@@ -2,22 +2,19 @@
 import { PageHeader, Section, ControlInput, Notice } from "@/components/DesignSystem";
 
 import { useRequestGate } from "@/lib/request-gate";
-import { IntelligenceTags } from "@/components/IntelligenceTags";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { translate, useLanguage } from "@/components/LanguageContext";
 import { api, Event, Tenant, Session, ApiError } from "@/lib/api";
 
-import { DataTable, Column, TableQuery } from "@/components/DataTable";
+import { DataTable, TableQuery } from "@/components/DataTable";
 import { Label } from "@/components/Input";
 import { Combobox, ComboOption } from "@/components/Combobox";
 import { Button } from "@/components/Button";
-import { Badge } from "@/components/Badge";
-import { JsonView } from "@/components/JsonView";
-import { EntityLink } from "@/components/EntityLink";
 import { useToast } from "@/components/Toast";
 import { useTenant } from "@/components/TenantContext";
 import { formatTimeRange, useTimeRange } from "@/components/TimeRangeContext";
+import { eventColumns } from "@/components/EventColumns";
 import { EventExplorer } from "@/components/EventExplorer";
 
 export default function EventsPage() {
@@ -212,45 +209,7 @@ function EventsExplorer({
     .filter((s) => !tenantId || s.TenantID === tenantId)
     .map((s) => ({ value: s.ID, label: `${s.EventCount} events` }));
 
-  const columns: Column<Event>[] = [
-    {
-      key: "name",
-      header: "Event",
-      render: (e) => (
-        <div>
-          <EntityLink kind="event" id={e.EventID} label={e.EventName} />
-          <IntelligenceTags tags={e.intelligence_tags} compact />
-        </div>
-      ),
-      sortValue: (e) => e.EventName,
-    },
-    {
-      key: "source",
-      header: "Source",
-      render: (e) => (
-        <Badge tone={e.Source === "system" ? "warning" : "accent"}>{e.Source || "client"}</Badge>
-      ),
-    },
-    { key: "session", header: "Session", render: (e) => <EntityLink kind="session" id={e.SessionID} /> },
-    { key: "tenant", header: "Tenant", render: (e) => <EntityLink kind="tenant" id={e.TenantID} /> },
-    { key: "payload", header: "Payload", render: (e) => <JsonView value={e.Payload} /> },
-    { key: "dims", header: "Dims", render: (e) => <JsonView value={e.Dims} /> },
-    {
-      key: "time",
-      header: "Ingested",
-      render: (e) => (e.IngestTS ? new Date(e.IngestTS).toLocaleString() : "—"),
-      sortValue: (e) => e.IngestTS,
-    },
-    {
-      key: "actions",
-      header: "Actions",
-      render: (e) => (
-        <button type="button" onClick={() => setExploring(e)} className="text-xs text-accent">
-          Inspect
-        </button>
-      ),
-    },
-  ];
+  const columns = eventColumns(setExploring);
 
   return (
     <div>
@@ -258,13 +217,6 @@ function EventsExplorer({
         title={<>Events</>}
         description={<>Browse ingested events, filtered by name, tenant, or session.</>}
       />
-      <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm">
-        <summary className="cursor-pointer font-medium text-fg">How event browsing works</summary>
-        <p className="mt-2 text-fg-muted">
-          Filters and sorting are sent to the API. Results are newest first by default and limited to the
-          current page so large tenants remain responsive.
-        </p>
-      </details>
 
       <Section title="Filters" className="mt-6">
         <div className="flex flex-wrap items-end gap-3 p-5">

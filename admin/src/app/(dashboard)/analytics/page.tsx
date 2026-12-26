@@ -312,13 +312,6 @@ function AdvancedAnalytics() {
             title={<>Analytics</>}
             description={<>Build, save, monitor, and explore event queries in one workspace.</>}
           />
-          <details className="eye-page-guide">
-            <summary className="cursor-pointer font-medium text-fg">Analytics help</summary>
-            <p className="mt-2 text-fg-muted">
-              Choose a tenant, add one or more event names, select aggregation and grouping, then run the
-              query. Query state is shareable in the URL and panels refresh from the API.
-            </p>
-          </details>
         </div>
         <div className="flex gap-2">
           <button

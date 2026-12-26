@@ -3,7 +3,7 @@ import { useConfirm } from "@/components/useConfirm";
 
 import { ControlInput, Notice, PageTitle } from "@/components/DesignSystem";
 import { SmartSelect as ControlSelect } from "@/components/SmartSelect";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import dynamic from "next/dynamic";
 import { useTenant } from "@/components/TenantContext";
 import { useTimeRange, formatTimeRange } from "@/components/TimeRangeContext";
@@ -12,6 +12,9 @@ import { Button } from "@/components/Button";
 import { DashboardEvents } from "@/components/DashboardEvents";
 import { PinnedFunnelCard } from "@/components/PinnedFunnelCard";
 import { CustomDashboardWidget } from "@/components/CustomDashboardWidget";
+import { DashboardWidgetPicker } from "@/components/DashboardWidgetPicker";
+import { DashboardWidgetEditor } from "@/components/DashboardWidgetEditor";
+import { arrangeWidgets, placeWidget } from "@/lib/dashboard-grid";
 import { DashboardWidgetFrame } from "@/components/DashboardWidgetFrame";
 import {
   api,
@@ -26,8 +29,6 @@ import {
   defaultCustomConfig,
   defaultDashboard,
   makeId,
-  moveWidget,
-  moveWidgetTo,
   WIDGETS,
 } from "@/lib/dashboard-layout";
 import { previousPeriod } from "@/lib/funnel";
@@ -53,6 +54,8 @@ export default function Dashboard() {
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [catalog, setCatalog] = useState(false);
+  const [editingWidget, setEditingWidget] = useState<string | null>(null);
+  const gridStart = useRef<DashboardWidget[]>([]);
   const [saving, setSaving] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [snapshot, setSnapshot] = useState<{
@@ -202,22 +205,24 @@ export default function Dashboard() {
     );
   }
   function addWidget(type: WidgetType) {
+    const id = makeId();
     setDraft(
       (d) =>
         d && {
           ...d,
-          widgets: [
+          widgets: arrangeWidgets([
             ...d.widgets,
             {
-              id: makeId(),
+              id,
               type,
               size: WIDGETS[type].size,
               ...(type === "custom" ? { config: defaultCustomConfig() } : {}),
             },
-          ],
+          ]),
         },
     );
     setCatalog(false);
+    if (type === "custom") setEditingWidget(id);
   }
   function saveDraft() {
     if (!draft?.name.trim()) return;
@@ -319,7 +324,7 @@ export default function Dashboard() {
       return (
         <CustomDashboardWidget
           config={config}
-          editing={!!draft}
+          editing={false}
           tenant={tenantId}
           from={from}
           to={to}
@@ -507,7 +512,7 @@ export default function Dashboard() {
               onClick={() => {
                 setDraft({
                   ...board,
-                  widgets: board.widgets.map((w) => ({ ...w })),
+                  widgets: arrangeWidgets(board.widgets),
                 });
                 setCreating(false);
               }}
@@ -638,6 +643,7 @@ export default function Dashboard() {
       {dataError && needsCache && <Notice tone="danger">{t(dataError)}</Notice>}
       {draft && (
         <section className="mt-5 rounded-xl border border-accent/40 bg-surface p-4 print:hidden">
+          <p className="mb-3 text-sm text-fg-muted">{t("Drag handles to move or resize. Use arrow keys on a focused handle.")}</p>
           <div className="flex flex-wrap items-end justify-between gap-3">
             <label className="flex flex-col gap-1 text-sm font-medium text-fg">
               {t("Dashboard name")}
@@ -652,7 +658,7 @@ export default function Dashboard() {
               <Button
                 variant="secondary"
                 disabled={draft.widgets.length >= 30}
-                onClick={() => setCatalog(!catalog)}
+                onClick={() => setCatalog(true)}
               >
                 {t("Add widget")}
               </Button>
@@ -682,27 +688,30 @@ export default function Dashboard() {
               </Button>
             </div>
           </div>
-          {catalog && (
-            <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {(Object.keys(WIDGETS) as WidgetType[]).map((type) => (
-                <button
-                  key={type}
-                  type="button"
-                  aria-label={t(WIDGETS[type].label)}
-                  disabled={draft.widgets.length >= 30}
-                  onClick={() => addWidget(type)}
-                  className="rounded-lg border border-border p-3 text-start hover:border-accent hover:bg-surface-2 disabled:opacity-40"
-                >
-                  <span className="block text-sm font-semibold text-fg">
-                    {t(WIDGETS[type].label)}
-                  </span>
-                  <span className="mt-1 block text-xs text-fg-muted">
-                    {t(WIDGETS[type].description)}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
+          {catalog && <DashboardWidgetPicker onClose={() => setCatalog(false)} onAdd={addWidget} />}
+          {editingWidget && (() => {
+            const widget = draft.widgets.find(w => w.id === editingWidget);
+            return widget && <DashboardWidgetEditor key={widget.id} widget={widget} tenant={tenantId} from={from} to={to}
+              onClose={() => setEditingWidget(null)}
+              onApply={value => {
+                setDraft(d => d && { ...d, widgets: placeWidget(
+                  d.widgets.map(w => w.id === widget.id ? value : w), widget.id, value
+                ) });
+                setEditingWidget(null);
+              }}
+              onDuplicate={() => {
+                setDraft(d => {
+                  if (!d || d.widgets.length >= 30) return d;
+                  const copy = { ...widget, id: makeId(), gridX: undefined, gridY: undefined, rows: undefined };
+                  return { ...d, widgets: arrangeWidgets([...d.widgets, copy]) };
+                });
+                setEditingWidget(null);
+              }}
+              onRemove={() => {
+                setDraft(d => d && { ...d, widgets: d.widgets.filter(w => w.id !== widget.id) });
+                setEditingWidget(null);
+              }} />;
+          })()}
         </section>
       )}
       {!ready && !layoutError && (
@@ -719,7 +728,7 @@ export default function Dashboard() {
             <Button
               className="mt-3"
               onClick={() => {
-                setDraft({ ...board });
+                setDraft({ ...board, widgets: arrangeWidgets(board.widgets) });
                 setCatalog(true);
               }}
               disabled={!ready}
@@ -732,9 +741,9 @@ export default function Dashboard() {
       {(ready || !!layoutError) && (
         <section
           aria-label={t("Activity overview")}
-          className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-12"
+          data-dashboard-grid className="eye-dashboard-grid mt-5 grid grid-cols-1 gap-4 md:grid-cols-12"
         >
-          {visible.widgets.map((w, index) => {
+          {arrangeWidgets(visible.widgets).map((w) => {
             if (w.type === "funnel" && w.id === "funnel" && !tenantId && !draft)
               return null;
             return (
@@ -742,49 +751,11 @@ export default function Dashboard() {
                 key={w.id}
                 widget={w}
                 editing={!!draft}
-                index={index}
-                count={visible.widgets.length}
-                onChange={(patch) => updateWidget(w.id, patch)}
-                onDropWidget={(source, target) =>
-                  setDraft(
-                    (d) =>
-                      d && {
-                        ...d,
-                        widgets: moveWidgetTo(d.widgets, source, target),
-                      },
-                  )
-                }
-                onMove={(offset) =>
-                  setDraft(
-                    (d) =>
-                      d && {
-                        ...d,
-                        widgets: moveWidget(d.widgets, index, offset),
-                      },
-                  )
-                }
-                onDuplicate={() =>
-                  setDraft((d) => {
-                    if (!d || d.widgets.length >= 30) return d;
-                    const copy = {
-                      ...w,
-                      id: makeId(),
-                      config: w.config ? { ...w.config } : undefined,
-                    };
-                    const widgets = [...d.widgets];
-                    widgets.splice(index + 1, 0, copy);
-                    return { ...d, widgets };
-                  })
-                }
-                onRemove={() =>
-                  setDraft(
-                    (d) =>
-                      d && {
-                        ...d,
-                        widgets: d.widgets.filter((x) => x.id !== w.id),
-                      },
-                  )
-                }
+                onEdit={() => setEditingWidget(w.id)}
+                onGridStart={() => { gridStart.current = arrangeWidgets(draft?.widgets ?? visible.widgets); }}
+                onGridChange={patch => setDraft(d => d && {
+                  ...d, widgets: placeWidget(gridStart.current.length ? gridStart.current : d.widgets, w.id, patch),
+                })}
               >
                 {widgetContent(w)}
               </DashboardWidgetFrame>

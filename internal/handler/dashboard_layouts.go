@@ -23,18 +23,27 @@ type dashboardWidget struct {
 	Size    string                 `json:"size"`
 	Title   string                 `json:"title,omitempty"`
 	Columns int                    `json:"columns,omitempty"`
+	GridX   int                    `json:"gridX,omitempty"`
+	GridY   int                    `json:"gridY,omitempty"`
+	Rows    int                    `json:"rows,omitempty"`
 	Config  *dashboardWidgetConfig `json:"config,omitempty"`
 }
 
 var dashboardColorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
+type dashboardTimeRange struct {
+	From int64 `json:"from"`
+	To   int64 `json:"to"`
+}
+
 type dashboardWidgetConfig struct {
-	Visualization string `json:"visualization"`
-	SQL           string `json:"sql"`
-	X             int    `json:"x"`
-	Y             int    `json:"y"`
-	Height        int    `json:"height,omitempty"`
-	Color         string `json:"color,omitempty"`
+	TimeRange     *dashboardTimeRange `json:"timeRange,omitempty"`
+	Visualization string              `json:"visualization"`
+	SQL           string              `json:"sql"`
+	X             int                 `json:"x"`
+	Y             int                 `json:"y"`
+	Height        int                 `json:"height,omitempty"`
+	Color         string              `json:"color,omitempty"`
 }
 type dashboardLayout struct {
 	ID      string            `json:"id"`
@@ -65,11 +74,14 @@ func validDashboardDocument(doc dashboardDocument) bool {
 			if !validText(widget.ID, 80) || widgets[widget.ID] || !types[widget.Type] || (widget.Size != "small" && widget.Size != "wide" && widget.Size != "full") || (widget.Title != "" && !validText(widget.Title, 80)) {
 				return false
 			}
-			if widget.Columns < 0 || widget.Columns > 12 {
+			if widget.Columns < 0 || widget.Columns > 12 || widget.GridX < 0 || widget.GridY < 0 || widget.GridY > 360 || widget.Rows < 0 || (widget.Rows != 0 && (widget.Rows < 2 || widget.Rows > 12 || widget.Columns < 1 || widget.GridX+widget.Columns > 12)) || (widget.Rows == 0 && (widget.GridX != 0 || widget.GridY != 0)) {
 				return false
 			}
 			if widget.Type == "custom" {
 				c := widget.Config
+				if c != nil && c.TimeRange != nil && (c.TimeRange.From <= 0 || c.TimeRange.To <= c.TimeRange.From || c.TimeRange.To > 8640000000000000) {
+					return false
+				}
 				if c == nil || len(strings.Fields(c.SQL)) == 0 || !map[string]bool{"metric": true, "line": true, "bar": true, "pie": true, "table": true}[c.Visualization] ||
 					len(c.SQL) > 16000 || !strings.EqualFold(strings.Fields(c.SQL)[0], "SELECT") ||
 					(c.Color != "" && !dashboardColorPattern.MatchString(c.Color)) || c.X < 0 || c.X > 99 || c.Y < 0 || c.Y > 99 || (c.Height != 0 && (c.Height < 160 || c.Height > 640)) {

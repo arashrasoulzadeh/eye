@@ -203,14 +203,6 @@ export default function UsersPage() {
           placeholder="Select tenant"
         />
       </div>
-      <details className="eye-page-guide">
-        <summary className="cursor-pointer font-medium text-fg">Users data help</summary>
-        <p className="mt-2 text-fg-muted">
-          A user is currently grouped by IP address and user agent because the event contract has no explicit
-          user_id. Location comes from session DeviceInfo when supplied. Online means seen within the last
-          five minutes.
-        </p>
-      </details>
       {error && (
         <p className="mt-4 rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}</p>
       )}

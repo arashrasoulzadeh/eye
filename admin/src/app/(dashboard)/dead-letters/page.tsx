@@ -89,13 +89,6 @@ export default function DeadLettersPage() {
           Refresh
         </Button>
       </div>
-      <details className="eye-page-guide">
-        <summary className="cursor-pointer font-medium text-fg">How to use this page</summary>
-        <p className="mt-2 text-fg-muted">
-          Replay sends the stored payload once and removes the record only after success. Delete discards it
-          without retrying. Copy preserves the exact stored payload for debugging.
-        </p>
-      </details>
       {error && (
         <p className="mt-4 rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}</p>
       )}

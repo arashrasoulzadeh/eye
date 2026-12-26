@@ -361,13 +361,6 @@ export default function SessionDetailClient() {
             language,
           )}
         </p>
-        <details className="eye-page-guide">
-          <summary className="cursor-pointer font-medium text-fg">Session detail help</summary>
-          <p className="mt-2 text-fg-muted">
-            This view combines server session metadata with a deduplicated journey and live event updates.
-            Event rows link to their complete payload and dimensions.
-          </p>
-        </details>
       </div>
 
       {detailsVerified && (

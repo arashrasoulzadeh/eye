@@ -1,3 +1,4 @@
+import { normalizeQuality } from "@/lib/intelligence-quality";
 import type { PinnedFunnel } from "@/lib/funnel";
 import { TENANT_DIRECTORY_CHANGED } from "@/lib/tenant-directory";
 export type Tenant = { ID: string; Name: string; APIKey?: string; CreatedAt: string; MonthlyEventLimit?: number; MonthlyStorageLimit?: number };
@@ -42,8 +43,8 @@ export type Metrics = { events: number; sessions: number; tenants: number };
 export type WidgetType = "events" | "sessions" | "users" | "online" | "retention" | "trend" | "tenants" | "top_events" | "funnel" | "technical" | "custom";
 export type WidgetSize = "small" | "wide" | "full";
 export type WidgetVisualization = "metric" | "line" | "bar" | "pie" | "table";
-export type CustomWidgetConfig = { visualization: WidgetVisualization; sql: string; x: number; y: number; height?: number; color?: string };
-export type DashboardWidget = { id: string; type: WidgetType; size: WidgetSize; title?: string; columns?: number; config?: CustomWidgetConfig };
+export type CustomWidgetConfig = { visualization: WidgetVisualization; sql: string; x: number; y: number; height?: number; color?: string; timeRange?: { from: number; to: number } };
+export type DashboardWidget = { id: string; type: WidgetType; size: WidgetSize; title?: string; columns?: number; gridX?: number; gridY?: number; rows?: number; config?: CustomWidgetConfig };
 export type DashboardLayout = { id: string; name: string; widgets: DashboardWidget[] };
 export type DashboardLayouts = { revision: number; dashboards: DashboardLayout[] };
 export type DashboardCache = {
@@ -237,6 +238,7 @@ export const api = {
     train: (tenantId: string, label = "auto") => req<{ id: string; version: number; algorithm: string; metrics: string }>(`intelligence/users?tenant_id=${encodeURIComponent(tenantId)}&action=train&label=${encodeURIComponent(label)}`, { method: "POST" }),
     model: (tenantId: string, task = "buyer") => req<{ scope: string; manifest: { name: string; version: string; task: string; algorithm: string; source: string; created_at: string } }>(`intelligence/users?tenant_id=${encodeURIComponent(tenantId)}&action=model&task=${encodeURIComponent(task)}`),
     exportModel: (tenantId: string, label = "buyer", scope = "global") => req<{ name: string; version: string; task: string; algorithm: string; artifact: string; sha256: string }>(`intelligence/users?tenant_id=${encodeURIComponent(tenantId)}&action=export&label=${encodeURIComponent(label)}&scope=${encodeURIComponent(scope)}`, { method: "POST" }),
+    readiness: (tenantId: string, label: string) => req<{ tenant_id: string; label: string; examples: number; positive: number; negative: number; ready: boolean }>(`intelligence/users?tenant_id=${encodeURIComponent(tenantId)}&action=readiness&label=${encodeURIComponent(label)}`),
     trainingRuns: (tenantId: string, label = "") => req<Array<Record<string, unknown>>>(`intelligence/users?tenant_id=${encodeURIComponent(tenantId)}&action=training&label=${encodeURIComponent(label)}`).then((value) => Array.isArray(value) ? value.map((run) => ({ id: String(run.id ?? run.ID ?? ""), tenant_id: String(run.tenant_id ?? run.TenantID ?? ""), label: String(run.label ?? run.Label ?? ""), examples: Number(run.examples ?? run.Examples ?? 0), positive: Number(run.positive ?? run.Positive ?? 0), negative: Number(run.negative ?? run.Negative ?? 0), status: String(run.status ?? run.Status ?? ""), metrics: String(run.metrics ?? run.Metrics ?? "{}"), created_at: String(run.created_at ?? run.CreatedAt ?? "") })) : []),
     models: (tenantId: string, label = "") => req<Array<{ ID: string; TenantID: string; Label: string; Version: number; Algorithm: string; Status: string; CreatedAt: string; PromotedAt?: string }>>(`intelligence/users?tenant_id=${encodeURIComponent(tenantId)}&action=models&label=${encodeURIComponent(label)}`).then((value) => Array.isArray(value) ? value : []),
     modelLayers: (tenantId: string, label = "") => req<Array<{ ID: string; TenantID: string; Label: string; Version: number; Algorithm: string; Status: string; CreatedAt: string; PromotedAt?: string }>>(`intelligence/users?tenant_id=${encodeURIComponent(tenantId)}&action=model-layers&label=${encodeURIComponent(label)}`).then((value) => Array.isArray(value) ? value : []),
@@ -245,8 +247,8 @@ export const api = {
     evaluate: (tenantId: string, label = "behavior") => req<{ status: string; drift_score: number; accuracy: number; precision: number; recall: number; f1: number; brier_score: number; calibration_error: number; model_version: number }>(`intelligence/users?tenant_id=${encodeURIComponent(tenantId)}&action=evaluation&label=${encodeURIComponent(label)}`, { method: "POST" }),
     promote: (tenantId: string, label = "behavior") => req<Record<string, unknown>>(`intelligence/users?tenant_id=${encodeURIComponent(tenantId)}&action=promote&label=${encodeURIComponent(label)}`, { method: "POST" }),
     rollback: (tenantId: string, label = "behavior") => req<Record<string, unknown>>(`intelligence/users?tenant_id=${encodeURIComponent(tenantId)}&action=rollback&label=${encodeURIComponent(label)}`, { method: "POST" }),
-    quality: (tenantId: string) => req<{ status: string; coverage_score: number; profiles: number; events: number; sessions: number; missing_identity: number; missing_features: number }>(`intelligence/users?tenant_id=${encodeURIComponent(tenantId)}&action=quality`),
-    assessQuality: (tenantId: string) => req<{ status: string; coverage_score: number; profiles: number; events: number; sessions: number; missing_identity: number; missing_features: number }>(`intelligence/users?tenant_id=${encodeURIComponent(tenantId)}&action=quality`, { method: "POST" }),
+    quality: (tenantId: string) => req<Record<string, unknown>>(`intelligence/users?tenant_id=${encodeURIComponent(tenantId)}&action=quality`).then(normalizeQuality),
+    assessQuality: (tenantId: string) => req<Record<string, unknown>>(`intelligence/users?tenant_id=${encodeURIComponent(tenantId)}&action=quality`, { method: "POST" }).then(normalizeQuality),
     alerts: (tenantId: string, status = "open") => req<Array<{ ID: string; TenantID: string; Label: string; Kind: string; Severity: string; Status: string; Message: string; CreatedAt: string; ResolvedAt?: string }>>(`intelligence/users?tenant_id=${encodeURIComponent(tenantId)}&action=alerts&status=${encodeURIComponent(status)}`).then((value) => Array.isArray(value) ? value : []),
     resolveAlert: (tenantId: string, id: string) => req<void>(`intelligence/users?tenant_id=${encodeURIComponent(tenantId)}&action=resolve-alert&id=${encodeURIComponent(id)}`, { method: "POST" }),
     runPipeline: (tenantId: string) => req<{ ID: string; TenantID: string; Status: string; Progress: number; Stage: string; Error: string; CreatedAt: string }>(`intelligence/users?tenant_id=${encodeURIComponent(tenantId)}&action=pipeline`, { method: "POST" }),

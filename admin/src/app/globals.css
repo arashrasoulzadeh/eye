@@ -510,6 +510,11 @@ html[lang="fa"] .eye-surface-title {
 
 @media (min-width: 768px) {
   .eye-widget-grid-item {
-    grid-column: span var(--widget-columns, 6) / span var(--widget-columns, 6);
+    grid-column: var(--widget-x, auto) / span var(--widget-columns, 6);
+    grid-row: var(--widget-y, auto) / span var(--widget-rows, 5);
   }
+}
+
+@media (min-width: 768px) {
+  .eye-dashboard-grid { grid-auto-rows: 72px; }
 }

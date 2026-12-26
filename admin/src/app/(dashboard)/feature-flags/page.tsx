@@ -152,13 +152,6 @@ export default function FeatureFlagsPage() {
           </Button>
         </div>
       </div>
-      <details className="eye-page-guide">
-        <summary className="cursor-pointer font-medium text-fg">How to use this page</summary>
-        <p className="mt-2 text-fg-muted">
-          Create a key to enable it, then toggle or delete it from the tenant’s list. Use stable keys such as
-          checkout.v2.
-        </p>
-      </details>
       {error && (
         <p className="mt-4 rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}</p>
       )}

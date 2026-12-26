@@ -210,13 +210,6 @@ function FunnelEditor({ openPinned }: { openPinned: boolean }) {
         title={<>Funnel Analysis</>}
         description={<>{t("Add ordered events or use a smart suggestion to analyze a session journey.")}</>}
       />
-      <details className="eye-page-guide">
-        <summary className="cursor-pointer font-medium text-fg">How funnels work</summary>
-        <p className="mt-2 text-fg-muted">
-          Suggestions start with the most common first event in a session and follow the most common next
-          events. A session only advances when events occur in order.
-        </p>
-      </details>
       <Section
         title="Funnel definition"
         action={
