@@ -222,77 +222,40 @@ jobs:
         with:
           version: v1.64
 
-  web-sdk-test:
-    name: Web SDK Tests
+  sdk-checks:
+    name: SDK Checks
     runs-on: ubuntu-latest
-    defaults:
-      run:
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: |
+            tests/web/package-lock.json
+            web-sdk/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: sdk-go/go.mod
+          cache-dependency-path: sdk-go/go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Web SDK tests
         working-directory: tests/web
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-          cache-dependency-path: tests/web/package-lock.json
-
-      - name: Install
-        run: npm ci
-
-      - name: Test
-        run: npm test
-
-  web-sdk-build:
-    name: Web SDK Build
-    runs-on: ubuntu-latest
-    defaults:
-      run:
+        run: npm ci && npm test
+      - name: Build Web SDK
         working-directory: web-sdk
-    steps:
-      - uses: actions/checkout@v4
+        run: npm ci && npm run build:cdn
+      - name: Go SDK tests
+        working-directory: sdk-go
+        run: go test -v
+      - name: Python SDK tests
+        working-directory: sdk-python
+        run: python -m unittest discover -s tests -v
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-          cache-dependency-path: web-sdk/package-lock.json
-
-      - name: Install
-        run: npm ci
-
-      - name: Build CDN
-        run: npm run build:cdn
-
-  admin-test:
-    name: Admin Tests
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: admin
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-          cache-dependency-path: admin/package-lock.json
-
-      - name: Install
-        run: npm ci
-
-      - name: Test
-        run: npm test
-
-      - name: Lint
-        run: npm run lint
-
-  admin-build:
-    name: Admin Build
+  admin-checks:
+    name: Admin Checks
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -311,24 +274,9 @@ jobs:
           restore-keys: |
             next-build-${{ runner.os }}-${{ hashFiles('admin/package-lock.json') }}-
       - run: npm ci
+      - run: npm test
+      - run: npm run lint
       - run: npm run build
-
-  go-sdk-test:
-    name: Go SDK Tests
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: sdk-go
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: sdk-go/go.mod
-
-      - name: Test
-        run: go test -v
 
   docs-build:
     name: Build Documentation
@@ -352,16 +300,3 @@ jobs:
 
       - name: Build
         run: mkdocs build --strict
-
-  python-sdk-test:
-    name: Python SDK Tests
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: sdk-python
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python -m unittest discover -s tests -v
