@@ -53,7 +53,11 @@ export default function DeadLettersPage() {
   }, [load]);
   async function replay(row: DeadLetter) {
     const id = row.ID;
-    if (!await confirm({ title: t("Replay this webhook delivery?"), description: row.URL, confirmLabel: t("Replay") })) return;
+    if (!await confirm({
+      title: t("Replay this webhook delivery?"),
+      description: `${row.URL}\n\n${row.Payload}`,
+      confirmLabel: t("Replay"),
+    })) return;
     setBusy(id);
     try {
       await api.operations.replayDeadLetter(id);

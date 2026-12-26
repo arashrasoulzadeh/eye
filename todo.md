@@ -93,7 +93,6 @@ Completed in the latest admin update: shared UI primitives consolidated in Desig
 
 - [ ] `/events` — Keep common filters compact and disclose advanced payload search. Verify tenant/session filters, loading and pagination when filters change.
 - [ ] `/events/[id]` — Verify missing-event and failed-load states separately. Keep ownership, copyable payload and related-session navigation accessible on narrow screens.
-- [ ] `/stream` — Verify live/paused/reconnecting states, filters and pause/resume with populated streams and intermittent failures.
 - [ ] `/sessions` — Reconcile help text describing the latest 100 sessions with server-side pagination. Verify sorting and filtering against the global time scope.
 - [ ] `/sessions/[id]` — Separate the journey and event table clearly; verify checkpoint recovery, duplicate events and empty sessions without discarding useful history.
 - [ ] `/users/[id]` — Distinguish missing identity fields from failed data loads. Verify links between recent events and sessions and clearly label the time scope.
@@ -114,7 +113,6 @@ Completed in the latest admin update: shared UI primitives consolidated in Desig
 - [ ] `/operations` — Replace generic JSON rows with concise resource summaries and links. Keep global and tenant-scoped panels distinct and handle partial failures.
 - [ ] `/alerts` — Group metric, event, threshold and delivery settings in the editor. Verify test delivery feedback and confirmation for changes affecting active rules.
 - [ ] `/anomalies` — Make severity and evidence easy to scan; verify time scope and link investigations to relevant events.
-- [ ] `/dead-letters` — Show destination and payload details before replay. Replace browser confirmations and add copy success/failure feedback.
 - [ ] `/replay` — Show tenant, exact range and duplicate-event consequences in a confirmation dialog. Verify uncertain-operation recovery and retry/discard guidance.
 - [ ] `/compression` — Break the long inventory into assessment, storage and recommendations. Keep global diagnostics separate from tenant actions and verify owner-only prune confirmation.
 - [ ] `/aggregations` — Validate interval and filter JSON inline. Replace browser confirmations with a backfill impact summary and show refresh status per operation.
