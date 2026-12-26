@@ -38,7 +38,8 @@ test("PostgreSQL recovery runs on its own disposable database", () => {
   const [core, recovery] = pg.split("\n  postgres-recovery:");
   assert.ok(!core.includes("TestPostgresServerReplicaFailover"));
   for (const name of ["TestPostgresIngestWorkerConnectionLoss", "TestPostgresIngestDatabaseRestart",
-    "TestPostgresServerReplicaFailover", "monthly-usage.sql", "ingest-role.sql"])
+    "TestPostgresServerReplicaFailover", "monthly-usage.sql", "ingest-role.sql", "go run ./server/cmd/server",
+    "DB_MIGRATION_MODE: only", "TestPostgresRLSRejectsCrossTenantRead"])
     assert.ok(recovery.includes(name), name);
   assert.match(recovery, /services:\s+postgres:/);
 });

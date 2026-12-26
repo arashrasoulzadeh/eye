@@ -143,8 +143,12 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
       - name: Migrate disposable recovery database
-        run: go test ./internal/storage -run '^TestPostgresProductionMigrations$' -v -count=1
+        run: go run ./server/cmd/server
         env:
+          EYE_ENV: integration
+          DB_DRIVER: postgres
+          DB_MIGRATION_MODE: only
+          ENABLE_POSTGRES_RLS: "true"
           DATABASE_URL: postgres://eye:test@localhost:5432/eye?sslmode=disable
       - name: Initialize recovery row-level security
         run: |
