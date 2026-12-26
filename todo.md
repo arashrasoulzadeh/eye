@@ -103,7 +103,6 @@ Completed in the latest admin update: shared UI primitives consolidated in Desig
 
 - [ ] `/cohorts` — Separate the basic editor, advanced preview and saved cohorts. Show snapshot freshness and materialization status; confirm deletion with the cohort name.
 - [ ] `/feature-flags` — Confirm tenant-scoped enable/disable changes and show pending state per row. Separate creating a flag from browsing existing flags.
-- [ ] `/experiments` — Replace the always-visible assignment form with an action on a selected experiment. Offer searchable experiment selection and confirm destructive lifecycle changes.
 - [ ] `/schemas` — Separate registration from the version list. Provide schema validation and a readable compatibility comparison before registering a version.
 - [ ] `/test-event` — Keep payload preview and send result together. Verify tenant and event selection, validation and the bounded recent-event sample.
 - [ ] `/cdn-test` — Separate setup, test execution and results. Verify API-key masking, rotation confirmation and clear diagnostics for failed script or endpoint requests.
