@@ -46,12 +46,23 @@ func (h *AuditLogHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	order := "created_at desc"
+	column := "created_at"
+	switch r.URL.Query().Get("sort") {
+	case "action":
+		column = "action"
+	case "resource":
+		column = "resource"
+	case "actor":
+		column = "actor_key"
+	case "status":
+		column = "status_code"
+	}
+	order := column + " desc"
 	if r.URL.Query().Get("dir") == "asc" {
-		order = "created_at asc"
+		order = column + " asc"
 	}
 	var list []model.AuditLog
-	if err := query.Order(order).Limit(limit).Offset(offset).Find(&list).Error; err != nil {
+	if err := query.Order(order).Order("id DESC").Limit(limit).Offset(offset).Find(&list).Error; err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

@@ -61,3 +61,36 @@ func TestQuestionListPageFiltersAndOrders(t *testing.T) {
 		t.Fatalf("items=%+v total=%d", items, total)
 	}
 }
+
+func TestQuestionResultsMatchAllWithinTenantSession(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.AutoMigrate(&model.Question{}, &model.Event{}); err != nil {
+		t.Fatal(err)
+	}
+	svc := &QuestionService{DB: db}
+	q, err := svc.Save(&model.Question{TenantID: "t1", Name: "Both", EventNames: "view,buy", MatchMode: "all", RelativeDays: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for _, e := range []model.Event{
+		{EventID: "1", TenantID: "t1", SessionID: "both", EventName: "view", ClientTS: now.UnixMilli()},
+		{EventID: "2", TenantID: "t1", SessionID: "both", EventName: "buy", ClientTS: now.UnixMilli()},
+		{EventID: "3", TenantID: "t1", SessionID: "one", EventName: "view", ClientTS: now.UnixMilli()},
+		{EventID: "4", TenantID: "other", SessionID: "one", EventName: "buy", ClientTS: now.UnixMilli()},
+	} {
+		if err := db.Create(&e).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := svc.Results("t1", q.ID, now, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Points) != 1 || result.Points[0].Value != 2 {
+		t.Fatalf("points=%+v", result.Points)
+	}
+}

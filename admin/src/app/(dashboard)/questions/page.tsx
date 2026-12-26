@@ -7,11 +7,14 @@ import { api, Question, Tenant } from "@/lib/api";
 
 import { DataTable, Column, TableQuery } from "@/components/DataTable";
 import { useTenant } from "@/components/TenantContext";
+import { translate, useLanguage } from "@/components/LanguageContext";
 
-type QuestionForm = { Name: string; clauses: string[]; MatchMode: "any" | "all" };
-const initial: QuestionForm = { Name: "", clauses: [""], MatchMode: "any" };
+type QuestionForm = { Name: string; clauses: string[]; MatchMode: "any" | "all"; ChartType: "line" | "bar"; RangeMode: "relative" | "absolute"; RelativeDays: number; FromTS: number; ToTS: number };
+const initial: QuestionForm = { Name: "", clauses: [""], MatchMode: "any", ChartType: "line", RangeMode: "relative", RelativeDays: 1, FromTS: 0, ToTS: 0 };
 
 export default function QuestionsPage() {
+  const { language } = useLanguage();
+  const t = (s: string) => translate(s, language);
   const { confirm, confirmation } = useConfirm();
   const { tenantId: globalTenant } = useTenant();
   const [tenants, setTenants] = useState<Tenant[]>([]),
@@ -94,8 +97,8 @@ export default function QuestionsPage() {
         EventName: clauses[0],
         EventNames: clauses.join(","),
         MatchMode: form.MatchMode,
-        RangeMode: "relative",
-        RelativeDays: 1,
+        ChartType: form.ChartType, RangeMode: form.RangeMode, RelativeDays: form.RelativeDays,
+        FromTS: form.FromTS, ToTS: form.ToTS,
       });
       setForm(initial);
       setEdit(null);
@@ -112,6 +115,8 @@ export default function QuestionsPage() {
       Name: question.Name,
       clauses: (question.EventNames || question.EventName).split(","),
       MatchMode: question.MatchMode || "any",
+      ChartType: question.ChartType || "line", RangeMode: question.RangeMode || "relative",
+      RelativeDays: question.RelativeDays || 1, FromTS: question.FromTS || 0, ToTS: question.ToTS || 0,
     });
   }
   async function remove(question: Question) {
@@ -183,7 +188,7 @@ export default function QuestionsPage() {
       <PageHeader
         title={<>Questions</>}
         description={
-          <>Questions define reusable event clauses. Time ranges and chart types are configured in Graphs.</>
+          <>{t("Questions define reusable event clauses and default graph settings.")}</>
         }
       />
       {error && (
@@ -199,7 +204,7 @@ export default function QuestionsPage() {
           maxVisible={5}
         />
       </label>
-      <Section title={edit ? "Edit question" : "New question"} className="mt-5">
+      <Section title={t(edit ? "Edit question" : "New question")} className="mt-5">
         <form onSubmit={submit} className="grid gap-3 p-5">
           <ControlInput
             required
@@ -232,12 +237,29 @@ export default function QuestionsPage() {
             value={form.MatchMode}
             onChange={(value) => setForm({ ...form, MatchMode: value as "any" | "all" })}
             options={[
-              { value: "any", label: "Match any event" },
-              { value: "all", label: "Match all events" },
+              { value: "any", label: t("Match any event") },
+              { value: "all", label: t("Match all events") },
             ]}
             placeholder="Match mode"
             maxVisible={5}
           />
+          <p className="text-xs text-fg-muted">{t("Match all counts selected events only in sessions containing every selected event.")}</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="text-sm">{t("Chart type")}
+              <Combobox selectionOnly value={form.ChartType} onChange={v => setForm({ ...form, ChartType: v as "line" | "bar" })}
+                options={[{ value: "line", label: t("Line chart") }, { value: "bar", label: t("Bar chart") }]} />
+            </label>
+            <label className="text-sm">{t("Time range")}
+              <Combobox selectionOnly value={form.RangeMode} onChange={v => setForm({ ...form, RangeMode: v as "relative" | "absolute" })}
+                options={[{ value: "relative", label: t("Relative") }, { value: "absolute", label: t("Absolute") }]} />
+            </label>
+            {form.RangeMode === "relative" ? <label className="text-sm">{t("Days")}
+              <ControlInput type="number" min={1} required value={form.RelativeDays} onChange={e => setForm({ ...form, RelativeDays: Number(e.target.value) })} />
+            </label> : (["FromTS", "ToTS"] as const).map(key => <label key={key} className="text-sm">{t(key === "FromTS" ? "From" : "To")} (UTC)
+              <ControlInput type="datetime-local" required value={form[key] ? new Date(form[key]).toISOString().slice(0, 16) : ""}
+                onChange={e => setForm({ ...form, [key]: e.target.value ? Date.parse(e.target.value + "Z") : 0 })} />
+            </label>)}
+          </div>
           <div className="flex gap-2">
             <Button type="submit" loading={saving} disabled={!tenant}>
               {edit ? "Save changes" : "Create question"}

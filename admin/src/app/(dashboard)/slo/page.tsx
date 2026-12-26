@@ -3,8 +3,11 @@ import { Section, PageHeader, StatCard, Button, Badge } from "@/components/Desig
 
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
+import { translate, useLanguage } from "@/components/LanguageContext";
 
 export default function SLOPage() {
+  const { language } = useLanguage();
+  const t = (s: string) => translate(s, language);
   const [data, setData] = useState<Awaited<ReturnType<typeof api.slo>> | null>(null),
     [loading, setLoading] = useState(true),
     [error, setError] = useState("");
@@ -26,16 +29,15 @@ export default function SLOPage() {
     <div>
       <div className="flex items-end justify-between gap-4">
         <PageHeader
-          title={<>SLO &amp; Error Budget</>}
+          title={t("SLO & Error Budget")}
           description={
             <>
-              Process availability observed by the API since its current start. Use Prometheus for historical
-              windows.
+              {t("Process availability since the API started. Use Prometheus for historical windows.")}
             </>
           }
         />
         <Button variant="secondary" onClick={() => void load()} loading={loading}>
-          Refresh
+          {t("Refresh")}
         </Button>
       </div>
       {error && (
@@ -45,28 +47,28 @@ export default function SLOPage() {
         <>
           <div className="mt-6 grid gap-4 md:grid-cols-4">
             <StatCard
-              label="Availability"
-              value={`${(data.availability * 100).toFixed(3)}%`}
-              hint={`Target ${(data.target * 100).toFixed(2)}%`}
+              label={t("Availability")}
+              value={data.requests ? `${(data.availability * 100).toFixed(3)}%` : "—"}
+              hint={`${t("Target")} ${(data.target * 100).toFixed(2)}%`}
             />
-            <StatCard label="Requests" value={data.requests.toLocaleString()} />
-            <StatCard label="5xx errors" value={data.errors.toLocaleString()} />
+            <StatCard label={t("Requests")} value={data.requests.toLocaleString(language)} />
+            <StatCard label={t("5xx errors")} value={data.errors.toLocaleString(language)} />
             <StatCard
-              label="Budget remaining"
-              value={data.error_budget_remaining.toFixed(2)}
-              hint={`of ${data.error_budget.toFixed(2)} allowed`}
+              label={t("Budget remaining")}
+              value={data.error_budget_remaining.toLocaleString(language, { maximumFractionDigits: 2 })}
+              hint={`${t("Allowed failed requests")}: ${data.error_budget.toLocaleString(language, { maximumFractionDigits: 2 })}`}
             />
           </div>
-          <Section title="Current status" className="mt-6">
+          <Section title={t("Current status")} className="mt-6">
             <div className="flex items-center justify-between p-5">
               <div>
-                <p className="font-medium text-fg">Availability objective</p>
+                <p className="font-medium text-fg">{t("Availability objective")}</p>
                 <p className="text-sm text-fg-muted">
-                  {data.errors} server errors across {data.requests} observed requests
+                  {t("Server errors")}: {data.errors.toLocaleString(language)} · {t("Requests")}: {data.requests.toLocaleString(language)}
                 </p>
               </div>
               <Badge tone={data.within_slo ? "success" : "danger"}>
-                {data.within_slo ? "Within SLO" : "Burned through budget"}
+                {t(!data.requests ? "No requests yet" : data.within_slo ? "Within SLO" : "Burned through budget")}
               </Badge>
             </div>
           </Section>
