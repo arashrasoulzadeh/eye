@@ -241,6 +241,11 @@ func (c *Config) ValidateForProduction() error {
 		case "", "dev-insecure-salt", "replace-with-a-long-random-api-key-salt":
 			return fmt.Errorf("api_key_salt must be explicitly configured in production")
 		}
+		if c.IsPostgres() {
+			if err := c.validateProductionPostgresTransport(); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

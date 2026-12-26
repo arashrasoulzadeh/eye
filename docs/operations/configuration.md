@@ -2,6 +2,16 @@
 
 Configuration struct keys and source defaults. All listed keys are explicitly bound to their uppercase environment variable names (for example, `ENABLE_POSTGRES_RLS`). Never commit secrets.
 
+With `EYE_ENV=production` and a PostgreSQL driver, the server validates
+`DATABASE_URL` and `INGEST_DATABASE_URL` at startup. Remote connections and
+every fallback must use certificate and hostname verification. Configure
+`sslmode=verify-full` and a trusted CA (for example with `sslrootcert`).
+Unix sockets and loopback addresses are treated as local and may use a local
+TLS-terminating proxy. This check does not verify the proxy's upstream
+connection or deployed ingress TLS. Test those separately before rollout.
+Migration-only mode does not enforce this runtime check. Existing remote
+deployments using weaker modes must provision certificates before upgrading.
+
 | Key | Source default |
 |---|---|
 | `port` | `8080` |
