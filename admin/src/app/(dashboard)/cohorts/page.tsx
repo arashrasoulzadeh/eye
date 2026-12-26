@@ -1,4 +1,5 @@
 "use client";
+import { ActionDialog } from "@/components/ActionDialog";
 import { useConfirm } from "@/components/useConfirm";
 import { PageHeader, Section, Button, Input, Label, Select, Combobox, ComboOption, Badge } from "@/components/DesignSystem";
 
@@ -13,6 +14,7 @@ import { translate, useLanguage } from "@/components/LanguageContext";
 import { AdvancedCohortPreview } from "@/components/AdvancedCohortPreview";
 
 export default function CohortsPage() {
+  const [createOpen, setCreateOpen] = useState(false);
   const { confirm, confirmation } = useConfirm();
   const { language } = useLanguage();
   const t = (value: string) => translate(value, language);
@@ -105,6 +107,7 @@ export default function CohortsPage() {
       setName("");
       setEventName("");
       setMinCount(1);
+      setCreateOpen(false);
       push("success", `Cohort "${name.trim()}" created`);
       await refresh();
     } catch (e) {
@@ -203,8 +206,7 @@ export default function CohortsPage() {
         }
       />
 
-      <Section title="New cohort" className="mt-6">
-        <div className="flex flex-wrap items-end gap-3 p-5">
+      <div className="mt-4 flex flex-wrap items-end gap-3">
           <div className="min-w-[160px]">
             <Label>Tenant</Label>
             <Select searchable value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
@@ -216,6 +218,9 @@ export default function CohortsPage() {
               ))}
             </Select>
           </div>
+      </div>
+      <div className="mt-4"><ActionDialog title="New cohort" open={createOpen} onOpenChange={setCreateOpen}>
+        <div className="flex flex-wrap items-end gap-3 p-5">
           <div className="min-w-[180px]">
             <Label>Name</Label>
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="power_users" />
@@ -246,7 +251,7 @@ export default function CohortsPage() {
             Create cohort
           </Button>
         </div>
-      </Section>
+      </ActionDialog></div>
 
       <AdvancedCohortPreview tenantId={tenantId} onSaved={() => void refresh()} />
 

@@ -1,4 +1,5 @@
 "use client";
+import { ActionDialog } from "@/components/ActionDialog";
 import { useConfirm } from "@/components/useConfirm";
 import { Section, ControlInput, PageHeader, Button, Combobox } from "@/components/DesignSystem";
 
@@ -11,6 +12,7 @@ import { useTenant } from "@/components/TenantContext";
 type Flag = { TenantID: string; Key: string; Enabled: boolean; CreatedAt?: number; UpdatedAt?: number };
 
 export default function FeatureFlagsPage() {
+  const [createOpen, setCreateOpen] = useState(false);
   const { confirm, confirmation } = useConfirm();
   const { tenantId: globalTenant } = useTenant();
   const [tenants, setTenants] = useState<Tenant[]>([]),
@@ -59,14 +61,16 @@ export default function FeatureFlagsPage() {
     void load();
   }, [load]);
   async function save(flagKey: string, enabled: boolean) {
-    if (!tenant || !flagKey.trim()) return;
+    if (!tenant || !flagKey.trim()) return false;
     setBusy(flagKey);
     setError("");
     try {
       await api.operations.setFlag(tenant, flagKey.trim(), enabled);
       await load();
+      return true;
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Failed to save flag");
+      return false;
     } finally {
       setBusy("");
     }
@@ -74,8 +78,19 @@ export default function FeatureFlagsPage() {
   async function create() {
     const flagKey = key.trim();
     if (!flagKey) return;
-    await save(flagKey, true);
-    setKey("");
+    if (await save(flagKey, true)) {
+      setKey("");
+      setCreateOpen(false);
+    }
+  }
+  async function toggle(flag: Flag) {
+    if (!await confirm({
+      title: flag.Enabled ? "Disable feature flag?" : "Enable feature flag?",
+      description: tenant + " · " + flag.Key,
+      confirmLabel: flag.Enabled ? "Disable" : "Enable",
+      danger: flag.Enabled,
+    })) return;
+    await save(flag.Key, !flag.Enabled);
   }
   async function remove(flagKey: string) {
     if (!await confirm({ title: "Delete feature flag?", description: flagKey, confirmLabel: "Delete", danger: true })) return;
@@ -117,11 +132,12 @@ export default function FeatureFlagsPage() {
           <Button
             variant="secondary"
             loading={busy === flag.Key}
-            onClick={() => void save(flag.Key, !flag.Enabled)}
+            disabled={!!busy}
+            onClick={() => void toggle(flag)}
           >
             {flag.Enabled ? "Disable" : "Enable"}
           </Button>
-          <Button variant="danger" loading={busy === flag.Key} onClick={() => void remove(flag.Key)}>
+          <Button variant="danger" disabled={!!busy} loading={busy === flag.Key} onClick={() => void remove(flag.Key)}>
             Delete
           </Button>
         </div>
@@ -153,7 +169,7 @@ export default function FeatureFlagsPage() {
       {error && (
         <p className="mt-4 rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}</p>
       )}
-      <Section title="Create or update flag" className="mt-6">
+      <div className="mt-4"><ActionDialog title="Create or update flag" open={createOpen} onOpenChange={setCreateOpen}>
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -171,7 +187,7 @@ export default function FeatureFlagsPage() {
             Enable flag
           </Button>
         </form>
-      </Section>
+      </ActionDialog></div>
       <Section title={`Flags (${flags.length})`} className="mt-6">
         <DataTable
           columns={columns}

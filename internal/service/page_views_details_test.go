@@ -61,3 +61,31 @@ func TestPageViewDetailsNullableAndAuthorization(t *testing.T) {
 		t.Fatal("tenant authorization bypassed")
 	}
 }
+
+func TestPageViewDetailsCustomRoutesAndDrill(t *testing.T) {
+	db := newTestDB_dashboard_cache_test(t)
+	events := []model.Event{
+		{EventID: "r1", TenantID: "a", EventName: "page_view", ClientTS: 100, Dims: `{"path":"/products/blue-shoes?ref=x"}`},
+		{EventID: "r2", TenantID: "a", EventName: "page_view", ClientTS: 101, Dims: `{"path":"/products/red-shoes"}`},
+		{EventID: "r3", TenantID: "b", EventName: "page_view", ClientTS: 101, Dims: `{"path":"/products/other"}`},
+	}
+	if err := db.Create(&events).Error; err != nil {
+		t.Fatal(err)
+	}
+	q := &QueryService{DB: db}
+	in := DimensionInput{Tenant: "a", From: 100, To: 101, Types: []string{"page_view"}, Group: "@smart_path", Operation: "count", FullRange: true, PageViewDetails: true, PageViewRoutes: []string{"/products/:product"}}
+	got, err := q.AnalyzeDimensions(context.Background(), in)
+	if err != nil || len(got.Rows) != 1 || got.Rows[0].Group != "/products/:product" || got.Rows[0].Count != 2 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	parent := "/products/:product"
+	in.Group, in.PageViewParent = "@path", &parent
+	got, err = q.AnalyzeDimensions(context.Background(), in)
+	if err != nil || len(got.Rows) != 2 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	in.PageViewRoutes = []string{"/products/:bad-name"}
+	if _, err = q.AnalyzeDimensions(context.Background(), in); err == nil {
+		t.Fatal("invalid route accepted")
+	}
+}

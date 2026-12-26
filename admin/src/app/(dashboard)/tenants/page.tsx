@@ -1,4 +1,5 @@
 "use client";
+import { ActionDialog } from "@/components/ActionDialog";
 import { PageHeader, Section, Button, Input, Label, ConfirmDialog, CopyButton } from "@/components/DesignSystem";
 
 import { useCallback, useEffect, useState } from "react";
@@ -8,6 +9,7 @@ import { DataTable, Column, TableQuery } from "@/components/DataTable";
 import { useToast } from "@/components/Toast";
 
 export default function TenantsPage() {
+  const [createOpen, setCreateOpen] = useState(false);
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [totalTenants, setTotalTenants] = useState(0);
   const [name, setName] = useState("");
@@ -50,6 +52,7 @@ export default function TenantsPage() {
       const apiKey = crypto.randomUUID().replace(/-/g, "");
       const tenant = await api.tenants.create(name.trim(), apiKey);
       setName("");
+      setCreateOpen(false);
       push("success", `Tenant "${name.trim()}" created`);
       setRotated({ tenant, key: apiKey });
       await refresh();
@@ -121,7 +124,7 @@ export default function TenantsPage() {
         description={<>Create tenants, rotate API keys, configure quotas, and remove tenant records.</>}
       />
 
-      <Section title="New tenant" className="mt-6">
+      <div className="mt-4"><ActionDialog title="New tenant" open={createOpen} onOpenChange={setCreateOpen}>
         <div className="flex flex-wrap items-end gap-3 p-5">
           <div className="min-w-[220px] flex-1">
             <Label>Name</Label>
@@ -136,7 +139,7 @@ export default function TenantsPage() {
             Create tenant
           </Button>
         </div>
-      </Section>
+      </ActionDialog></div>
 
       <Section title={`All tenants (${tenants.length})`} className="mt-6">
         <DataTable
