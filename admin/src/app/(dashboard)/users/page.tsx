@@ -193,8 +193,8 @@ export default function UsersPage() {
     return [...counts].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([label, value]) => ({ label, value }));
   }, [events]);
   const statusChart = useMemo(() => [
-    { label: t("Online"), value: users.filter(user => user.online).length },
-    { label: t("Offline"), value: users.filter(user => !user.online).length },
+    { label: translate("Online", language), value: users.filter(user => user.online).length },
+    { label: translate("Offline", language), value: users.filter(user => !user.online).length },
   ], [users, language]);
   const copy = (value: unknown) =>
     void navigator.clipboard?.writeText(typeof value === "string" ? value : JSON.stringify(value, null, 2));

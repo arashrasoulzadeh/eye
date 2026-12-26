@@ -52,7 +52,7 @@ export default function StreamPage() {
       setUpdated(0);
       setError(false);
     }
-    if (scopeLoading || !to) { setLoading(false); return; }
+    if ((!running && page === 0) || scopeLoading || !to) { setLoading(false); return; }
     let active = true;
     let timer: number | undefined;
     async function poll() {
