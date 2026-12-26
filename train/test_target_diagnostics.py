@@ -84,8 +84,7 @@ class TargetDiagnosticsTest(unittest.TestCase):
                 patch("train.train.evaluate_gru_metrics", side_effect=quality) as evaluate, \
                 patch("train.train.Path.write_text") as write, contextlib.redirect_stdout(out):
             if regresses:
-                with self.assertRaisesRegex(ValueError, "Candidate regressed"):
-                    main()
+                main()
                 write.assert_not_called()
             else:
                 main()
@@ -104,6 +103,8 @@ class TargetDiagnosticsTest(unittest.TestCase):
     def test_opt_in_diagnostics_do_not_bypass_release_gate(self):
         output = self.run_candidate(diagnostics=True, regresses=True)
         self.assertIn("GRU holdout target diagnostics (previous)", output)
+        self.assertIn("Candidate regressed on held-out predictions", output)
+        self.assertIn("no release will be created", output)
 
 
 if __name__ == "__main__":
