@@ -1,6 +1,6 @@
 # Eye — TODO
 
-Single canonical backlog, reconciled against main on 2026-12-21, including merged PRs #344 and #345, the historical [PLAN.md](PLAN.md), retired [phases.md](phases.md), source inventory and current API/deployment documentation. Completed implementations are not tasks; remaining validation is explicitly identified. Priorities are proposed, not release dates. Follow [AGENTS.md](AGENTS.md): verify behavior, use TDD, run required checks, commit/push, merge only after validation, and remove completed checkboxes. Do not maintain parallel backlogs.
+Single canonical backlog, reconciled against main on 2026-12-26, including merged PRs #344 and #345, the historical [PLAN.md](PLAN.md), retired [phases.md](phases.md), source inventory and current API/deployment documentation. Completed implementations are not tasks; remaining validation is explicitly identified. Priorities are proposed, not release dates. Follow [AGENTS.md](AGENTS.md): verify behavior, use TDD, run required checks, commit/push, merge only after validation, and remove completed checkboxes. Do not maintain parallel backlogs.
 
 ### Admin update — 2026-12-26
 
@@ -90,8 +90,6 @@ Completed in the latest admin update: shared UI primitives consolidated in Desig
 - [ ] `/analytics/journeys` — Make path navigation and reset easy to discover. Verify truncated branches, empty paths and refresh when the tenant or time range changes.
 - [ ] `/analytics/calculated-metrics` — Put formula validation next to the definition, distinguish preview from saved metrics, and verify editing or deleting a definition used by a report.
 - [ ] `/analytics/ask` — Explain the supported question grammar near the input. Verify localized examples remain usable and show interpreted event, count definition and time scope clearly.
-- [ ] `/graphs` — Show the saved question's own time and visualization settings alongside the global controls. Check cached graphs when tenant, chart type or time range changes.
-- [ ] `/questions` — Clarify saved-question editing with searchable event selection and explicit match-mode descriptions. Replace the browser delete prompt with a named confirmation.
 
 ### Activity and intelligence
 
@@ -121,7 +119,6 @@ Completed in the latest admin update: shared UI primitives consolidated in Desig
 - [ ] `/anomalies` — Make severity and evidence easy to scan; verify time scope and link investigations to relevant events.
 - [ ] `/dead-letters` — Show destination and payload details before replay. Replace browser confirmations and add copy success/failure feedback.
 - [ ] `/replay` — Show tenant, exact range and duplicate-event consequences in a confirmation dialog. Verify uncertain-operation recovery and retry/discard guidance.
-- [ ] `/slo` — Label process-start availability and budget units consistently. Make the historical reporting limitation visible alongside the metrics.
 - [ ] `/compression` — Break the long inventory into assessment, storage and recommendations. Keep global diagnostics separate from tenant actions and verify owner-only prune confirmation.
 - [ ] `/aggregations` — Validate interval and filter JSON inline. Replace browser confirmations with a backfill impact summary and show refresh status per operation.
 
@@ -131,6 +128,5 @@ Completed in the latest admin update: shared UI primitives consolidated in Desig
 - [ ] `/tenants/[id]` — Group identity, usage, quotas and destructive actions into distinct sections. Label the hourly chart as a sample and verify credential reveal/rotation and data deletion safeguards.
 - [ ] `/admin-users` — Separate invitation from editing, show role implications and verify server pagination after changes or removal.
 - [ ] `/admin-teams` — Separate team creation, membership and rename flows. Use named confirmation dialogs for team/member removal and searchable user selection for membership.
-- [ ] `/audit-log` — Provide readable actor/action/target summaries with expandable evidence. Verify server sorting and pagination retain filters.
 
 #
