@@ -61,6 +61,7 @@
 | `/compression/prune` | نقش مالک |
 | `/metrics` | مدیر |
 | `/slo` | مدیر |
+| `/admin/dashboard-layouts` | خواندن برای فضای کاری، نوشتن برای مالک یا مدیر |
 | `/dashboard-cache` | مدیر |
 | `/questions` | طبق پیاده‌سازی |
 | `/questions/` | طبق پیاده‌سازی |
