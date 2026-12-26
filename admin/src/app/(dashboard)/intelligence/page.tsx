@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useState } from "react";
 import { PageHeader, Tabs } from "@/components/DesignSystem";
+import { IntelligenceModelOperations } from "@/components/IntelligenceModelOperations";
 import { IntelligenceOverview } from "@/components/IntelligenceOverview";
 import { IntelligenceProfiles, IntelligenceTraining, IntelligenceModels, IntelligenceQuality } from "@/components/IntelligencePanels";
 import { JourneyGeneration } from "@/components/JourneyGeneration";
@@ -40,11 +41,11 @@ export default function IntelligencePage() {
       <Tabs label={t("Intelligence")} value={tab} onChange={changeTab} panelId={id}
         items={tabs.map(([value, label]) => ({ value, label: t(label) }))} />
       <div role="tabpanel" id={id} aria-labelledby={`${id}-tab-${tabs.findIndex(([value]) => value === tab)}`}>
-        {tab === "overview" ? <IntelligenceOverview /> : tab === "journey" ? <JourneyGeneration /> :
+        {tab === "overview" ? loading ? <p role="status">{t("Loading…")}</p> : tenantId ? <IntelligenceOverview key={tenantId} tenant={tenantId} onNavigate={changeTab} /> : <p>{t("Select tenant")}</p> : tab === "journey" ? <JourneyGeneration /> :
           loading ? <p role="status">{t("Loading…")}</p> : !tenantId ? <p>{t("Select tenant")}</p> :
           tab === "profiles" ? <IntelligenceProfiles key={tenantId} tenant={tenantId} /> :
           tab === "training" ? <IntelligenceTraining key={tenantId} tenant={tenantId} /> :
-          tab === "models" ? <IntelligenceModels key={tenantId} tenant={tenantId} /> :
+          tab === "models" ? <div className="space-y-4"><IntelligenceModels key={tenantId} tenant={tenantId} /><details><summary className="cursor-pointer text-accent">{t("Model operations")}</summary><IntelligenceModelOperations /></details></div> :
           <IntelligenceQuality key={tenantId} tenant={tenantId} />}
       </div>
     </div>

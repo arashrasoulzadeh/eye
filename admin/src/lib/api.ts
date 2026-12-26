@@ -11,6 +11,8 @@ export type Session = {
   StartedAt: string;
   LastSeen: string;
   EventCount: number;
+  ProfileSessions?: number;
+  ProfileEvents?: number;
   UserAgent: string;
   IP: string;
   DeviceInfo: string;
@@ -171,7 +173,7 @@ export const api = {
   },
 
   sessions: {
-    list: (params: { tenant_id?: string; include_user_tags?: boolean; limit?: number; offset?: number; filter?: string; sort?: string; dir?: string; from_ts?: number; to_ts?: number } = {}) => { const isDefault = !Object.keys(params).length; if (isDefault && sessionsCache && sessionsCache.expires > Date.now()) return Promise.resolve(sessionsCache.value); if (isDefault && sessionsRequest) return sessionsRequest; const request = req<SessionPage>(`sessions?${new URLSearchParams(Object.fromEntries(Object.entries({ tenant_id: params.tenant_id ?? "", ...(params.include_user_tags ? { include_user_tags: true } : {}), limit: params.limit ?? 10, offset: params.offset ?? 0, filter: params.filter ?? "", sort: params.sort ?? "last_seen", dir: params.dir ?? "desc", from_ts: params.from_ts ?? "", to_ts: params.to_ts ?? "" }).map(([key, value]) => [key, String(value)])))}`).then((value) => ({ ...(value || { total: 0, limit: params.limit ?? 10, offset: params.offset ?? 0 }), items: Array.isArray(value?.items) ? value.items : [] })); if (!isDefault) return request; sessionsRequest = request.then((value) => { sessionsCache = { value, expires: Date.now() + 10_000 }; sessionsRequest = null; return value; }).catch((error) => { sessionsRequest = null; throw error; }); return sessionsRequest; },
+    list: (params: { tenant_id?: string; include_user_tags?: boolean; profiles?: boolean; limit?: number; offset?: number; filter?: string; sort?: string; dir?: string; from_ts?: number; to_ts?: number } = {}) => { const isDefault = !Object.keys(params).length; if (isDefault && sessionsCache && sessionsCache.expires > Date.now()) return Promise.resolve(sessionsCache.value); if (isDefault && sessionsRequest) return sessionsRequest; const request = req<SessionPage>(`sessions?${new URLSearchParams(Object.fromEntries(Object.entries({ tenant_id: params.tenant_id ?? "", ...(params.include_user_tags ? { include_user_tags: true } : {}), ...(params.profiles ? { profiles: true } : {}), limit: params.limit ?? 10, offset: params.offset ?? 0, filter: params.filter ?? "", sort: params.sort ?? "last_seen", dir: params.dir ?? "desc", from_ts: params.from_ts ?? "", to_ts: params.to_ts ?? "" }).map(([key, value]) => [key, String(value)])))}`).then((value) => ({ ...(value || { total: 0, limit: params.limit ?? 10, offset: params.offset ?? 0 }), items: Array.isArray(value?.items) ? value.items : [] })); if (!isDefault) return request; sessionsRequest = request.then((value) => { sessionsCache = { value, expires: Date.now() + 10_000 }; sessionsRequest = null; return value; }).catch((error) => { sessionsRequest = null; throw error; }); return sessionsRequest; },
     get: (id: string, tenant = "") => req<Session>(`sessions?session_id=${encodeURIComponent(id)}&tenant_id=${encodeURIComponent(tenant)}`),
     create: (tenantId: string) =>
       req<Session>("sessions", { method: "POST", body: JSON.stringify({ tenant_id: tenantId }) }).then((value) => { invalidateSessions(); return value; }),

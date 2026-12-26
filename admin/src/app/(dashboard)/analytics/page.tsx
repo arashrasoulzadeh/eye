@@ -824,14 +824,19 @@ function TopPageViews({
   revision: number;
 }) {
   const [mode, setMode] = useState("@smart_path");
+  const { language } = useLanguage();
+  const t = (value: string) => translate(value, language);
+  const scope = JSON.stringify([tenantId, from, to]);
+  const [drill, setDrill] = useState<{ scope: string; group: string } | null>(null);
+  const parent = drill?.scope === scope && mode === "@smart_path" ? drill.group : undefined;
   const [result, setResult] = useState<{
     key: string;
-    rows: { group: string; value: number }[];
+    rows: { group: string; value: number; users?: number; sessions?: number }[];
     truncated?: boolean;
     matched?: number;
     error?: string;
   }>();
-  const key = JSON.stringify([tenantId, from, to, revision, mode]);
+  const key = JSON.stringify([tenantId, from, to, revision, mode, parent]);
   useEffect(() => {
     if (!tenantId || !to) return;
     const controller = new AbortController();
@@ -845,8 +850,10 @@ function TopPageViews({
         to_ts: to,
         types: ["page_view"],
         operation: "count",
-        group: mode,
+        group: parent ? "@path" : mode,
         full_range: true,
+        page_view_details: true,
+        page_view_parent: parent,
       }),
     })
       .then(async (r) => {
@@ -861,7 +868,7 @@ function TopPageViews({
         if (!controller.signal.aborted) setResult({ key, rows: [], error: "Page views unavailable" });
       });
     return () => controller.abort();
-  }, [key, tenantId, from, to, mode]);
+  }, [key, tenantId, from, to, mode, parent]);
   const current = result?.key === key ? result : undefined;
   const rows = (current?.rows ?? [])
     .filter((r) => r.group !== "(missing)")
@@ -869,38 +876,46 @@ function TopPageViews({
     .slice(0, 10);
   return (
     <Section
-      title="Top page views"
+      title={t("Top page views")}
       action={
         <ControlSelect
-          aria-label="Page grouping"
+          aria-label={t("Page grouping")}
           className="rounded border border-border bg-surface-2 p-2 text-sm"
           value={mode}
-          onChange={(e) => setMode(e.target.value)}
+          onChange={(e) => { setMode(e.target.value); setDrill(null); }}
         >
-          <option value="@smart_path">Smart path</option>
-          <option value="@path">Exact path</option>
-          <option value="@page">Page title</option>
+          <option value="@smart_path">{t("Smart path")}</option>
+          <option value="@path">{t("Exact path")}</option>
+          <option value="@page">{t("Page title")}</option>
         </ControlSelect>
       }
     >
       <div className="space-y-3 p-4">
         <p className="text-xs text-fg-muted">
-          Page views in the selected time range. Smart paths group numeric IDs and UUIDs; page titles fall
-          back to paths.
+          {t("Page views in the selected time range. Smart paths group numeric IDs and UUIDs; page titles fall back to paths.")}
         </p>
+        {parent && <button type="button" className="text-sm text-accent" onClick={() => setDrill(null)}>
+          ← {t("Back to smart paths")} · <bdi>{parent}</bdi>
+        </button>}
         {!current ? (
-          <p className="text-sm text-fg-muted">Loading page views…</p>
+          <p className="text-sm text-fg-muted">{t("Loading page views…")}</p>
         ) : current.error ? (
-          <Notice tone="danger">{current.error}</Notice>
+          <Notice tone="danger">{t(current.error)}</Notice>
         ) : !rows.length ? (
-          <p className="text-sm text-fg-muted">No page views with a recorded page or path.</p>
+          <p className="text-sm text-fg-muted">{t("No page views with a recorded page or path.")}</p>
         ) : (
           rows.map((r) => (
             <div key={r.group}>
               <div className="flex justify-between gap-3 text-sm">
-                <span className="min-w-0 break-all">{r.group}</span>
-                <span className="shrink-0 tabular-nums">{r.value.toLocaleString()}</span>
+                {mode === "@smart_path" && !parent ? (
+                  <button type="button" className="min-w-0 break-all text-start text-accent hover:underline"
+                    onClick={() => setDrill({ scope, group: r.group })}>{r.group}</button>
+                ) : <span className="min-w-0 break-all">{r.group}</span>}
+                <span className="shrink-0 tabular-nums">{r.value.toLocaleString(language)}</span>
               </div>
+              <p className="text-xs text-fg-muted">
+                {t("Identified users")}: {(r.users ?? 0).toLocaleString(language)} · {t("Sessions")}: {(r.sessions ?? 0).toLocaleString(language)}
+              </p>
               <div className="mt-1 h-1.5 rounded bg-surface-2">
                 <div
                   className="h-full rounded bg-accent"
@@ -912,7 +927,7 @@ function TopPageViews({
         )}
         {current?.truncated && (
           <p role="status" className="text-xs text-fg-muted">
-            Partial results: query limits reached.
+            {t("Partial results: query limits reached.")}
           </p>
         )}
       </div>

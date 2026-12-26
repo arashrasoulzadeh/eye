@@ -161,6 +161,14 @@ go test -race ./internal/service -run '^(TestDimensionSummary|TestExplorer)' -co
 go test ./internal/service -run '^$' -bench '^BenchmarkDimensionSummary' -benchmem -count=3 -benchtime=1s
 ```
 
+Page-view reports also have a local SQLite comparison benchmark:
+
+```bash
+go test ./internal/service -run '^$' -bench '^BenchmarkPageViewReport$' -benchmem -count=3
+```
+
+The fixture contains 10,000 page views. The dedicated stream additionally computes distinct users and sessions. Compare allocations and elapsed time on the same machine. This microbenchmark does not establish PostgreSQL capacity or a production SLO.
+
 CI uploads `analytics-benchmarks.txt` as the `analytics-benchmarks` artifact. Compare runs using identical hardware, Go versions, data and database configuration.
 
 ## CI/CD pipeline

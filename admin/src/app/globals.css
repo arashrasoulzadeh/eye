@@ -267,6 +267,19 @@ html[lang="fa"] body {
     letter-spacing: 0.025em;
     font-weight: 600;
   }
+  .eye-data-table {
+    background: var(--surface);
+    color: var(--fg);
+  }
+  .eye-data-table tbody td {
+    background-color: var(--surface);
+  }
+  .eye-data-table tbody tr:hover > td {
+    background-color: var(--surface-2);
+  }
+  .eye-data-table tbody tr.eye-row-new > td {
+    background: color-mix(in srgb, var(--success) 16%, var(--surface));
+  }
   .eye-data-table tbody tr {
     transition: background-color var(--motion-fast);
   }

@@ -169,6 +169,34 @@ func (h *SessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			like := "%" + filter + "%"
 			query = query.Where("id LIKE ? OR tenant_id LIKE ? OR user_agent LIKE ? OR ip LIKE ?", like, like, like, like)
 		}
+		if r.URL.Query().Get("profiles") == "true" {
+			// A profile is the same IP and user-agent fingerprint used by the
+			// Users page. Rank before pagination so a fingerprint appears once
+			// and its totals include every matching session in the time range.
+			type profile struct {
+				model.Session
+				ProfileSessions int64
+				ProfileEvents int64
+			}
+			ranked := query.Select("sessions.*, COUNT(*) OVER (PARTITION BY ip, user_agent) AS profile_sessions, SUM(event_count) OVER (PARTITION BY ip, user_agent) AS profile_events, ROW_NUMBER() OVER (PARTITION BY ip, user_agent ORDER BY last_seen DESC, id DESC) AS profile_rank")
+			profiles := readDB.Table("(?) AS ranked", ranked).Where("profile_rank = 1")
+			var total int64
+			var rows []profile
+			if err := profiles.Count(&total).Error; err != nil {
+				http.Error(w, "profile list unavailable", http.StatusInternalServerError)
+				return
+			}
+			if err := profiles.Order("last_seen DESC, id DESC").Offset(offset).Limit(limit).Find(&rows).Error; err != nil {
+				http.Error(w, "profile list unavailable", http.StatusInternalServerError)
+				return
+			}
+			sessions := make([]model.Session, len(rows))
+			for i := range rows { sessions[i] = rows[i].Session }
+			attachSessionTags(r.Context(), h.Intelligence, sessions, r.URL.Query().Get("include_user_tags") == "true")
+			for i := range rows { rows[i].Session = sessions[i] }
+			json.NewEncoder(w).Encode(map[string]any{"items": rows, "total": total, "limit": limit, "offset": offset})
+			return
+		}
 		var total int64
 		if err := query.Count(&total).Error; err != nil {
 			http.Error(w, "session list unavailable", http.StatusInternalServerError)

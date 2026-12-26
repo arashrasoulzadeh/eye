@@ -68,10 +68,10 @@ test("custom dashboard widgets can be configured, dragged and saved", async ({
   const editor = page.getByRole("dialog", { name: "Edit widget" });
   await editor.getByLabel("Widget title").fill("Purchase breakdown");
   await editor.getByRole("combobox", { name: "Visualization" }).click();
-  await editor.getByRole("option", { name: "Table", exact: true }).click();
+  await page.getByRole("option", { name: "Table", exact: true }).click();
   await editor.getByLabel("Read-only SQL").fill("SELECT type, COUNT(*) AS total FROM events GROUP BY type");
   await editor.getByRole("combobox", { name: "Widget time range" }).click();
-  await editor.getByRole("option", { name: "Fixed time range" }).click();
+  await page.getByRole("option", { name: "Fixed time range" }).click();
   await editor.getByLabel("From", { exact: true }).fill("2026-01-01T10:00");
   await editor.getByLabel("To", { exact: true }).fill("2026-01-02T10:00");
   await editor.getByRole("button", { name: "Preview query" }).click();

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { EyeMark, NavigationGlyph } from "@/components/NavigationGlyph";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Combobox } from "@/components/DesignSystem";
 import { useTenant } from "@/components/TenantContext";
@@ -27,7 +27,16 @@ export function Sidebar() {
   )?.label;
   const expanded = selection?.path === pathname ? selection.group : (activeGroup ?? null);
   const mobileOpen = mobile?.path === pathname && mobile.open;
-  const release = (process.env.NEXT_PUBLIC_RELEASE || "development").replace(/^sha-/, "").slice(0, 12);
+  const [release, setRelease] = useState("development");
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/release", { signal: controller.signal }).then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (!controller.signal.aborted && typeof data?.release === "string")
+          setRelease(data.release.replace(/^sha-/, "").slice(0, 12));
+      }).catch(() => undefined);
+    return () => controller.abort();
+  }, []);
 
   async function logout() {
     setLoggingOut(true);
