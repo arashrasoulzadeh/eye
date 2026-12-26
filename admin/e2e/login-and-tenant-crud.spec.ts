@@ -16,6 +16,11 @@ test("login, then create and delete a tenant", async ({ page }) => {
   await page.getByPlaceholder("acme-corp").fill(tenantName);
   await page.getByRole("button", { name: "Create tenant" }).click();
 
+  await page
+    .getByRole("dialog", { name: `New API key for ${tenantName}` })
+    .getByRole("button", { name: "Done" })
+    .click();
+
   const row = page.getByRole("link", { name: tenantName });
   await expect(row).toBeVisible({ timeout: 10_000 });
 

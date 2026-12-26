@@ -1,9 +1,10 @@
 "use client";
+import { PageHeader, Section, ControlInput, Notice } from "@/components/DesignSystem";
 
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
-import { Card, CardHeader, StatCard } from "@/components/Card";
+import { Card, StatCard } from "@/components/Card";
 import { Button } from "@/components/Button";
 import { Combobox } from "@/components/Combobox";
 import { translate, useLanguage } from "@/components/LanguageContext";
@@ -14,7 +15,11 @@ import { formatTimeRange, useTimeRange } from "@/components/TimeRangeContext";
 type Step = { event_name: string; sessions: number; conversion_rate: number };
 
 export default function FunnelPage() {
-  return <Suspense><ScopedFunnel /></Suspense>;
+  return (
+    <Suspense>
+      <ScopedFunnel />
+    </Suspense>
+  );
 }
 
 function ScopedFunnel() {
@@ -61,18 +66,28 @@ function FunnelEditor({ openPinned }: { openPinned: boolean }) {
           setSubmitted(definition.steps);
         }
       },
-      () => { if (active) setPinError("Could not load pinned funnel."); },
+      () => {
+        if (active) setPinError("Could not load pinned funnel.");
+      },
     );
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [tenant, openPinned]);
 
   useEffect(() => {
     let active = true;
     api.eventOptions(tenant, input, false, { from_ts: globalFrom, to_ts: globalTo }).then(
-      (options) => { if (active) setEventOptions(options.map((option) => option.value)); },
-      () => { if (active) setEventOptions([]); },
+      (options) => {
+        if (active) setEventOptions(options.map((option) => option.value));
+      },
+      () => {
+        if (active) setEventOptions([]);
+      },
     );
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [tenant, input, globalFrom, globalTo]);
 
   useEffect(() => {
@@ -80,11 +95,25 @@ function FunnelEditor({ openPinned }: { openPinned: boolean }) {
     let active = true;
     setLoading(true);
     setError("");
-    api.analytics.funnel(tenant, submitted, globalFrom, globalTo).then(
-      (rows) => { if (active) setResult(rows); },
-      (e: Error) => { if (active) { setError(e.message); setResult([]); } },
-    ).finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+    api.analytics
+      .funnel(tenant, submitted, globalFrom, globalTo)
+      .then(
+        (rows) => {
+          if (active) setResult(rows);
+        },
+        (e: Error) => {
+          if (active) {
+            setError(e.message);
+            setResult([]);
+          }
+        },
+      )
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [tenant, submitted, globalFrom, globalTo]);
 
   function editSteps(next: string[]) {
@@ -100,7 +129,9 @@ function FunnelEditor({ openPinned }: { openPinned: boolean }) {
     setError("");
     try {
       const suggestion = await api.analytics.suggestedFunnel(tenant, globalFrom, globalTo);
-      const valid = suggestion.filter((item) => typeof item.event_name === "string" && item.event_name.trim());
+      const valid = suggestion.filter(
+        (item) => typeof item.event_name === "string" && item.event_name.trim(),
+      );
       const names = [...new Set(valid.map((item) => item.event_name))];
       if (names.length < 2) {
         setError(t("No funnel suggestion for this range."));
@@ -161,7 +192,13 @@ function FunnelEditor({ openPinned }: { openPinned: boolean }) {
   }
 
   const label = (name: unknown) => formatEventLabel(name, titles);
-  const { entered: firstSessions, completed: completedSessions, rate: overallConversion, transitions, biggestDrop } = funnelSummary(result);
+  const {
+    entered: firstSessions,
+    completed: completedSessions,
+    rate: overallConversion,
+    transitions,
+    biggestDrop,
+  } = funnelSummary(result);
 
   if (tenant && openPinned && pin === undefined && !pinError) {
     return <p className="text-sm text-fg-muted">{t("Loading pinned funnel…")}</p>;
@@ -169,34 +206,31 @@ function FunnelEditor({ openPinned }: { openPinned: boolean }) {
 
   return (
     <div>
-      <h1 className="text-xl font-semibold text-fg">Funnel Analysis</h1>
-      <p className="mt-1 text-sm text-fg-muted">
-        {t("Add ordered events or use a smart suggestion to analyze a session journey.")}
-      </p>
+      <PageHeader
+        title={<>Funnel Analysis</>}
+        description={<>{t("Add ordered events or use a smart suggestion to analyze a session journey.")}</>}
+      />
       <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm">
-        <summary className="cursor-pointer font-medium text-fg">
-          How funnels work
-        </summary>
+        <summary className="cursor-pointer font-medium text-fg">How funnels work</summary>
         <p className="mt-2 text-fg-muted">
-          Suggestions start with the most common first event in a session and
-          follow the most common next events. A session only advances when
-          events occur in order.
+          Suggestions start with the most common first event in a session and follow the most common next
+          events. A session only advances when events occur in order.
         </p>
       </details>
-      <Card className="mt-6">
-        <CardHeader
-          title="Funnel definition"
-          action={
-            <Button
-              variant="secondary"
-              onClick={() => void loadSuggested()}
-              loading={suggesting}
-              disabled={loading}
-            >
-              {t("Use smart suggestion")}
-            </Button>
-          }
-        />
+      <Section
+        title="Funnel definition"
+        action={
+          <Button
+            variant="secondary"
+            onClick={() => void loadSuggested()}
+            loading={suggesting}
+            disabled={loading}
+          >
+            {t("Use smart suggestion")}
+          </Button>
+        }
+        className="mt-6"
+      >
         <div className="space-y-4 p-5">
           <Combobox
             value={tenant}
@@ -220,20 +254,45 @@ function FunnelEditor({ openPinned }: { openPinned: boolean }) {
           </div>
           <ol className="space-y-2">
             {steps.map((step, index) => (
-              <li key={step} className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2 text-sm">
-                <span>{index + 1}. <bdi>{label(step)}</bdi></span>
+              <li
+                key={step}
+                className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2 text-sm"
+              >
+                <span>
+                  {index + 1}. <bdi>{label(step)}</bdi>
+                </span>
                 <div className="flex gap-1">
-                  <Button variant="secondary" aria-label={`${t("Move stage earlier")} ${label(step)}`}
-                    disabled={suggesting || index === 0} onClick={() => moveStep(index, index - 1)}>↑</Button>
-                  <Button variant="secondary" aria-label={`${t("Move stage later")} ${label(step)}`}
-                    disabled={suggesting || index === steps.length - 1} onClick={() => moveStep(index, index + 1)}>↓</Button>
-                  <Button variant="secondary" aria-label={`${t("Remove")} ${label(step)}`}
-                    disabled={suggesting} onClick={() => editSteps(steps.filter((item) => item !== step))}>×</Button>
+                  <Button
+                    variant="secondary"
+                    aria-label={`${t("Move stage earlier")} ${label(step)}`}
+                    disabled={suggesting || index === 0}
+                    onClick={() => moveStep(index, index - 1)}
+                  >
+                    ↑
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    aria-label={`${t("Move stage later")} ${label(step)}`}
+                    disabled={suggesting || index === steps.length - 1}
+                    onClick={() => moveStep(index, index + 1)}
+                  >
+                    ↓
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    aria-label={`${t("Remove")} ${label(step)}`}
+                    disabled={suggesting}
+                    onClick={() => editSteps(steps.filter((item) => item !== step))}
+                  >
+                    ×
+                  </Button>
                 </div>
               </li>
             ))}
           </ol>
-          <p className="text-xs text-fg-muted">Global time range: <span className="font-medium text-fg">{timeRangeLabel}</span></p>
+          <p className="text-xs text-fg-muted">
+            Global time range: <span className="font-medium text-fg">{timeRangeLabel}</span>
+          </p>
           <Button
             onClick={() => setSubmitted([...steps])}
             loading={loading}
@@ -242,69 +301,93 @@ function FunnelEditor({ openPinned }: { openPinned: boolean }) {
             Run funnel
           </Button>
         </div>
-      </Card>
+      </Section>
       {tenant && (
-        <Card className="mt-6">
-          <CardHeader title={t("Pinned funnel")} />
+        <Section title={t("Pinned funnel")} className="mt-6">
           <div className="space-y-3 p-5">
             <label className="block text-sm font-medium">
               {t("Funnel name")}
-              <input
+              <ControlInput
                 className="mt-1 block w-full max-w-sm rounded-lg border border-border bg-surface px-3 py-2 text-fg"
                 value={pinName}
                 onChange={(event) => setPinName(event.target.value)}
               />
             </label>
             <div className="flex flex-wrap gap-2">
-              <Button loading={pinBusy} disabled={!pinName.trim() || steps.length < 2 || suggesting || (pin === undefined && !pinError)}
-                onClick={() => void savePin()}>{t(pin ? "Update pinned funnel" : "Pin to dashboard")}</Button>
+              <Button
+                loading={pinBusy}
+                disabled={
+                  !pinName.trim() || steps.length < 2 || suggesting || (pin === undefined && !pinError)
+                }
+                onClick={() => void savePin()}
+              >
+                {t(pin ? "Update pinned funnel" : "Pin to dashboard")}
+              </Button>
               {pin && (
                 <>
-                  <Button variant="secondary" disabled={pinBusy || suggesting} onClick={() => {
-                    editSteps(pin.steps);
-                    setPinName(pin.name);
-                    setSubmitted(pin.steps);
-                  }}>{t("Load pinned funnel")}</Button>
-                  <Button variant="secondary" disabled={pinBusy} onClick={() => void removePin()}>{t("Unpin funnel")}</Button>
+                  <Button
+                    variant="secondary"
+                    disabled={pinBusy || suggesting}
+                    onClick={() => {
+                      editSteps(pin.steps);
+                      setPinName(pin.name);
+                      setSubmitted(pin.steps);
+                    }}
+                  >
+                    {t("Load pinned funnel")}
+                  </Button>
+                  <Button variant="secondary" disabled={pinBusy} onClick={() => void removePin()}>
+                    {t("Unpin funnel")}
+                  </Button>
                 </>
               )}
             </div>
-            {pinError && <p role="alert" className="text-sm text-danger">{t(pinError)}</p>}
-            {pinStatus && <p role="status" className="text-sm text-fg-muted">{t(pinStatus)}</p>}
+            {pinError && <Notice tone="danger">{t(pinError)}</Notice>}
+            {pinStatus && (
+              <p role="status" className="text-sm text-fg-muted">
+                {t(pinStatus)}
+              </p>
+            )}
           </div>
-        </Card>
+        </Section>
       )}
       {error && (
-        <p className="mt-4 rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">
-          {error}
-        </p>
+        <p className="mt-4 rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}</p>
       )}
       {(loading || suggesting) && !result.length && (
         <Card className="mt-6">
-          <p className="p-5 text-sm text-fg-muted">
-            Discovering the tenant’s session journey…
-          </p>
+          <p className="p-5 text-sm text-fg-muted">Discovering the tenant’s session journey…</p>
         </Card>
       )}
       {submitted && !loading && !suggesting && !result.length && !error && (
         <Card className="mt-6">
-          <p className="p-5 text-sm text-fg-muted">
-            No ordered session path was found for this tenant.
-          </p>
+          <p className="p-5 text-sm text-fg-muted">No ordered session path was found for this tenant.</p>
         </Card>
       )}
       {result.length > 0 && (
         <>
           <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <StatCard label={t("Sessions entering")} value={firstSessions.toLocaleString(language)} hint={t("Sessions reaching stage 1")} />
-            <StatCard label={t("Sessions completing")} value={completedSessions.toLocaleString(language)} hint={t("Sessions reaching the final stage")} />
-            <StatCard label={t("Overall conversion")} value={overallConversion === null ? "—" : percent.format(overallConversion)} hint={t("Final stage ÷ first stage")} />
-          </div>
-          <Card className="mt-6">
-            <CardHeader
-              title={t("Funnel stages")}
-              action={<span className="text-xs text-fg-muted">{t("Share of first-stage sessions")}</span>}
+            <StatCard
+              label={t("Sessions entering")}
+              value={firstSessions.toLocaleString(language)}
+              hint={t("Sessions reaching stage 1")}
             />
+            <StatCard
+              label={t("Sessions completing")}
+              value={completedSessions.toLocaleString(language)}
+              hint={t("Sessions reaching the final stage")}
+            />
+            <StatCard
+              label={t("Overall conversion")}
+              value={overallConversion === null ? "—" : percent.format(overallConversion)}
+              hint={t("Final stage ÷ first stage")}
+            />
+          </div>
+          <Section
+            title={t("Funnel stages")}
+            action={<span className="text-xs text-fg-muted">{t("Share of first-stage sessions")}</span>}
+            className="mt-6"
+          >
             <ol className="divide-y divide-border">
               {result.map((stage, index) => {
                 const name = label(stage.event_name);
@@ -319,7 +402,9 @@ function FunnelEditor({ openPinned }: { openPinned: boolean }) {
                         {index + 1}. <bdi>{name}</bdi>
                       </p>
                       <p className="flex gap-3 text-sm tabular-nums text-fg-muted">
-                        <span>{t("Sessions")} <bdi>{stage.sessions.toLocaleString(language)}</bdi></span>
+                        <span>
+                          {t("Sessions")} <bdi>{stage.sessions.toLocaleString(language)}</bdi>
+                        </span>
                         <bdi>{firstSessions ? percent.format(share) : "—"}</bdi>
                       </p>
                     </div>
@@ -335,21 +420,28 @@ function FunnelEditor({ openPinned }: { openPinned: boolean }) {
                       <div className="h-full rounded-full bg-accent" style={{ width: `${share * 100}%` }} />
                     </div>
                     {transition && (
-                      <div className={`flex flex-wrap items-baseline gap-x-4 gap-y-1 rounded-md px-3 py-2 text-xs ${highlight ? "bg-warning/10 font-semibold text-fg" : "bg-surface-2 text-fg-muted"}`}>
+                      <div
+                        className={`flex flex-wrap items-baseline gap-x-4 gap-y-1 rounded-md px-3 py-2 text-xs ${highlight ? "bg-warning/10 font-semibold text-fg" : "bg-surface-2 text-fg-muted"}`}
+                      >
                         {highlight && (
                           <span className="rounded bg-warning/20 px-2 py-0.5">
                             {t("Largest drop-off")} <bdi>{percent.format(1 - biggestDrop.rate)}</bdi>
                           </span>
                         )}
-                        <span>{t("Dropped sessions")} <bdi>{transition.dropped.toLocaleString(language)}</bdi></span>
-                        <span>{t("Conversion to next stage")} <bdi>{transition.rate === null ? "—" : percent.format(transition.rate)}</bdi></span>
+                        <span>
+                          {t("Dropped sessions")} <bdi>{transition.dropped.toLocaleString(language)}</bdi>
+                        </span>
+                        <span>
+                          {t("Conversion to next stage")}{" "}
+                          <bdi>{transition.rate === null ? "—" : percent.format(transition.rate)}</bdi>
+                        </span>
                       </div>
                     )}
                   </li>
                 );
               })}
             </ol>
-          </Card>
+          </Section>
         </>
       )}
     </div>

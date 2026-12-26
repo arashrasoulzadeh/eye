@@ -1,7 +1,10 @@
 "use client";
+import { PageHeader, Section } from "@/components/DesignSystem";
+
+import { FormField } from "@/components/FormField";
 import { useCallback, useEffect, useState } from "react";
 import { api, Tenant, Schema, ApiError } from "@/lib/api";
-import { Card, CardHeader } from "@/components/Card";
+
 import { Button } from "@/components/Button";
 import { Input, Label, Select, Textarea } from "@/components/Input";
 import { DataTable, Column, TableQuery } from "@/components/DataTable";
@@ -13,31 +16,49 @@ export default function SchemasPage() {
   const { tenantId: globalTenant } = useTenant();
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [tenantId, setTenantId] = useState("");
-  useEffect(() => { if (globalTenant && globalTenant !== tenantId) setTenantId(globalTenant); }, [globalTenant, tenantId]);
+  useEffect(() => {
+    if (globalTenant && globalTenant !== tenantId) setTenantId(globalTenant);
+  }, [globalTenant, tenantId]);
   const [schemas, setSchemas] = useState<Schema[]>([]);
   const [totalSchemas, setTotalSchemas] = useState(0);
   const [name, setName] = useState("");
   const [definition, setDefinition] = useState('{\n  "type": "object",\n  "properties": {}\n}');
   const [jsonError, setJsonError] = useState("");
-  const [saving, setSaving] = useState(false), [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false),
+    [loading, setLoading] = useState(true);
   const { push } = useToast();
 
   useEffect(() => {
-    api.tenants.list().then((ts) => {
-      setTenants(ts);
-      if (ts[0]) setTenantId(ts[0].ID);
-    }).catch((e) => push("error", e instanceof ApiError ? e.message : "Failed to load tenants"));
+    api.tenants
+      .list()
+      .then((ts) => {
+        setTenants(ts);
+        if (ts[0]) setTenantId(ts[0].ID);
+      })
+      .catch((e) => push("error", e instanceof ApiError ? e.message : "Failed to load tenants"));
   }, [push]);
 
-  const loadSchemas = useCallback(async (id: string, query: TableQuery = { filter: "", sortKey: "version", sortDir: "desc", page: 0 }) => {
-    if (!id) return;
-    setLoading(true);
-    try {
-      const page = await api.schemas.listPage(id, { filter: query.filter, dir: query.sortDir, limit: 10, offset: query.page * 10 }); setSchemas(page.items); setTotalSchemas(page.total);
-    } catch (e) {
-      push("error", e instanceof ApiError ? e.message : "Failed to load schemas");
-    } finally { setLoading(false); }
-  }, [push]);
+  const loadSchemas = useCallback(
+    async (id: string, query: TableQuery = { filter: "", sortKey: "version", sortDir: "desc", page: 0 }) => {
+      if (!id) return;
+      setLoading(true);
+      try {
+        const page = await api.schemas.listPage(id, {
+          filter: query.filter,
+          dir: query.sortDir,
+          limit: 10,
+          offset: query.page * 10,
+        });
+        setSchemas(page.items);
+        setTotalSchemas(page.total);
+      } catch (e) {
+        push("error", e instanceof ApiError ? e.message : "Failed to load schemas");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [push],
+  );
 
   useEffect(() => {
     void loadSchemas(tenantId);
@@ -65,19 +86,40 @@ export default function SchemasPage() {
   }
 
   const columns: Column<Schema>[] = [
-    { key: "name", header: "Name", render: (s) => <span className="font-medium text-fg">{s.Name}</span>, sortValue: (s) => s.Name },
-    { key: "version", header: "Version", render: (s) => <Badge tone="accent">v{s.Version}</Badge>, sortValue: (s) => s.Version },
-    { key: "definition", header: "Definition", render: (s) => <pre className="max-w-xs overflow-auto text-xs text-fg-muted">{s.Definition}</pre> },
+    {
+      key: "name",
+      header: "Name",
+      render: (s) => <span className="font-medium text-fg">{s.Name}</span>,
+      sortValue: (s) => s.Name,
+    },
+    {
+      key: "version",
+      header: "Version",
+      render: (s) => <Badge tone="accent">v{s.Version}</Badge>,
+      sortValue: (s) => s.Version,
+    },
+    {
+      key: "definition",
+      header: "Definition",
+      render: (s) => <pre className="max-w-xs overflow-auto text-xs text-fg-muted">{s.Definition}</pre>,
+    },
   ];
 
   return (
     <div>
-      <h1 className="text-xl font-semibold text-fg">Schemas</h1>
-      <p className="mt-1 text-sm text-fg-muted">Register and version event payload schemas per tenant.</p>
-      <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm"><summary className="cursor-pointer font-medium text-fg">Schema help</summary><p className="mt-2 text-fg-muted">Schemas are immutable versions. Registering the same name creates a new version; existing event history is not rewritten.</p></details>
+      <PageHeader
+        title={<>Schemas</>}
+        description={<>Register and version event payload schemas per tenant.</>}
+      />
+      <details className="mt-4 rounded-lg border border-border bg-surface-2 px-4 py-3 text-sm">
+        <summary className="cursor-pointer font-medium text-fg">Schema help</summary>
+        <p className="mt-2 text-fg-muted">
+          Schemas are immutable versions. Registering the same name creates a new version; existing event
+          history is not rewritten.
+        </p>
+      </details>
 
-      <Card className="mt-6">
-        <CardHeader title="Register schema" />
+      <Section title="Register schema" className="mt-6">
         <div className="space-y-3 p-5">
           <div>
             <Label>Tenant</Label>
@@ -90,10 +132,9 @@ export default function SchemasPage() {
               ))}
             </Select>
           </div>
-          <div>
-            <Label>Schema name</Label>
+          <FormField label={<>Schema name</>}>
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="click_event" />
-          </div>
+          </FormField>
           <div>
             <Label>Definition (JSON)</Label>
             <Textarea rows={6} value={definition} onChange={(e) => setDefinition(e.target.value)} />
@@ -103,12 +144,20 @@ export default function SchemasPage() {
             Register version
           </Button>
         </div>
-      </Card>
+      </Section>
 
-      <Card className="mt-6">
-        <CardHeader title={`Versions for this tenant (${schemas.length})`} />
-        <DataTable columns={columns} rows={schemas} rowKey={(s) => s.ID} emptyMessage="No schemas registered for this tenant yet." loading={loading} serverSide onQueryChange={(query) => void loadSchemas(tenantId, query)} totalRows={totalSchemas} />
-      </Card>
+      <Section title={`Versions for this tenant (${schemas.length})`} className="mt-6">
+        <DataTable
+          columns={columns}
+          rows={schemas}
+          rowKey={(s) => s.ID}
+          emptyMessage="No schemas registered for this tenant yet."
+          loading={loading}
+          serverSide
+          onQueryChange={(query) => void loadSchemas(tenantId, query)}
+          totalRows={totalSchemas}
+        />
+      </Section>
     </div>
   );
 }

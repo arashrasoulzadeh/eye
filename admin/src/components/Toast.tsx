@@ -20,16 +20,17 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={{ push }}>
       {children}
-      <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2">
+      <div className="fixed bottom-4 end-4 z-50 flex flex-col gap-2">
         {toasts.map((t) => (
           <div
             key={t.id}
+            role={t.kind === "error" ? "alert" : "status"}
             className={`min-w-[260px] max-w-sm rounded-lg border px-4 py-3 text-sm shadow-lg ${
               t.kind === "success"
                 ? "border-success/30 bg-success/10 text-success"
                 : t.kind === "error"
-                ? "border-danger/30 bg-danger/10 text-danger"
-                : "border-border bg-surface text-fg"
+                  ? "border-danger/30 bg-danger/10 text-danger"
+                  : "border-border bg-surface text-fg"
             }`}
           >
             {t.message}
