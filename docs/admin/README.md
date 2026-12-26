@@ -11,6 +11,14 @@ The admin panel is a tenant-scoped workspace for querying events, monitoring liv
 
 ![Dashboard with populated metrics](../assets/screenshots/dashboard.svg)
 
+## Dashboards
+
+The dashboard selector opens a shared workspace layout. Use **New dashboard** to start an empty layout or **Duplicate** to copy the current one. **Edit dashboard** lets you rename the dashboard, add or remove widgets, change their titles and widths, and reorder them. Save changes to publish the layout to other workspace members. Cancel discards the draft.
+
+Owners and admins can change layouts. Other workspace roles can view them. If another admin saves first, reload the dashboards before applying your changes again. Layouts are shared across tenants, while event and session widgets use the sidebar tenant and time selection. Online sessions and retention use workspace-wide cached metrics. A pinned funnel requires a selected tenant.
+
+The dashboard URL includes the selected layout ID. CSV export contains the current metric summary. Widget data is loaded only for the selected layout.
+
 ## Analytics
 
 Start with a guided report template such as Overview, Website, Engagement, Acquisition, Commerce or Search. Templates help select relevant tracked events; they do not create missing events. Choose a tenant and global time range before interpreting results. Use advanced analytics when you need custom charts or event selections.

@@ -283,7 +283,20 @@ PUT    /settings                   # Update { "retention_hours": 168, "rate_limi
 ### Dashboard Cache
 ```http
 GET    /dashboard-cache            # Cached metrics (refreshed every minute)
+GET    /dashboard-cache?tenant_id=xxx&from_ts=...&to_ts=...
+GET    /dashboard-cache?tenant_id=xxx&from_ts=...&to_ts=...&summary=true
 ```
+
+Time bounds use Unix milliseconds. The summary option returns counts without chart buckets for period comparisons. Online sessions and retention are workspace-wide cached values.
+
+### Dashboard layouts
+
+```http
+GET    /admin/dashboard-layouts
+PUT    /admin/dashboard-layouts
+```
+
+The GET response contains a revision and an array of dashboards. PUT replaces the shared configuration using the current revision. Owners and admins can write. A stale revision returns HTTP 409. Each dashboard has an `id`, `name`, and `widgets` array. Each widget has an `id`, `type`, `size`, and optional `title`. Supported sizes are `small`, `wide`, and `full`. The workspace supports up to 20 dashboards with up to 30 widgets each.
 
 ### Events Browser
 ```http

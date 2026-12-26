@@ -474,3 +474,10 @@ type PinnedFunnel struct {
 	Steps    []string `gorm:"serializer:json" json:"steps"`
 	Tenant   Tenant   `gorm:"foreignKey:TenantID;constraint:OnDelete:CASCADE" json:"-"`
 }
+
+// DashboardLayouts stores the shared workspace dashboard configuration.
+type DashboardLayouts struct {
+	ID int `gorm:"primaryKey;autoIncrement:false"`
+	Revision int64
+	Document string `gorm:"type:text;not null"`
+}

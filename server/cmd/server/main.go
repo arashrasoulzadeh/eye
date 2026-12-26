@@ -331,6 +331,7 @@ func run(ctx context.Context) error {
 	mux.Handle("/slo", adminAuth(handler.SLOHandler{}))
 	// Dashboard cache: serves pre-computed metrics updated by a background job.
 	dashboardCacheSvc := &service.DashboardCacheService{DB: db}
+	mux.Handle("/admin/dashboard-layouts", adminAuth(&handler.DashboardLayoutsHandler{DB: db}))
 	mux.Handle("/dashboard-cache", adminAuth(&handler.DashboardCacheHandler{Svc: dashboardCacheSvc}))
 	questionSvc := &service.QuestionService{DB: db}
 	questionsHandler := adminAuth(&handler.QuestionsHandler{Svc: questionSvc})

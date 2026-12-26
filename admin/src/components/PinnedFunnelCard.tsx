@@ -7,7 +7,7 @@ import { formatEventLabel, funnelSummary, previousPeriod, type PinnedFunnel } fr
 import { Card, CardHeader } from "@/components/Card";
 import { translate, useLanguage } from "@/components/LanguageContext";
 
-export function PinnedFunnelCard({ tenantId, from, to }: { tenantId: string; from: number; to: number }) {
+export function PinnedFunnelCard({ tenantId, from, to, embedded = false }: { tenantId: string; from: number; to: number; embedded?: boolean }) {
   const { language } = useLanguage();
   const t = (key: string) => translate(key, language);
   const percent = new Intl.NumberFormat(language, { style: "percent", maximumFractionDigits: 1 });
@@ -52,13 +52,13 @@ export function PinnedFunnelCard({ tenantId, from, to }: { tenantId: string; fro
     : null;
 
   return (
-    <Card className="mt-6">
-      <CardHeader title={t("Pinned funnel")} action={
+    <Card className={embedded ? "border-0 rounded-none bg-transparent" : "mt-6"}>
+      {!embedded && <CardHeader title={t("Pinned funnel")} action={
         <Link href={pin ? "/analytics/funnel?pinned=1" : "/analytics/funnel"} className="text-sm text-accent hover:underline">
           {t(pin ? "Open pinned funnel" : "Configure funnel")}
         </Link>
-      } />
-      <div className="space-y-3 p-5 text-sm">
+      } />}
+      <div className={embedded ? "space-y-3 p-4 text-sm" : "space-y-3 p-5 text-sm"}>
         {pin && <p className="break-words font-semibold text-fg"><bdi>{pin.name}</bdi></p>}
         {error && <p role="alert" className="text-danger">{t("Could not load pinned funnel.")}</p>}
         {!error && pin === null && <p className="text-fg-muted">{t("No funnel pinned for this tenant.")}</p>}
@@ -80,6 +80,9 @@ export function PinnedFunnelCard({ tenantId, from, to }: { tenantId: string; fro
             )}
           </>
         )}
+        {embedded && <Link href={pin ? "/analytics/funnel?pinned=1" : "/analytics/funnel"} className="inline-block text-accent hover:underline">
+          {t(pin ? "Open pinned funnel" : "Configure funnel")}
+        </Link>}
       </div>
     </Card>
   );
