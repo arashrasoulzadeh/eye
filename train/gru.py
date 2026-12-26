@@ -86,9 +86,13 @@ def export_model(model, vocab):
             "output_weight": flat(model.head.weight), "output_bias": flat(model.head.bias)}
 
 
-def split_validation_rows(rows):
-    """Reserve deterministic sequence groups from training, never the final holdout."""
-    groups = {row[0] for row in rows if len(row[0]) > 1}
+def split_validation_rows(rows, *, include_singletons=False):
+    """Reserve deterministic sequence groups from training, never the final holdout.
+
+    Outcome validation can include singleton sessions, which have no next-event
+    targets but can carry a return label.
+    """
+    groups = {row[0] for row in rows if include_singletons or len(row[0]) > 1}
     if len(groups) < 5:
         return rows, []
     ordered = sorted(groups, key=lambda sequence: hashlib.sha256(repr(sequence).encode()).digest())
