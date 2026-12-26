@@ -73,7 +73,8 @@ fi
     def test_admin_publish_step_attaches_metadata_labels(self):
         workflow = (ROOT / ".github/workflows/publish-images.yml").read_text()
         admin = workflow.split("- name: Build and publish admin image", 1)[1].split("- name: Backup Docker metadata", 1)[0]
-        self.assertIn("labels: ${{ steps.admin-meta.outputs.labels }}", admin)
+        self.assertRegex(admin, r"labels: (?:\|\s+)?\$\{\{ steps\.admin-meta\.outputs\.labels \}\}")
+        self.assertIn("org.opencontainers.image.revision=${{ needs.prepare.outputs.sha }}", admin)
 
 
 if __name__ == "__main__":
