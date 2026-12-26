@@ -19,3 +19,35 @@ test("expensive measurements remain available on a separate schedule", () => {
     assert.ok(perf.includes(name), name);
   assert.ok(!read(".github/workflows/ci.yml").includes("BenchmarkDimensionSummary"));
 });
+
+test("CI runs independent checks in parallel and scopes expensive training safely", () => {
+  const ci = read(".github/workflows/ci.yml");
+  assert.match(ci, /\n  admin-build:/);
+  assert.match(ci, /\n  go-race:/);
+  const { needsIntelligence } = require("../../scripts/ci-scope.cjs");
+  assert.equal(needsIntelligence(["admin/src/page.tsx", "docs/index.md"]), false);
+  assert.equal(needsIntelligence(["admin/src/page.tsx", "internal/service/gru.go"]), true);
+  assert.equal(needsIntelligence([".github/workflows/ci.yml"]), true);
+  assert.equal(needsIntelligence([]), true);
+  assert.equal(needsIntelligence(["unknown-file"]), true);
+});
+
+test("model scope fails closed for unverified main and incomplete comparisons", async () => {
+  const { shouldRunIntelligence } = require("../../scripts/ci-scope.cjs");
+  const context = { eventName: "push", ref: "refs/heads/main", sha: "new", payload: { before: "old" }, repo: { owner: "o", repo: "r" } };
+  let conclusion = "failure";
+  let files = [{ filename: "admin/src/page.tsx" }];
+  const github = { rest: {
+    actions: { listWorkflowRuns: async () => ({ data: { workflow_runs: [{ head_sha: "old", status: "completed", conclusion }] } }) },
+    repos: { compareCommits: async () => ({ data: { files } }) },
+  } };
+  assert.equal(await shouldRunIntelligence({ github, context }), true);
+  conclusion = "success";
+  assert.equal(await shouldRunIntelligence({ github, context }), false);
+  files = [{ filename: "docs/a.md", previous_filename: "train/a.py" }];
+  assert.equal(await shouldRunIntelligence({ github, context }), true);
+  files = Array.from({ length: 300 }, () => ({ filename: "docs/a.md" }));
+  assert.equal(await shouldRunIntelligence({ github, context }), true);
+  github.rest.repos.compareCommits = async () => { throw Error("offline"); };
+  assert.equal(await shouldRunIntelligence({ github, context }), true);
+});

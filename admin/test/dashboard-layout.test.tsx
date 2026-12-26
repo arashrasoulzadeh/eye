@@ -78,6 +78,7 @@ it("loads only the data used by the selected dashboard", async () => {
   vi.mocked(api.dashboardCache).mockClear();
   render(<Dashboard />);
   const dashboard = await screen.findByRole("combobox", { name: "Dashboard" });
+  await waitFor(() => expect(dashboard).toBeEnabled());
   fireEvent.focus(dashboard);
   await screen.findByRole("option", { name: "Events only" });
   expect(api.dashboardCache).not.toHaveBeenCalled();

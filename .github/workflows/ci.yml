@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   deployment-scripts:
@@ -164,18 +165,30 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Determine whether model validation is needed
+        id: scope
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { shouldRunIntelligence } = require(process.env.GITHUB_WORKSPACE + '/scripts/ci-scope.cjs');
+            core.setOutput('run', await shouldRunIntelligence({ github, context }));
       - uses: actions/setup-python@v5
+        if: steps.scope.outputs.run == 'true'
         with:
           python-version: '3.12'
       - uses: actions/setup-go@v5
+        if: steps.scope.outputs.run == 'true'
         with:
           go-version-file: go.mod
           cache: false
       - name: Install CPU trainer
+        if: steps.scope.outputs.run == 'true'
         run: pip install torch --index-url https://download.pytorch.org/whl/cpu
       - name: Train and test model export
+        if: steps.scope.outputs.run == 'true'
         run: python -m unittest train.test_train train.test_gru train.test_target_diagnostics train.test_epoch_sampling train.test_batch_coverage -v
       - name: Export a deterministic GRU parity fixture
+        if: steps.scope.outputs.run == 'true'
         run: |
           python - <<'PY'
           import json, os
@@ -193,6 +206,7 @@ jobs:
           }))
           PY
       - name: Validate native inference parity
+        if: steps.scope.outputs.run == 'true'
         run: EYE_GRU_PARITY_FIXTURE="$RUNNER_TEMP/gru-parity.json" go test ./internal/service -run '^TestGlobalGRU' -v
 
   go-test:
@@ -213,14 +227,22 @@ jobs:
       - name: Test
         run: go test ./... -count=1
 
-      - name: Analytics concurrency race tests
-        run: go test -race ./internal/service -run '^(TestDimensionSummary|TestExplorer|TestLiveSession)' -count=1
-
       - name: Lint
         uses: golangci/golangci-lint-action@v6
         if: false
         with:
           version: v1.64
+
+  go-race:
+    name: Go Analytics Race Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go test -race ./internal/service -run '^(TestDimensionSummary|TestExplorer|TestLiveSession)' -count=1
 
   sdk-checks:
     name: SDK Checks
@@ -276,7 +298,6 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run lint
-      - run: npm run build
 
   docs-build:
     name: Build Documentation
@@ -300,3 +321,25 @@ jobs:
 
       - name: Build
         run: mkdocs build --strict
+
+  admin-build:
+    name: Admin Production Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: admin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+      - uses: actions/cache@v4
+        with:
+          path: admin/.next/cache
+          key: next-build-${{ runner.os }}-${{ hashFiles('admin/package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            next-build-${{ runner.os }}-${{ hashFiles('admin/package-lock.json') }}-
+      - run: npm ci
+      - run: npm run build

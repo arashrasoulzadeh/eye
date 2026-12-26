@@ -58,6 +58,7 @@ nav:
     - Warehouse exports: operations/warehouse.md
     - Configuration: operations/configuration.md
   - Testing & Benchmarks: testing/README.md
+  - Local performance baseline: testing/performance-baseline.md
   - Changelog: changelog.md
 
 plugins:
@@ -100,6 +101,7 @@ plugins:
             Warehouse exports: خروجی انبار داده
             Configuration: پیکربندی
             Testing & Benchmarks: آزمون و عملکرد
+            Local performance baseline: مبنای عملکرد محلی
             Changelog: تاریخچه تغییرات
 
 extra_css:
