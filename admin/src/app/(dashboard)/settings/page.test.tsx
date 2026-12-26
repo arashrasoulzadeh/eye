@@ -46,9 +46,23 @@ describe("SettingsPage", () => {
     await waitFor(() => expect(screen.getByText(/Settings saved/)).toBeInTheDocument());
   });
 
-  it("shows an error toast when loading fails", async () => {
-    vi.mocked(api.settings.get).mockRejectedValue(new Error("boom"));
+  it("validates edits and restores the saved values on discard", async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByLabelText("Retention (hours)")).toHaveValue(72));
+    const retention = screen.getByLabelText("Retention (hours)");
+    fireEvent.change(retention, { target: { value: "" } });
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByText("Enter a whole number between 1 and 2562047.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+    expect(retention).toHaveValue(72);
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("shows a retry action when loading fails", async () => {
+    vi.mocked(api.settings.get).mockRejectedValueOnce(new Error("boom"));
     renderPage();
     await waitFor(() => expect(screen.getByText("Failed to load settings")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.getByLabelText("Retention (hours)")).toHaveValue(72));
   });
 });

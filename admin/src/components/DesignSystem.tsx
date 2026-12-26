@@ -104,6 +104,6 @@ export function ControlTextarea({ className = "", ...props }: ComponentPropsWith
   return <textarea {...props} className={`eye-control ${className}`} />;
 }
 
-export function FilterBar({ children, className = "" }: { children: ReactNode; className?: string }) {
+export function FilterToolbar({ children, className = "" }: { children: ReactNode; className?: string }) {
   return <div className={`eye-filter-bar ${className}`}>{children}</div>;
 }

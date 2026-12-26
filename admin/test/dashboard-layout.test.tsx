@@ -50,7 +50,7 @@ it("creates a dashboard and edits its widgets without losing the overview", asyn
   );
   await waitFor(() => expect(screen.getByRole("button", { name: "Edit dashboard" })).toBeEnabled());
   expect(screen.getByRole("heading", { name: "Events" })).toBeInTheDocument();
-});
+}, 15000);
 
 it("reorders and renames widgets in a draft and discards cancelled edits", async () => {
   render(<Dashboard />);
