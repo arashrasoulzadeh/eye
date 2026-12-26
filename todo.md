@@ -2,6 +2,10 @@
 
 Single canonical backlog, reconciled against main on 2026-12-21, including merged PRs #344 and #345, the historical [PLAN.md](PLAN.md), retired [phases.md](phases.md), source inventory and current API/deployment documentation. Completed implementations are not tasks; remaining validation is explicitly identified. Priorities are proposed, not release dates. Follow [AGENTS.md](AGENTS.md): verify behavior, use TDD, run required checks, commit/push, merge only after validation, and remove completed checkboxes. Do not maintain parallel backlogs.
 
+### Admin update — 2026-12-26
+
+The dashboard now supports a 12-column draggable and resizable grid, a searchable preview picker, widget editing, and fixed or inherited time ranges for custom queries. Preset widgets can be converted to editable read-only queries. Query Explorer requires a selected tenant. The shared top bar provides page help, Live Stream uses the events table, and Intelligence has separate investigation, training, model, quality and journey tabs. Retention refresh clears stale errors. Local unit, build, Go and targeted browser checks cover these changes. The remaining items below retain production-data and accessibility validation.
+
 ## P0
 
 - [ ] Verify production backup publication, independent object storage, scheduled isolated restore drills and evidence monitoring; reconcile events, pending queue, receipts and quotas and record actual RPO/RTO.
@@ -70,8 +74,8 @@ Review date 2026-12-26. Findings are based on the current route components and t
 ### Entry and dashboard
 
 - [ ] `/` and `/login` — Verify the login redirect and expired-session return path. Check invalid-key recovery and keyboard focus with SSO enabled and disabled.
-- [ ] `/dashboard` — Add a compact widget catalog search and clear drag/drop placement feedback; verify touch and keyboard ordering, width changes, duplicate/remove, unsaved edits and revision conflicts.
-- [ ] `/dashboard` — Review custom query preview and chart settings with real scoped events. Surface invalid column mappings and query errors near the editor; verify multiple dashboards and refresh behavior.
+- [ ] `/dashboard` — Verify touch and keyboard grid placement, resize, duplicate/remove, unsaved edits and revision conflicts on narrow screens and populated dashboards.
+- [ ] `/dashboard` — Validate custom queries and chart column mappings with populated scoped events, including invalid results, fixed ranges and multiple dashboards. Improve mapping diagnostics where needed.
 
 ### Analysis
 
@@ -79,7 +83,7 @@ Review date 2026-12-26. Findings are based on the current route components and t
 - [ ] `/query` — Collapse initially open SQL examples after first use; distinguish history, schema and suggestions. Verify time-scope wording, stale results and keyboard execution.
 - [ ] `/dimensions` — Reduce the number of simultaneously open discovery panels. Keep grouping, filters and display options near the result they affect; verify comparisons and drill-down after scope changes.
 - [ ] `/analytics/funnel` — Make the selected tenant and ordered stages explicit before running or pinning. Test reorder, duplicate stages, invalid pins and unsaved edits.
-- [ ] `/analytics/retention` — Label cohort intervals and scope on the matrix, add an accessible summary for wide tables, and clear stale errors when a refresh succeeds.
+- [ ] `/analytics/retention` — Verify cohort interval and scope labels and add an accessible summary for wide tables.
 - [ ] `/analytics/journeys` — Make path navigation and reset easy to discover. Verify truncated branches, empty paths and refresh when the tenant or time range changes.
 - [ ] `/analytics/calculated-metrics` — Put formula validation next to the definition, distinguish preview from saved metrics, and verify editing or deleting a definition used by a report.
 - [ ] `/analytics/ask` — Explain the supported question grammar near the input. Verify localized examples remain usable and show interpreted event, count definition and time scope clearly.
@@ -90,13 +94,12 @@ Review date 2026-12-26. Findings are based on the current route components and t
 
 - [ ] `/events` — Keep common filters compact and disclose advanced payload search. Verify tenant/session filters, loading and pagination when filters change.
 - [ ] `/events/[id]` — Verify missing-event and failed-load states separately. Keep ownership, copyable payload and related-session navigation accessible on narrow screens.
-- [ ] `/stream` — Make live/paused/reconnecting state and polling freshness explicit. Verify filters and pause/resume do not lose the operator's place.
+- [ ] `/stream` — Verify live/paused/reconnecting states, filters and pause/resume with populated streams and intermittent failures.
 - [ ] `/sessions` — Reconcile help text describing the latest 100 sessions with server-side pagination. Verify sorting and filtering against the global time scope.
 - [ ] `/sessions/[id]` — Separate the journey and event table clearly; verify checkpoint recovery, duplicate events and empty sessions without discarding useful history.
 - [ ] `/users` — Move secondary browser/location summaries below the searchable profile list or into disclosure. Verify refresh does not interrupt filtering and pagination.
 - [ ] `/users/[id]` — Distinguish missing identity fields from failed data loads. Verify links between recent events and sessions and clearly label the time scope.
-- [ ] `/intelligence` — Separate investigation, labeling and model/training actions into discoverable sections. Verify model download feedback, inference-log filtering and tenant scope.
-- [ ] `/intelligence/labels`, `/intelligence/models`, `/intelligence/training` — These routes redirect to the intelligence workspace. Verify old links land on the relevant section or provide clear navigation to it.
+- [ ] `/intelligence` — Verify model download feedback, inference-log filtering and all tab actions against populated tenant data.
 - [ ] `/leaderboards` — Separate board configuration, standings and player moderation. Replace browser confirmation with a player-specific action dialog and verify score-change feedback.
 
 ### Product
