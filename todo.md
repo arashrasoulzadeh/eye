@@ -31,14 +31,16 @@ The dashboard now supports a 12-column draggable and resizable grid, a searchabl
 - [ ] Verify tenant-scoped query credentials, optional mTLS, key rotation/audit and SDK distribution/bundle budgets; close confirmed gaps.
 - [ ] Verify Top Page Views end-to-end with real SDK payloads, privacy settings, tenant/time scopes and partial-result behavior; ensure labels are localized and grouping/count semantics are documented.
 
+Recent changes add bounded page-view drill-down and distinct counts, broader restricted Ask Analytics questions, and a single verified image publishing path with cached builds and release creation after publication. Local tests pass. Production payload validation, route templates and actual CI timing remain to be verified.
+
 ## P2
 
-- [ ] Extend Top Page Views with drill-down from smart groups to exact paths, distinct identified users and sessions, and explicit route templates or conservative dynamic-slug grouping; test accuracy and cardinality.
+- [ ] Add explicit route templates or conservative dynamic-slug grouping to Top Page Views; smart-to-exact drill-down and distinct counts are implemented. Verify accuracy and cardinality with representative data.
 - [ ] Extend existing calculated metrics, advanced cohort rules and report filters where current contracts fall short; avoid duplicating implemented analytics.
 - [ ] Evaluate tenant-scoped saved report sharing and authorization against existing questions, graphs and customizable dashboards; implement verified missing capabilities.
 - [ ] Extend existing scheduled calculated-metric reports, CSV/JSON exports and PostgreSQL warehouse delivery only for unmet scheduling, format, destination, authorization, retry or retention needs.
 - [ ] Improve onboarding, SDK integration guides and setup diagnostics; maintain Persian/English parity.
-- [ ] Expand existing restricted Ask Analytics grammar with validated tenant-scoped queries and transparent metric definitions; keep unsupported requests explicit.
+- [ ] Extend restricted Ask Analytics beyond event, session and identified-user counts as validated metrics become available. Scope-wide and event-filtered counts are implemented; keep unsupported requests explicit.
 - [ ] Extend anomaly evidence with explainable root-cause suggestions, uncertainty and evidence links; distinguish correlation from causation.
 - [ ] Evaluate predictive churn/retention models against held-out data and existing inference models before release.
 - [ ] Improve automated insights and existing model evaluation, drift monitoring, promotion/rollback and training-data privacy where measured gaps remain.
@@ -98,10 +100,10 @@ Completed in the latest admin update: shared UI primitives consolidated in Desig
 - [ ] `/stream` — Verify live/paused/reconnecting states, filters and pause/resume with populated streams and intermittent failures.
 - [ ] `/sessions` — Reconcile help text describing the latest 100 sessions with server-side pagination. Verify sorting and filtering against the global time scope.
 - [ ] `/sessions/[id]` — Separate the journey and event table clearly; verify checkpoint recovery, duplicate events and empty sessions without discarding useful history.
-- [ ] `/users` — Move secondary browser/location summaries below the searchable profile list or into disclosure. Verify refresh does not interrupt filtering and pagination.
+- [ ] `/users` — Verify searchable profile filtering and refresh with server-paginated profiles and recent events. Page-level charts and independent pagination are implemented.
 - [ ] `/users/[id]` — Distinguish missing identity fields from failed data loads. Verify links between recent events and sessions and clearly label the time scope.
-- [ ] `/intelligence` — Verify model download feedback, inference-log filtering and all tab actions against populated tenant data.
-- [ ] `/leaderboards` — Separate board configuration, standings and player moderation. Replace browser confirmation with a player-specific action dialog and verify score-change feedback.
+- [ ] `/intelligence` — Verify model download feedback, inference-log filtering and actionable overview links against populated tenant data.
+- [ ] `/leaderboards` — Verify score-change feedback and preview accuracy with populated boards. Settings, standings, score analytics and player moderation now have separate tabs.
 
 ### Product
 
