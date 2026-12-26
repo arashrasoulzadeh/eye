@@ -1,7 +1,8 @@
 """Unit tests for version evidence collected from ready Service endpoints."""
 import unittest
+from unittest.mock import patch
 
-from kubernetes_rollout import fixture_mode, ready_server_images
+from kubernetes_rollout import fixture_mode, ready_server_images, prepare_fixture_schema, PREVIOUS_IMAGE, SERVER_IMAGE
 
 
 def pod(ip, image, image_id="sha256:fixture"):
@@ -14,6 +15,18 @@ def pod(ip, image, image_id="sha256:fixture"):
 
 
 class VersionEvidenceTests(unittest.TestCase):
+    @patch("kubernetes_rollout.run")
+    def test_mixed_version_expands_schema_before_external_runtime_starts(self, run):
+        prepare_fixture_schema(True, "@db:5432/eye?sslmode=disable")
+        self.assertEqual([call.args[-1] for call in run.call_args_list], [PREVIOUS_IMAGE, SERVER_IMAGE])
+        for call in run.call_args_list:
+            self.assertIn("DB_MIGRATION_MODE=only", call.args)
+
+    @patch("kubernetes_rollout.run")
+    def test_same_version_migrates_once(self, run):
+        prepare_fixture_schema(False, "@db:5432/eye?sslmode=disable")
+        self.assertEqual([call.args[-1] for call in run.call_args_list], [SERVER_IMAGE])
+
     def test_explicit_fixture_modes(self):
         self.assertEqual(fixture_mode(None), "same-version")
         self.assertEqual(fixture_mode("same-version"), "same-version")

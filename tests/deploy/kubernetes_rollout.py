@@ -172,6 +172,17 @@ def monitor_rollout(args, expected_mixed=None):
             process.communicate(timeout=10)
 
 
+def prepare_fixture_schema(mixed, db_base):
+    # External runtime pods require the current additive schema. Start with
+    # the previous release's schema in the mixed fixture to exercise migration.
+    images = [PREVIOUS_IMAGE, SERVER_IMAGE] if mixed else [SERVER_IMAGE]
+    for image in images:
+        run("docker", "run", "--rm", "--network", "kind",
+            "-e", "DB_DRIVER=postgres", "-e", "DB_MIGRATION_MODE=only",
+            "-e", "ENABLE_POSTGRES_RLS=true", "-e", "DATABASE_URL=postgres://eye:fixture-db" + db_base,
+            image, timeout=180)
+
+
 def main():
     if os.environ.get("EYE_KUBE_FIXTURE") != "1":
         raise RuntimeError("explicit disposable fixture opt-in required")
@@ -195,10 +206,7 @@ def main():
     db_ip = run("docker", "inspect", "-f", "{{(index .NetworkSettings.Networks \"kind\").IPAddress}}", DB).strip()
     assert db_ip and db_ip != "<no value>"
     db_base = f"@{db_ip}:5432/eye?sslmode=disable"
-    run("docker", "run", "--rm", "--network", "kind",
-        "-e", "DB_DRIVER=postgres", "-e", "DB_MIGRATION_MODE=only",
-        "-e", "ENABLE_POSTGRES_RLS=true", "-e", "DATABASE_URL=postgres://eye:fixture-db" + db_base,
-        initial_image, timeout=180)
+    prepare_fixture_schema(mixed, db_base)
     for name in ("runtime-role.sql", "ingest-role.sql", "monthly-usage.sql"):
         sql(script=(ROOT / "deploy/postgres" / name).read_text())
     sql("ALTER ROLE eye_runtime PASSWORD 'fixture-runtime'; ALTER ROLE eye_ingest PASSWORD 'fixture-ingest'")
@@ -258,8 +266,8 @@ def main():
 
     first, body = admit(1)
     cursor = assert_replay(live_path, baseline["id"], [first])
-    # Keep migration mode external and the schema feature disabled throughout.
-    # This fixture starts on the pinned old schema and does not run new DDL.
+    # Runtime pods remain external-mode with schema validation disabled.
+    # The additive migration ran before provisioning runtime grants.
     # The same-version job retains its original resource-only rollout.
     successes = monitor_rollout(
         ["upgrade", RELEASE, chart, *values, "--set", "image.server=" + SERVER_IMAGE,
