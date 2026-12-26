@@ -56,9 +56,9 @@ Review date 2026-12-26. Findings are based on the current route components and t
 ### Shared design and interaction
 
 - [ ] Consolidate filter bars around shared scope, searchable data selectors, active-filter chips, clear-all and URL-backed state where filters can be shared. Preserve free-text entry for genuinely new values.
-- [ ] Standardize confirmation and edit dialogs on the shared dialog with focus return, Escape, pending states, specific consequences and destructive-action tests.
+- [ ] Standardize editing dialogs and pending-state behavior. Shared confirmation dialogs now cover browser-prompt actions with focus return and Escape; add page-level destructive-action tests.
 - [ ] Extend shared loading, empty, missing-scope, stale-data and error/retry states. Keep an empty result distinct from a failed request.
-- [ ] Extend DataTable where needed for accessible sorting, server pagination, filtering, row actions and consistent density. Check each endpoint's actual capabilities.
+- [ ] Extend DataTable where needed for accessible sorting, server pagination, filtering, row actions and consistent density. Clear-filter and portal row details are implemented. Check each endpoint's actual capabilities.
 - [ ] Share metric formatting, comparisons, scope and unavailable states between dashboard widgets and other metric cards.
 - [ ] Share chart panel sizing, units, legends, tooltips, textual summaries and no-data states.
 - [ ] Compose reusable detail, payload, timeline and editor patterns from existing components where behavior matches.
@@ -110,7 +110,6 @@ Review date 2026-12-26. Findings are based on the current route components and t
 
 ### Operations
 
-- [ ] `/health` — Load SLO, anomaly, alert and dead-letter summaries independently so one failed request does not hide all results. Link recommended actions to their resource pages.
 - [ ] `/operations` — Replace generic JSON rows with concise resource summaries and links. Keep global and tenant-scoped panels distinct and handle partial failures.
 - [ ] `/alerts` — Group metric, event, threshold and delivery settings in the editor. Verify test delivery feedback and confirmation for changes affecting active rules.
 - [ ] `/anomalies` — Make severity and evidence easy to scan; verify time scope and link investigations to relevant events.

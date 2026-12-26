@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "@/components/useConfirm";
 import { PageHeader, Section, ControlInput } from "@/components/DesignSystem";
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
@@ -13,6 +14,7 @@ type QuestionForm = { Name: string; clauses: string[]; MatchMode: "any" | "all" 
 const initial: QuestionForm = { Name: "", clauses: [""], MatchMode: "any" };
 
 export default function QuestionsPage() {
+  const { confirm, confirmation } = useConfirm();
   const { tenantId: globalTenant } = useTenant();
   const [tenants, setTenants] = useState<Tenant[]>([]),
     [tenant, setTenant] = useState("");
@@ -115,7 +117,7 @@ export default function QuestionsPage() {
     });
   }
   async function remove(question: Question) {
-    if (!window.confirm(`Delete question “${question.Name}”?`)) return;
+    if (!await confirm({ title: "Delete question?", description: question.Name, confirmLabel: "Delete", danger: true })) return;
     try {
       await api.questions.remove(tenant, question.ID);
       await load();
@@ -179,6 +181,7 @@ export default function QuestionsPage() {
   ];
   return (
     <div>
+      {confirmation}
       <PageHeader
         title={<>Questions</>}
         description={

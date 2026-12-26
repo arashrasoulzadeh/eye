@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "@/components/useConfirm";
 import { PageHeader, Section } from "@/components/DesignSystem";
 
 import { useRequestGate } from "@/lib/request-gate";
@@ -16,6 +17,7 @@ import { translate, useLanguage } from "@/components/LanguageContext";
 import { AdvancedCohortPreview } from "@/components/AdvancedCohortPreview";
 
 export default function CohortsPage() {
+  const { confirm, confirmation } = useConfirm();
   const { language } = useLanguage();
   const t = (value: string) => translate(value, language);
   const { tenantId: globalTenant } = useTenant();
@@ -131,7 +133,7 @@ export default function CohortsPage() {
   }
   async function remove(c: Cohort) {
     if (c.TenantID !== activeTenant.current) return;
-    if (!globalThis.window.confirm(`Delete cohort "${c.Name}" and its membership snapshot?`)) return;
+    if (!await confirm({ title: "Delete cohort?", description: c.Name, confirmLabel: "Delete", danger: true })) return;
     setDeleting(c.ID);
     try {
       await api.cohorts.remove(c.ID, c.TenantID);
@@ -193,6 +195,7 @@ export default function CohortsPage() {
 
   return (
     <div>
+      {confirmation}
       <PageHeader
         title={<>Cohorts</>}
         description={

@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "@/components/useConfirm";
 import { Section, ControlInput, PageHeader } from "@/components/DesignSystem";
 
 import { useCallback, useEffect, useState } from "react";
@@ -19,6 +20,7 @@ type Experiment = {
   CreatedAt: number;
 };
 export default function ExperimentsPage() {
+  const { confirm, confirmation } = useConfirm();
   const { tenantId: globalTenant } = useTenant();
   const [tenants, setTenants] = useState<Tenant[]>([]),
     [tenant, setTenant] = useState(""),
@@ -100,7 +102,7 @@ export default function ExperimentsPage() {
     }
   }
   async function remove(id: string) {
-    if (!window.confirm("Delete this experiment and its configuration?")) return;
+    if (!await confirm({ title: "Delete this experiment and its configuration?", confirmLabel: "Delete", danger: true })) return;
     try {
       await api.operations.deleteExperiment(id);
       await load();
@@ -171,6 +173,7 @@ export default function ExperimentsPage() {
   return (
     <div>
       <div className="flex flex-wrap items-end justify-between gap-4">
+        {confirmation}
         <PageHeader
           title={<>Experiments</>}
           description={

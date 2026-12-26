@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useId, useRef, type KeyboardEvent } from "react";
 import { Button } from "./Button";
+import { createPortal } from "react-dom";
 import { translate, useLanguage } from "./LanguageContext";
 
 export function ConfirmDialog({
@@ -55,8 +56,8 @@ export function ConfirmDialog({
     }
   }
 
-  if (!open) return null;
-  return (
+  if (!open || typeof document === "undefined") return null;
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
       <div ref={panel} role="dialog" aria-modal="true" aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined} onKeyDown={handleKey}
@@ -72,6 +73,7 @@ export function ConfirmDialog({
           </Button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

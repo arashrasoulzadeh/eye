@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "@/components/useConfirm";
 
 import { ControlInput, PageTitle } from "@/components/DesignSystem";
 import { SmartSelect as ControlSelect } from "@/components/SmartSelect";
@@ -218,6 +219,7 @@ function RuleEditor({
 }
 
 function Editor({ tenant }: { tenant: string }) {
+  const { confirm, confirmation } = useConfirm();
   const t = useText();
   const [boards, setBoards] = useState<Board[]>([]);
   const [events, setEvents] = useState<string[]>([]);
@@ -294,6 +296,7 @@ function Editor({ tenant }: { tenant: string }) {
   }
   return (
     <div className="grid items-start gap-5 xl:grid-cols-[240px_1fr]">
+      {confirmation}
       <aside className={panel}>
         <button className={button + " w-full"} disabled={busy} onClick={() => edit(fresh())}>
           {t("New leaderboard")}
@@ -484,8 +487,8 @@ function Editor({ tenant }: { tenant: string }) {
                 key={action}
                 disabled={!player || !reason.trim()}
                 className={button}
-                onClick={() => {
-                  if (window.confirm(t(action) + " · " + player)) void run(action);
+                onClick={async () => {
+                  if (await confirm({ title: t(action), description: player, confirmLabel: t(action), danger: action === "ban" })) void run(action);
                 }}
               >
                 {t(action)}

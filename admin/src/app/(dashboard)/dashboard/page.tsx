@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "@/components/useConfirm";
 
 import { ControlInput, Notice, PageTitle } from "@/components/DesignSystem";
 import { SmartSelect as ControlSelect } from "@/components/SmartSelect";
@@ -36,6 +37,7 @@ const LineTrend = dynamic(
   { ssr: false },
 );
 export default function Dashboard() {
+  const { confirm, confirmation } = useConfirm();
   const { language } = useLanguage();
   const t = (s: string) => translate(s, language);
   const { tenantId, tenants, loading: scopeLoading } = useTenant();
@@ -246,10 +248,10 @@ export default function Dashboard() {
     };
     void persist([...layouts.dashboards, next], next.id);
   }
-  function deleteBoard() {
+  async function deleteBoard() {
     if (
       layouts.dashboards.length < 2 ||
-      !window.confirm(t("Delete this dashboard?"))
+      !await confirm({ title: "Delete this dashboard?", description: board.name, confirmLabel: "Delete", danger: true })
     )
       return;
     const remaining = layouts.dashboards.filter((b) => b.id !== board.id);
@@ -475,6 +477,7 @@ export default function Dashboard() {
 
   return (
     <div className="mx-auto max-w-[1600px] pb-8">
+      {confirmation}
       <header className="border-b border-border pb-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -620,8 +623,8 @@ export default function Dashboard() {
           {t(layoutError)}{" "}
           <Button
             variant="secondary"
-            onClick={() => {
-              if (!draft || window.confirm(t("Discard unsaved changes?"))) {
+            onClick={async () => {
+              if (!draft || await confirm({ title: "Discard unsaved changes?", confirmLabel: "Discard", danger: true })) {
                 setDraft(null);
                 setCreating(false);
                 void reloadLayouts();
