@@ -125,16 +125,50 @@ def evaluate(bundle, rows):
     return hits / len(contexts)
 
 
-def outcome_metrics(bundle, rows):
-    errors = {"conversion": [], "return": []}
+def outcome_examples(rows):
+    """Yield the same labeled outcomes used by the release gate."""
     for sequence, purchased, returned, visits, *_ in rows:
         if purchased and len(sequence) > 1 and sequence[0] != "purchase_confirmed":
-            probability = bundle["conversion"].get(sequence[0], 0.5)
-            errors["conversion"].append((probability - int(purchased)) ** 2)
+            yield "conversion", sequence[0], int(purchased)
         if returned and visits:
-            probability = bundle["return"].get(visits, 0.5)
-            errors["return"].append((probability - int(returned)) ** 2)
+            yield "return", visits, int(returned)
+
+
+def outcome_metrics(bundle, rows):
+    errors = {"conversion": [], "return": []}
+    for outcome, key, actual in outcome_examples(rows):
+        probability = bundle[outcome].get(key, 0.5)
+        errors[outcome].append((probability - actual) ** 2)
     return {key: sum(values) / len(values) for key, values in errors.items() if values}
+
+
+def outcome_diagnostics(candidate, rows, previous=None):
+    """Aggregate holdout evidence without exposing sequences or identifiers.
+
+    Return probability and its complement (churn) have identical Brier loss
+    for the same observed seven-day outcome. Missing labels are excluded.
+    """
+    totals = {}
+    for outcome, key, actual in outcome_examples(rows):
+        row = totals.setdefault(outcome, {
+            "samples": 0, "positive": 0, "fallbacks": 0,
+            "candidate_brier": 0.0, "constant_half_brier": 0.0,
+        })
+        probability = candidate[outcome].get(key, 0.5)
+        row["samples"] += 1
+        row["positive"] += actual
+        row["fallbacks"] += key not in candidate[outcome]
+        row["candidate_brier"] += (probability - actual) ** 2
+        row["constant_half_brier"] += (0.5 - actual) ** 2
+        if previous is not None:
+            row["previous_brier"] = row.get("previous_brier", 0.0) + (
+                previous[outcome].get(key, 0.5) - actual
+            ) ** 2
+    for row in totals.values():
+        for metric in ("candidate_brier", "constant_half_brier", "previous_brier"):
+            if metric in row:
+                row[metric] /= row["samples"]
+    return totals
 
 
 def select_outcome_models(bundle, rows, previous):
@@ -266,6 +300,9 @@ def main():
     outcomes = outcome_metrics(bundle, holdout)
     validate_scores(accuracy, outcomes)
     print("Candidate holdout outcome Brier scores: " + json.dumps(outcomes, sort_keys=True, allow_nan=False), flush=True)
+    if args.target_diagnostics:
+        diagnostics = outcome_diagnostics(bundle, holdout, previous)
+        print("Holdout outcome diagnostics: " + json.dumps(diagnostics, sort_keys=True, allow_nan=False), flush=True)
     if previous is not None:
         if args.target_diagnostics and previous.get("schema") == 2:
             previous_quality = evaluate_gru_metrics(previous["gru"], holdout, target_diagnostics=True)

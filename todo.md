@@ -114,9 +114,8 @@ Earlier completed admin updates include shared UI primitives consolidated in Des
 
 ### Operations
 
-- [ ] `/alerts` — The editor groups rule and delivery settings and supports confirmed test notifications. Verify live delivery and confirmation for changes affecting active rules.
+- [ ] `/alerts` — The editor groups rule and delivery settings and supports confirmed test notifications. Active-rule changes now require confirmation. Verify live delivery with a configured endpoint.
 - [ ] `/anomalies` — Scoped investigation links are implemented. Verify severity and evidence with populated data and add evidence-based root-cause suggestions.
-- [ ] `/replay` — Show tenant, exact range and duplicate-event consequences in a confirmation dialog. Verify uncertain-operation recovery and retry/discard guidance.
 - [ ] `/compression` — Inventory now has storage, database, derived-record and recommendation tabs. Verify owner-only prune confirmation.
 - [ ] `/aggregations` — Validate interval and filter JSON inline. Replace browser confirmations with a backfill impact summary and show refresh status per operation.
 
