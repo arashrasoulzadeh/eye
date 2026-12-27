@@ -110,14 +110,22 @@ func AdminSessionRoleAuth(db *gorm.DB, adminKey string, resolveRole func(string)
 }
 
 // AdminWorkspaceAuth preserves existing owner/admin writes while restricting
-// analyst/viewer identities to reads. Funnel calculation is a read-only POST.
-// No other POST is implicitly treated as a read.
+// analyst/viewer identities to reads. Only explicitly listed read-only POST
+// endpoints are allowed. Other mutations remain restricted to owner/admin.
+func isWorkspaceReadRequest(r *http.Request) bool {
+ if r.Method == http.MethodGet || r.Method == http.MethodHead { return true }
+ if r.Method != http.MethodPost { return false }
+ if r.URL.Path == "/analytics/funnel" || r.URL.Path == "/analytics/ask" { return true }
+ parts := strings.Split(r.URL.Path, "/")
+ return len(parts) == 4 && parts[0] == "" && parts[1] == "schemas" &&
+  parts[2] != "" && parts[3] == "compatibility"
+}
+
 func AdminWorkspaceAuth(db *gorm.DB, key string, next http.Handler) http.Handler {
 	return AdminSessionAuth(db,key,http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 		p,ok:=r.Context().Value(adminPrincipalKey{}).(adminPrincipal)
 		if !ok { http.Error(w,"forbidden",http.StatusForbidden);return }
-		read:=r.Method==http.MethodGet||r.Method==http.MethodHead||
-			(r.Method==http.MethodPost&&r.URL.Path=="/analytics/funnel")
+		read := isWorkspaceReadRequest(r)
 		if !containsRole([]string{"owner","admin"},p.Role)&&!read {
 			http.Error(w,"forbidden",http.StatusForbidden);return
 		}

@@ -1,51 +1,43 @@
 "use client";
 import { Section, ControlInput, PageHeader, Button, Combobox } from "@/components/DesignSystem";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { operationSummary, type OperationPanel } from "@/lib/operations-summary";
+import { translate, useLanguage } from "@/components/LanguageContext";
 import { api, Tenant, ApiError } from "@/lib/api";
 
 import { useTenant } from "@/components/TenantContext";
 
-function JsonRows({ values }: { values: unknown[] }) {
-  return (
-    <div className="divide-y divide-border">
-      {values.length === 0 ? (
-        <p className="p-4 text-sm text-fg-muted">No recent records match the current scope.</p>
-      ) : (
-        values.map((value, index) => {
-          const record = (value && typeof value === "object" ? value : { value }) as Record<string, unknown>;
-          const serialized = JSON.stringify(record, null, 2);
-          return (
-            <div key={recordKey(record, index)} className="flex items-start gap-3 px-4 py-3">
-              <div className="grid min-w-0 flex-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {Object.entries(record).map(([key, item]) => (
-                  <div key={key} className="min-w-0">
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-fg-muted">
-                      {key.replaceAll("_", " ")}
-                    </p>
-                    <p className="truncate text-sm text-fg" title={String(item)}>
-                      {typeof item === "object" ? JSON.stringify(item) : String(item ?? "—")}
-                    </p>
-                  </div>
-                ))}
-              </div>
-              <Button variant="secondary" onClick={() => void navigator.clipboard?.writeText(serialized)}>
-                Copy
-              </Button>
-            </div>
-          );
-        })
-      )}
-    </div>
-  );
-}
-function recordKey(record: Record<string, unknown>, index: number) {
-  const id = record.ID ?? record.id ?? record.Key ?? record.key ?? record.Timestamp ?? record.timestamp;
-  return id == null ? `record-${index}-${JSON.stringify(record)}` : String(id);
+const destinations: Record<OperationPanel, string> = {
+  flags: "/feature-flags", aggregations: "/aggregations", anomalies: "/anomalies",
+  deadLetters: "/dead-letters", audit: "/audit-log",
+};
+function SummaryRows({ panel, values, unavailable, loading }: { panel: OperationPanel; values: unknown[]; unavailable: boolean; loading: boolean }) {
+  const { language } = useLanguage();
+  const t = (value: string) => translate(value, language);
+  return <div className="divide-y divide-border">
+    {loading || unavailable || values.length === 0 ? <p className="p-4 text-sm text-fg-muted">
+      {t(loading ? "Loading…" : unavailable ? "Panel unavailable. Refresh to retry." : "No recent records match the current scope.")}
+    </p> :
+      values.map((value, index) => {
+        const summary = operationSummary(panel, value);
+        return <div key={index} className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
+          <span className="min-w-0 break-all font-medium">{summary.title}</span>
+          <span className="min-w-0 break-all text-fg-muted">{t(summary.detail)}</span>
+        </div>;
+      })}
+    <div className="px-4 py-3"><Link className="text-sm text-accent" href={destinations[panel]}>{t("Open page")}</Link></div>
+  </div>;
 }
 
 export default function OperationsPage() {
   const { tenantId: globalTenant } = useTenant();
+  const { language } = useLanguage();
+  const t = (value: string) => translate(value, language);
+  const generation = useRef(0);
+  const [loadedTenant, setLoadedTenant] = useState("");
+  const [failed, setFailed] = useState<OperationPanel[]>([]);
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [tenantId, setTenantId] = useState("");
   useEffect(() => {
@@ -62,26 +54,28 @@ export default function OperationsPage() {
     [error, setError] = useState("");
   const load = useCallback(async () => {
     if (!tenantId) return;
+    const request = ++generation.current;
     setLoading(true);
     setError("");
-    try {
-      const [f, a, n, l, d] = await Promise.all([
-        api.operations.flagsPage(tenantId, { limit: 5 }),
-        api.operations.aggregationsPage(tenantId, { limit: 5 }),
-        api.operations.anomaliesPage({ limit: 5 }),
-        api.operations.auditLogPage({ limit: 5 }),
-        api.operations.deadLetters({ limit: 5 }),
-      ]);
-      setFlags(f.items);
-      setAggregations(a.items);
-      setAnomalies(n.items);
-      setAudit(l.items);
-      setDeadLetters(d.items);
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Failed to load operations");
-    } finally {
-      setLoading(false);
-    }
+    setFailed([]);
+    setLoadedTenant(tenantId);
+    setFlags([]); setAggregations([]); setAnomalies([]); setAudit([]); setDeadLetters([]);
+    const results = await Promise.allSettled([
+      api.operations.flagsPage(tenantId, { limit: 5 }),
+      api.operations.aggregationsPage(tenantId, { limit: 5 }),
+      api.operations.anomaliesPage({ limit: 5 }),
+      api.operations.auditLogPage({ limit: 5 }),
+      api.operations.deadLetters({ limit: 5 }),
+    ]);
+    if (request !== generation.current) return;
+    if (results[0].status === "fulfilled") setFlags(results[0].value.items);
+    if (results[1].status === "fulfilled") setAggregations(results[1].value.items);
+    if (results[2].status === "fulfilled") setAnomalies(results[2].value.items);
+    if (results[3].status === "fulfilled") setAudit(results[3].value.items);
+    if (results[4].status === "fulfilled") setDeadLetters(results[4].value.items);
+    const panels: OperationPanel[] = ["flags", "aggregations", "anomalies", "audit", "deadLetters"];
+    setFailed(panels.filter((_, index) => results[index].status === "rejected"));
+    setLoading(false);
   }, [tenantId]);
   useEffect(() => {
     api.tenants
@@ -94,6 +88,8 @@ export default function OperationsPage() {
   }, []);
   useEffect(() => {
     void load();
+    const requests = generation;
+    return () => { requests.current++; };
   }, [load]);
   async function setFlag() {
     if (!tenantId || !flagKey.trim()) return;
@@ -128,8 +124,7 @@ export default function OperationsPage() {
           title={<>Operations</>}
           description={
             <>
-              Quick operational snapshots. Each panel loads only the five newest API records; open the
-              resource page for full CRUD and pagination.
+              {t("Tenant panels show flags and aggregations. Workspace panels show anomalies, dead letters and audit records. Each panel loads up to five records.")}
             </>
           }
         />
@@ -145,11 +140,12 @@ export default function OperationsPage() {
           </Button>
         </div>
       </div>
+      {failed.length > 0 && <p role="alert" className="mt-4 text-sm text-danger">{t("Some panels could not be loaded. Refresh to retry.")}</p>}
       {error && (
         <p className="mt-4 rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}</p>
       )}
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
-        <Section title={`Feature flags (latest ${flags.length})`}>
+        <Section title={`${t("Feature flags")} · ${t("Tenant scope")} (${flags.length})`}>
           <div className="flex gap-2 p-4">
             <ControlInput
               value={flagKey}
@@ -161,10 +157,10 @@ export default function OperationsPage() {
               Enable
             </Button>
           </div>
-          <JsonRows values={flags} />
+          <SummaryRows panel="flags" unavailable={failed.includes("flags")} loading={loading || loadedTenant !== tenantId} values={loadedTenant === tenantId ? flags : []} />
         </Section>
         <Section
-          title={`Aggregations (latest ${aggregations.length})`}
+          title={`${t("Aggregations")} · ${t("Tenant scope")} (${aggregations.length})`}
           action={
             <Button
               variant="secondary"
@@ -176,16 +172,16 @@ export default function OperationsPage() {
             </Button>
           }
         >
-          <JsonRows values={aggregations} />
+          <SummaryRows panel="aggregations" unavailable={failed.includes("aggregations")} loading={loading || loadedTenant !== tenantId} values={loadedTenant === tenantId ? aggregations : []} />
         </Section>
-        <Section title={`Anomalies (latest ${anomalies.length})`}>
-          <JsonRows values={anomalies} />
+        <Section title={`${t("Anomalies")} · ${t("Workspace scope")} (${anomalies.length})`}>
+          <SummaryRows panel="anomalies" unavailable={failed.includes("anomalies")} loading={loading || loadedTenant !== tenantId} values={loadedTenant === tenantId ? anomalies : []} />
         </Section>
-        <Section title={`Webhook dead letters (latest ${deadLetters.length})`}>
-          <JsonRows values={deadLetters} />
+        <Section title={`${t("Webhook dead letters")} · ${t("Workspace scope")} (${deadLetters.length})`}>
+          <SummaryRows panel="deadLetters" unavailable={failed.includes("deadLetters")} loading={loading || loadedTenant !== tenantId} values={loadedTenant === tenantId ? deadLetters : []} />
         </Section>
-        <Section title={`Audit log (latest ${audit.length})`} className="lg:col-span-2">
-          <JsonRows values={audit} />
+        <Section title={`${t("Audit log")} · ${t("Workspace scope")} (${audit.length})`} className="lg:col-span-2">
+          <SummaryRows panel="audit" unavailable={failed.includes("audit")} loading={loading || loadedTenant !== tenantId} values={loadedTenant === tenantId ? audit : []} />
         </Section>
       </div>
     </div>

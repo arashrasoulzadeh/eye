@@ -54,7 +54,7 @@ export default function AnomaliesPage() {
       render: (item) => (
         <div className="space-y-2">
           <span className="font-medium">{item.event_name}</span>
-          <AnomalyInvestigation count={item.count} evidence={item.evidence} />
+          <AnomalyInvestigation count={item.count} evidence={item.evidence} tenant={item.tenant_id} event={item.event_name} />
         </div>
       ),
       sortValue: (item) => item.event_name,

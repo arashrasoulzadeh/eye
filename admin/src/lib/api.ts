@@ -352,7 +352,7 @@ export const api = {
     updateAggregation: (id: string, body: Record<string, unknown>) => req<unknown>(`aggregations/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(body) }),
     deleteAggregation: (id: string) => req<void>(`aggregations/${encodeURIComponent(id)}`, { method: "DELETE" }),
     refreshAggregations: (tenantId: string) => req<unknown>(`aggregations/refresh?tenant_id=${encodeURIComponent(tenantId)}`, { method: "POST" }),
-    backfillAggregation: (id: string) => req<unknown>(`aggregations/${encodeURIComponent(id)}/backfill`, { method: "POST" }),
+    backfillAggregation: (id: string) => req<{ emitted: number }>(`aggregations/${encodeURIComponent(id)}/backfill`, { method: "POST" }),
     anomalies: () => req<unknown[]>("anomalies"),
     anomaliesPage: (params: { filter?: string; dir?: string; limit?: number; offset?: number } = {}) => req<{ items: unknown[]; total: number; limit: number; offset: number }>(`anomalies?page=true&filter=${encodeURIComponent(params.filter ?? "")}&dir=${params.dir ?? "desc"}&limit=${params.limit ?? 10}&offset=${params.offset ?? 0}`),
     auditLog: () => req<unknown[]>("audit-log?limit=100"),

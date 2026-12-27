@@ -40,3 +40,13 @@ describe("AnomalyInvestigation", () => {
     expect(screen.getByText("تغییرات ترافیک و ابزارگذاری تازه یا تکراری را بررسی کنید.")).toBeInTheDocument();
   });
 });
+
+it("links evidence to the matching tenant and event over the snapshot interval", () => {
+  render(<AnomalyInvestigation count={90} evidence={evidence} tenant="tenant a" event="checkout / paid" />);
+  const link = screen.getByRole("link", { name: "Browse matching events", hidden: true });
+  const url = new URL(link.getAttribute("href")!, "https://example.test");
+  expect(url.pathname).toBe("/events");
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    tenant_id: "tenant a", event_name: "checkout / paid", from_ts: "300000", to_ts: "900000",
+  });
+});

@@ -25,6 +25,7 @@ type NaturalAnalyticsResult struct {
 	Kind     string `json:"kind"`
 	Event    string `json:"event"`
 	Count    int64  `json:"count"`
+	Sessions *int64 `json:"sessions,omitempty"`
 }
 
 func parseNaturalQuestion(question string) (kind, event string, err error) {
@@ -33,6 +34,8 @@ func parseNaturalQuestion(question string) (kind, event string, err error) {
 		return "", "", ErrNaturalAnalyticsInput
 	}
 	for _, all := range []struct{ question, kind string }{
+		{"What was the average number of events per session?", "events_per_session"},
+		{"میانگین تعداد رویداد در هر نشست چقدر بود؟", "events_per_session"},
 		{"How many events were recorded?", "events"},
 		{"How many sessions were active?", "sessions"},
 		{"How many identified users were active?", "users"},
@@ -76,6 +79,21 @@ func (a *AnalyticsService) AskNaturalAnalytics(ctx context.Context, req NaturalA
 		q := db.Model(&model.Event{}).Where("tenant_id = ? AND client_ts >= ? AND client_ts <= ? AND is_aggregated = ?", req.TenantID, req.FromTS, req.ToTS, false)
 		if event != "" {
 			q = q.Where("event_name = ?", event)
+		}
+		if kind == "events_per_session" {
+			// Count only events with a recorded session ID. An empty scope has
+			// no defined average, represented by a zero denominator.
+			var counts struct {
+				Events   int64
+				Sessions int64
+			}
+			err := q.Where("session_id <> ?", "").Select("COUNT(*) AS events, COUNT(DISTINCT session_id) AS sessions").Scan(&counts).Error
+			if err != nil {
+				return err
+			}
+			result.Count = counts.Events
+			result.Sessions = &counts.Sessions
+			return nil
 		}
 		if kind == "sessions" {
 			q = q.Where("session_id <> ?", "").Distinct("session_id")

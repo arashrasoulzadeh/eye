@@ -29,6 +29,28 @@ func (q *QueryService) pageViewDetails(ctx context.Context, in DimensionInput) (
 		row             DimensionRow
 		users, sessions map[string]struct{}
 	}
+	// Repeated dimensions are common in page-view traffic. Cache only the
+	// resolved group for this request, with strict entry and byte limits.
+	resolved := make(map[string]string)
+	resolvedBytes := 0
+	resolve := func(raw string) string {
+		if group, ok := resolved[raw]; ok {
+			return group
+		}
+		var dims map[string]any
+		group := ""
+		if json.Unmarshal([]byte(raw), &dims) == nil {
+			if in.PageViewParent == nil || pageViewRouteGroup(dims, "@smart_path", in.PageViewRoutes) == *in.PageViewParent {
+				group = pageViewRouteGroup(dims, in.Group, in.PageViewRoutes)
+			}
+		}
+		cost := len(raw) + len(group)
+		if len(resolved) < 4096 && cost <= 4*1024*1024-resolvedBytes {
+			resolved[raw] = group
+			resolvedBytes += cost
+		}
+		return group
+	}
 	groups := map[string]*bucket{}
 	identities, bytes := 0, 0
 	addIdentity := func(set map[string]struct{}, id string) {
@@ -71,15 +93,8 @@ func (q *QueryService) pageViewDetails(ctx context.Context, in DimensionInput) (
 				out.Truncated = true
 				continue
 			}
-			var dims map[string]any
-			if json.Unmarshal([]byte(raw.String), &dims) != nil {
-				continue
-			}
-			if in.PageViewParent != nil && pageViewRouteGroup(dims, "@smart_path", in.PageViewRoutes) != *in.PageViewParent {
-				continue
-			}
-			group := pageViewRouteGroup(dims, in.Group, in.PageViewRoutes)
-			if group == "(missing)" {
+			group := resolve(raw.String)
+			if group == "" || group == "(missing)" {
 				continue
 			}
 			out.Matched++

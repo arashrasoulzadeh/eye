@@ -11,34 +11,45 @@ import (
 
 type MetricOperand struct {
 	Event string `json:"event"`
-	Kind string `json:"kind"`
+	Kind  string `json:"kind"`
 }
 type CalculatedMetricResult struct {
-	Left int64 `json:"left"`
-	Right int64 `json:"right"`
+	Left  int64    `json:"left"`
+	Right int64    `json:"right"`
 	Value *float64 `json:"value"`
 }
+
 var ErrCalculatedMetricInput = errors.New("invalid calculated metric")
 
-func (a *AnalyticsService) CalculatedMetric(ctx context.Context, tenant string, from, to int64, left, right MetricOperand, op string) (CalculatedMetricResult,error) {
+func (a *AnalyticsService) CalculatedMetric(ctx context.Context, tenant string, from, to int64, left, right MetricOperand, op string) (CalculatedMetricResult, error) {
 	valid := func(o MetricOperand) bool {
-		return strings.TrimSpace(o.Event)!="" && len(o.Event)<=1024 && (o.Kind=="events" || o.Kind=="sessions")
+		return strings.TrimSpace(o.Event) != "" && len(o.Event) <= 1024 && (o.Kind == "events" || o.Kind == "sessions" || o.Kind == "users")
 	}
-	if strings.TrimSpace(tenant)=="" || len(tenant)>256 || from<0 || to<from || to-from>31*86400000 || !valid(left) || !valid(right) ||
-		(op!="sum" && op!="difference" && op!="ratio" && op!="percent") {
-		return CalculatedMetricResult{},ErrCalculatedMetricInput
+	if strings.TrimSpace(tenant) == "" || len(tenant) > 256 || from < 0 || to < from || to-from > 31*86400000 || !valid(left) || !valid(right) ||
+		(op != "sum" && op != "difference" && op != "ratio" && op != "percent") {
+		return CalculatedMetricResult{}, ErrCalculatedMetricInput
 	}
-	expression:=func(o MetricOperand) string {
-		if o.Kind=="sessions" {return "COUNT(DISTINCT CASE WHEN event_name = ? THEN NULLIF(session_id, '') END)"}
+	expression := func(o MetricOperand) string {
+		if o.Kind == "users" {
+			return "COUNT(DISTINCT CASE WHEN event_name = ? THEN NULLIF(user_id, '') END)"
+		}
+		if o.Kind == "sessions" {
+			return "COUNT(DISTINCT CASE WHEN event_name = ? THEN NULLIF(session_id, '') END)"
+		}
 		return "COUNT(CASE WHEN event_name = ? THEN 1 END)"
 	}
-	var counts struct{ LeftCount int64; RightCount int64 }
-	err:=a.scopedAnalyticsRead(ctx, tenant, func(db *gorm.DB) error {
+	var counts struct {
+		LeftCount  int64
+		RightCount int64
+	}
+	err := a.scopedAnalyticsRead(ctx, tenant, func(db *gorm.DB) error {
 		return db.Model(&model.Event{}).
-			Where("tenant_id = ? AND client_ts >= ? AND client_ts <= ? AND is_aggregated = ? AND event_name IN ?",tenant,from,to,false,[]string{left.Event,right.Event}).
-			Select(expression(left)+" AS left_count, "+expression(right)+" AS right_count",left.Event,right.Event).
+			Where("tenant_id = ? AND client_ts >= ? AND client_ts <= ? AND is_aggregated = ? AND event_name IN ?", tenant, from, to, false, []string{left.Event, right.Event}).
+			Select(expression(left)+" AS left_count, "+expression(right)+" AS right_count", left.Event, right.Event).
 			Scan(&counts).Error
 	})
-	if err!=nil {return CalculatedMetricResult{},err}
-	return CalculatedMetricResult{Left:counts.LeftCount,Right:counts.RightCount,Value:calculateMetric(op,counts.LeftCount,counts.RightCount)},nil
+	if err != nil {
+		return CalculatedMetricResult{}, err
+	}
+	return CalculatedMetricResult{Left: counts.LeftCount, Right: counts.RightCount, Value: calculateMetric(op, counts.LeftCount, counts.RightCount)}, nil
 }

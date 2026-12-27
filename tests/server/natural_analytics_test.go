@@ -1,6 +1,7 @@
 package test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -80,5 +81,32 @@ func TestNaturalAnalyticsScopeAndGrammar(t *testing.T) {
 		if w := call(tc.method, tc.key, tc.q, tc.tenant, tc.from, tc.to, tc.extra); w.Code != tc.code {
 			t.Fatalf("%+v: %d %s", tc, w.Code, w.Body.String())
 		}
+	}
+}
+
+func TestNaturalAnalyticsEventsPerSession(t *testing.T) {
+	db := newQueryTestDB(t)
+	for _, event := range []model.Event{
+		{EventID: "avg1", TenantID: "t1", SessionID: "s1", EventName: "view", ClientTS: 10},
+		{EventID: "avg2", TenantID: "t1", SessionID: "s1", EventName: "click", ClientTS: 11},
+		{EventID: "avg3", TenantID: "t1", SessionID: "s2", EventName: "view", ClientTS: 12},
+		{EventID: "avg4", TenantID: "t1", SessionID: "", EventName: "view", ClientTS: 13},
+		{EventID: "avg5", TenantID: "t2", SessionID: "s3", EventName: "view", ClientTS: 12},
+		{EventID: "avg6", TenantID: "t1", SessionID: "s4", EventName: "view", ClientTS: 12, IsAggregated: true},
+	} {
+		if err := db.Create(&event).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := &service.AnalyticsService{DB: db}
+	for _, question := range []string{"What was the average number of events per session?", "میانگین تعداد رویداد در هر نشست چقدر بود؟"} {
+		got, err := svc.AskNaturalAnalytics(context.Background(), service.NaturalAnalyticsRequest{TenantID: "t1", FromTS: 0, ToTS: 20, Question: question})
+		if err != nil || got.Kind != "events_per_session" || got.Count != 3 || got.Sessions == nil || *got.Sessions != 2 {
+			t.Fatalf("%q: %+v %v", question, got, err)
+		}
+	}
+	empty, err := svc.AskNaturalAnalytics(context.Background(), service.NaturalAnalyticsRequest{TenantID: "empty", FromTS: 0, ToTS: 20, Question: "What was the average number of events per session?"})
+	if err != nil || empty.Count != 0 || empty.Sessions == nil || *empty.Sessions != 0 {
+		t.Fatalf("empty: %+v %v", empty, err)
 	}
 }

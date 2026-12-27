@@ -34,6 +34,7 @@ const operations = [
 const kinds = [
   ["events", "Event count"],
   ["sessions", "Distinct sessions"],
+  ["users", "Distinct identified users"],
 ] as const;
 
 function valid(d: Definition) {
@@ -77,7 +78,7 @@ export default function CalculatedMetricsPage() {
       </Link>
       <PageHeader
         title={<>{t("Calculated metrics")}</>}
-        description={<>{t("Combine two event or session counts into a reusable metric.")}</>}
+        description={<>{t("Combine two event, session or identified-user counts into a reusable metric.")}</>}
       />
       <p className="text-xs text-fg-muted">{formatTimeRange(hours, language)}</p>
       {loading || !to ? (

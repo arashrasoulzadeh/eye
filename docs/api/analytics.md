@@ -29,7 +29,7 @@ Example funnel:
 
 ## Calculated metrics
 
-`GET /analytics/calculated-metric` requires admin authentication, `tenant_id`, inclusive `from_ts`/`to_ts` in Unix milliseconds (at most 31 days), `left_event`, `right_event`, `left_kind`, `right_kind` (`events` or `sessions`), and `operation` (`sum`, `difference`, `ratio`, `percent`). Both counts use retained nonaggregated events in one database read; session counts exclude empty IDs. The response has `left`, `right` and `value`; division by zero returns `null`. Percent means left/right × 100, not an ordered funnel conversion rate. Invalid definitions return 400, read failures 503. Reusable definitions are tenant-scoped saved views with `kind=calculated-metric-v1`; existing workspace write permissions apply. The UI uses the global tenant and time-range selectors.
+`GET /analytics/calculated-metric` requires admin authentication, `tenant_id`, inclusive `from_ts`/`to_ts` in Unix milliseconds (at most 31 days), `left_event`, `right_event`, `left_kind`, `right_kind` (`events`, `sessions` or `users`), and `operation` (`sum`, `difference`, `ratio`, `percent`). Both counts use retained nonaggregated events in one database read; session and user counts exclude empty IDs. The response has `left`, `right` and `value`; division by zero returns `null`. Percent means left/right × 100, not an ordered funnel conversion rate. Invalid definitions return 400, read failures 503. Reusable definitions are tenant-scoped saved views with `kind=calculated-metric-v1`; existing workspace write permissions apply. The UI uses the global tenant and time-range selectors.
 
 
 ## Advanced cohort preview
@@ -40,3 +40,12 @@ Example funnel:
 ## Ask analytics
 
 The authenticated read-only `POST /analytics/ask` accepts a single JSON object (4 KiB maximum) with exactly four case-sensitive, non-null members: `tenant_id`, inclusive Unix millisecond `from_ts` and `to_ts` (maximum 31 days), and `question`. Duplicate members (including escaped aliases), unknown or missing fields, invalid UTF-8 bytes and trailing JSON are rejected. The byte limit is checked before decoding. The supported grammar is deliberately restricted to `How many events named "view"?`, `How many sessions had "view"?`, `How many identified users had "view"?` and their Persian equivalents `چند رویداد با نام "view"؟`, `چند نشست دارای "view" بود؟` and `چند کاربر دارای شناسه رویداد "view" داشتند؟`. Replace view with an exact event name. The result echoes the tenant, bounds, parsed kind and event, and returns count. Counts include retained nonaggregated events only; session counts exclude empty session IDs. The `users` result counts distinct nonempty stored event `user_id` values in the same scope, not inferred or distinct people. Anonymous events, aggregated events and events outside the tenant, time bounds or exact event name are excluded; multiple matching sessions with the same stored user ID count once. Event names are bound parameters, not executable SQL. No external language model or arbitrary query execution is used. Unsupported questions or invalid scope return 400, oversized bodies 413, read failure 503. Responses are not cacheable. Workspace authorization and existing PostgreSQL tenant context apply. This initial feature does not handle arbitrary natural language, relative dates, funnels or cross-tenant questions.
+
+Ask analytics also accepts `What was the average number of events per session?` and `میانگین تعداد رویداد در هر نشست چقدر بود؟`. For this question, `kind` is `events_per_session`, `count` is the number of retained nonaggregated events with a nonempty session ID, and `sessions` is the distinct count of those IDs. Divide count by sessions for the average. A zero denominator has no defined average. The same tenant and time restrictions apply.
+
+Saved report links include a tenant ID and report ID. The API requires both
+to retrieve or modify a saved view. Workspace roles control reads and writes.
+Workspace roles do not currently define per-user tenant membership, so a link
+does not grant access and tenant filtering does not restrict a workspace
+user to a subset of tenants. Ask analytics and schema compatibility previews
+are explicitly read-only POST requests available to workspace readers.

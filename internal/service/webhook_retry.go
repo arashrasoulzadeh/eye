@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -83,7 +84,10 @@ func DispatchWithRetryAndNotify(db *gorm.DB, client WebhookClient, notifyURL, al
 
 // WebhookDeadLetterService lists exhausted webhook deliveries so an operator
 // can inspect and, if useful, manually re-fire them.
-type WebhookDeadLetterService struct{ DB *gorm.DB }
+type WebhookDeadLetterService struct {
+	DB          *gorm.DB
+	EmailClient WebhookClient
+}
 
 func (s *WebhookDeadLetterService) Replay(id string) error {
 	var dl model.WebhookDeadLetter
@@ -94,7 +98,14 @@ func (s *WebhookDeadLetterService) Replay(id string) error {
 	if err := json.Unmarshal([]byte(dl.Payload), &payload); err != nil {
 		return err
 	}
-	if err := (&HTTPWebhookClient{Client: &http.Client{Timeout: 10 * time.Second}}).PostJSON(dl.URL, payload); err != nil {
+	var client WebhookClient = &HTTPWebhookClient{Client: &http.Client{Timeout: 10 * time.Second}}
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(dl.URL)), "mailto:") {
+		if s.EmailClient == nil {
+			return fmt.Errorf("SMTP email delivery is not configured")
+		}
+		client = s.EmailClient
+	}
+	if err := client.PostJSON(dl.URL, payload); err != nil {
 		return err
 	}
 	return s.DB.Delete(&dl).Error

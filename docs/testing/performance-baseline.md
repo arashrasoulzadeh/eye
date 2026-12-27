@@ -33,3 +33,23 @@ environment. Record offered and committed rates, loss, tail latency, queue
 age, retries and database resources before tuning defaults. Run multi-hour
 soak and failover tests separately. Recheck with representative data and
 concurrent queries before interpreting differences.
+
+## Page-view grouping cache experiment
+
+A single local SQLite run on AMD EPYC 9V74 used repeated dimensions across
+100 paths, 1,000 users and 2,000 sessions. At 100,000 events the stream
+benchmark measured 1,746 ms before the request-local cache and 448 ms after.
+The legacy scan measured 1,485 ms in the latter run. At 1,000,000 events the
+cached stream measured 5,139 ms and 388 MB allocated per operation. The
+legacy scan exceeded the service's eight-second deadline. These single-run
+measurements are sensitive to load and repeated dimensions and do not
+establish PostgreSQL capacity or production SLOs.
+
+Set `EYE_BENCH_PAGE_VIEWS=1000000` to seed a larger fixture in bounded
+batches. The default remains 10,000 events. The legacy benchmark reports
+a skip if its query deadline is exceeded.
+
+A second one-million-event run during concurrent builds measured 7,952 ms
+for the stream, close to the eight-second deadline. The legacy scan was
+skipped after exceeding that deadline. The result is sensitive to contention;
+measure headroom on the target database before relying on this scale.

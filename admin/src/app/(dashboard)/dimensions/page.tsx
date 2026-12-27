@@ -1159,7 +1159,7 @@ export default function DimensionsPage() {
                 </div>
               )}
               {discover && (
-                <details open className="rounded border border-border p-2 text-xs">
+                <details className="rounded border border-border p-2 text-xs">
                   <summary className="font-medium cursor-pointer">{t("Discovered correlations")}</summary>
                   <p className="text-fg-muted">
                     {t("Exploratory associations, not causation")} ·{" "}
@@ -1190,7 +1190,7 @@ export default function DimensionsPage() {
                 </details>
               )}
               {changes.length > 0 && (
-                <details open className="rounded border border-border p-2 text-xs">
+                <details className="rounded border border-border p-2 text-xs">
                   <summary className="cursor-pointer font-medium">{t("Largest observed changes")}</summary>
                   {netChange !== null && (
                     <p className="py-1">
