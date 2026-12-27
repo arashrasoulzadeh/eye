@@ -308,3 +308,13 @@ The current architecture uses **server-readable analytics**, not end-to-end encr
 - Browser SDKs receive tenant ingestion keys; administrative credentials stay in trusted server-side code. Admin session roles and authenticated gRPC reads supplement the shared administrative key. Rotate credentials under the documented compatibility constraints, and review infrastructure logs and exported artifacts for sensitive data.
 - Before claiming protection against the service operator, define a separate approved data class or protocol with an explicit query capability matrix, client key custody, rotation/revocation, loss recovery, deletion semantics, SDK compatibility, migration/rollback and independent security review. No such protocol or production deployment verification is part of this decision.
 - The operator must verify TLS, access boundaries, storage encryption, recovery and retention in the actual deployment. This baseline does not certify GDPR compliance or complete the remaining production security work.
+
+## Scaling and product scope review
+
+The current ingestion path uses a durable PostgreSQL queue. Keep it as the default until measured queue age, database saturation and recovery time demonstrate a need for a separate broker. A broker adds operational ownership, replay and deduplication coordination. Compare those costs against the measured bottleneck before selecting Kafka or Redpanda.
+
+The historical 100k events/s aspiration is unvalidated. Establish a sustained committed-rate baseline and capacity curve first. Local SQLite microbenchmarks cannot establish that target or its infrastructure cost.
+
+Self-service billing and regional deployments remain outside the current internal-tool design until product and residency requirements are approved. Billing would need cumulative usage accounting separate from storage quotas. Regional operation would need explicit placement, backup and cross-region access policies.
+
+Evaluate enterprise identity requirements against the existing OIDC and role controls before adding SAML, SCIM, finer permissions or audit export. Confirm the required identity provider and access model first.

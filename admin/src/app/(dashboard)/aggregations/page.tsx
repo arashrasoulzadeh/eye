@@ -6,6 +6,8 @@ import { useCallback, useEffect, useState } from "react";
 import { api, Tenant, ApiError } from "@/lib/api";
 
 import { DataTable, Column, TableQuery } from "@/components/DataTable";
+import { validateAggregationDraft } from "@/lib/aggregation-draft";
+import { translate, useLanguage } from "@/components/LanguageContext";
 import { useTenant } from "@/components/TenantContext";
 type Aggregation = {
   ID: string;
@@ -18,6 +20,10 @@ type Aggregation = {
 };
 export default function AggregationsPage() {
   const { confirm, confirmation } = useConfirm();
+  const { language } = useLanguage();
+  const t = (value: string) => translate(value, language);
+  const [draftError, setDraftError] = useState("");
+  const [notice, setNotice] = useState("");
   const { tenantId: globalTenant } = useTenant();
   const [tenants, setTenants] = useState<Tenant[]>([]),
     [tenant, setTenant] = useState(""),
@@ -72,6 +78,7 @@ export default function AggregationsPage() {
   }, [load]);
   function reset() {
     setEditing(null);
+    setDraftError("");
     setName("");
     setRule("{}");
     setOutput("aggregated_event");
@@ -79,6 +86,9 @@ export default function AggregationsPage() {
     setWindowSize("1h");
   }
   async function save() {
+    const validation = validateAggregationDraft(rule, windowSize);
+    if (validation) { setDraftError(validation); return; }
+    setDraftError("");
     setSaving(true);
     setError("");
     try {
@@ -124,12 +134,15 @@ export default function AggregationsPage() {
       setBusy("");
     }
   }
-  async function backfill(id: string) {
-    if (!await confirm({ title: "Backfill this aggregation?", description: "This may emit many derived events.", confirmLabel: "Backfill" })) return;
+  async function backfill(item: Aggregation) {
+    setNotice("");
+    const id = item.ID;
+    if (!await confirm({ title: "Backfill this aggregation?", description: item.Name + " · " + item.OutputEvent + " · " + item.Window + " · " + item.Threshold + " · " + t("This may emit many derived events."), confirmLabel: "Backfill" })) return;
     setBusy(id);
     setError("");
     try {
-      await api.operations.backfillAggregation(id);
+      const result = await api.operations.backfillAggregation(id);
+      setNotice(item.Name + " · " + String(result.emitted ?? 0));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Failed to backfill aggregation");
     } finally {
@@ -174,7 +187,7 @@ export default function AggregationsPage() {
           >
             Edit
           </Button>
-          <Button variant="secondary" onClick={() => void backfill(item.ID)} loading={busy === item.ID}>
+          <Button variant="secondary" onClick={() => void backfill(item)} loading={busy === item.ID}>
             Backfill
           </Button>
           <Button variant="danger" onClick={() => void remove(item.ID)} loading={busy === item.ID}>
@@ -216,6 +229,7 @@ export default function AggregationsPage() {
           </Button>
         </div>
       </div>
+      {notice && <p role="status" className="mt-4 text-sm text-fg-muted">{t("Backfill completed")}: {notice}</p>}
       {error && (
         <p className="mt-4 rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}</p>
       )}
@@ -235,14 +249,14 @@ export default function AggregationsPage() {
           />
           <ControlInput
             value={windowSize}
-            onChange={(e) => setWindowSize(e.target.value)}
+            onChange={(e) => { setWindowSize(e.target.value); setDraftError(""); }}
             placeholder="1h"
             className="rounded border border-border bg-surface px-3 py-2"
           />
           <ControlInput
             value={rule}
-            onChange={(e) => setRule(e.target.value)}
-            placeholder='{"event":"click"}'
+            onChange={(e) => { setRule(e.target.value); setDraftError(""); }}
+            placeholder='{"event_name":"click"}'
             className="rounded border border-border bg-surface px-3 py-2 md:col-span-2"
           />
           <ControlInput
@@ -252,6 +266,7 @@ export default function AggregationsPage() {
             onChange={(e) => setThreshold(Number(e.target.value) || 1)}
             className="rounded border border-border bg-surface px-3 py-2"
           />
+          {draftError && <p role="alert" className="text-sm text-danger md:col-span-3">{t(draftError)}</p>}
           <div className="flex gap-2">
             <Button
               onClick={() => void save()}

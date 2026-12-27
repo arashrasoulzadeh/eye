@@ -73,6 +73,7 @@ Extracted from server route registrations. Consult handlers for HTTP methods, re
 | `/alerts` | Admin |
 | `/alerts/` | Admin |
 | `/webhooks/dead-letter` | Admin |
+| `/webhooks/dead-letter/` | Admin; POST replay for a dead letter |
 | `/replay` | Admin |
 | `/audit-log` | Admin |
 | `/admin-users` | Admin session |

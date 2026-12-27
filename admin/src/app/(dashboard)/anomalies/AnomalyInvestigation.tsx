@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { translate, useLanguage } from "@/components/LanguageContext";
 import { readAnomalyEvidence } from "@/lib/anomaly-evidence";
 
@@ -7,13 +8,19 @@ function utc(bucket: number) {
   return new Date(bucket * 1000).toISOString().replace(".000Z", "Z");
 }
 
-export function AnomalyInvestigation({ count, evidence }: { count: number; evidence?: unknown }) {
+export function AnomalyInvestigation({ count, evidence, tenant, event }: { count: number; evidence?: unknown; tenant?: string; event?: string }) {
   const { language } = useLanguage();
   const t = (value: string) => translate(value, language);
   const result = readAnomalyEvidence(evidence, count);
   if (!result) return <span className="text-xs text-fg-muted">{t("Investigation evidence unavailable.")}</span>;
 
   const mean = result.baseline.reduce((sum, sample) => sum + sample.count, 0) / result.baseline.length;
+  const eventLink = tenant && event && result.baseline[0].bucket > 0
+    ? "/events?" + new URLSearchParams({
+        tenant_id: tenant, event_name: event,
+        from_ts: String(result.baseline[0].bucket * 1000), to_ts: String(result.latest.bucket * 1000),
+      })
+    : null;
   const flat = result.baseline.every(sample => sample.count === result.baseline[0].count);
   return (
     <details className="min-w-[220px] max-w-md text-xs">
@@ -34,6 +41,7 @@ export function AnomalyInvestigation({ count, evidence }: { count: number; evide
         ? "Check traffic changes and recently added or duplicated instrumentation."
         : "Check SDK delivery, collector health and disabled instrumentation.")}</p>
       <p className="mt-1 text-fg-muted">{t("Suggested checks are hypotheses, not confirmed causes or confidence probabilities.")}</p>
+      {eventLink && <Link className="mt-2 inline-block text-accent underline" href={eventLink}>{t("Browse matching events")}</Link>}
     </details>
   );
 }

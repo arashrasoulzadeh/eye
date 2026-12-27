@@ -191,7 +191,9 @@ func TestWorkspaceRoleMutationBoundary(t *testing.T) {
 	for _,role:=range []string{"owner","admin","analyst","viewer","unknown","anonymous","shared"} {
 		for _,tc:=range []struct{method,path string;read bool}{
 			{"GET","/query",true},{"HEAD","/metrics",true},{"POST","/analytics/funnel",true},
-			{"POST","/replay",false},{"DELETE","/compliance/erase",false},
+			{"POST","/analytics/ask",true},{"POST","/schemas/schema-a/compatibility",true},
+   {"POST","/schemas/schema-a",false},{"POST","/schemas/a/b/compatibility",false},
+   {"POST","/replay",false},{"DELETE","/compliance/erase",false},
 			{"PUT","/settings",false},{"POST","/tenants/t/rotate-key",false},
 			{"POST","/intelligence/users?action=train",false},{"POST","/analytics/views",false},
 			{"POST","/analytics/funnel/pinned",false},

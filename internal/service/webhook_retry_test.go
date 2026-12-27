@@ -180,3 +180,43 @@ func TestDispatchWithRetryAndNotifyDeadLetter(t *testing.T) {
 		t.Fatalf("unexpected notification payload: %#v", notification.Payload)
 	}
 }
+
+func TestDeadLetterReplayUsesEmailTransport(t *testing.T) {
+	db := newTestDB_webhook_test(t)
+	if err := db.Create(&model.WebhookDeadLetter{ID: "email", URL: "mailto:ops@example.com", Payload: `{"event":"alert"}`}).Error; err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	email := &fakeWebhookClient{fn: func(url string, payload map[string]any) error {
+		calls++
+		if url != "mailto:ops@example.com" || payload["event"] != "alert" {
+			t.Fatalf("%s %+v", url, payload)
+		}
+		return nil
+	}}
+	svc := &WebhookDeadLetterService{DB: db, EmailClient: email}
+	if err := svc.Replay("email"); err != nil || calls != 1 {
+		t.Fatalf("calls=%d err=%v", calls, err)
+	}
+	var count int64
+	db.Model(&model.WebhookDeadLetter{}).Count(&count)
+	if count != 0 {
+		t.Fatal("delivered letter retained")
+	}
+}
+
+func TestDeadLetterReplayKeepsUnconfiguredEmail(t *testing.T) {
+	db := newTestDB_webhook_test(t)
+	if err := db.Create(&model.WebhookDeadLetter{ID: "email", URL: "mailto:ops@example.com", Payload: `{"event":"alert"}`}).Error; err != nil {
+		t.Fatal(err)
+	}
+	svc := &WebhookDeadLetterService{DB: db}
+	if err := svc.Replay("email"); err == nil {
+		t.Fatal("expected missing email configuration error")
+	}
+	var count int64
+	db.Model(&model.WebhookDeadLetter{}).Count(&count)
+	if count != 1 {
+		t.Fatal("failed delivery was lost")
+	}
+}

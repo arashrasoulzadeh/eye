@@ -50,3 +50,18 @@ describe("identified user counts", () => {
     expect(validateAskAnswer(result, { ...request, question: 'How many users had "view"?' })).toBeNull();
   });
 });
+
+describe("events per session", () => {
+  const question = "What was the average number of events per session?";
+  const result = { ...answer, kind: "events_per_session", event: "", count: 3, sessions: 2 };
+  it("accepts scoped numerator and denominator for the matching question", () => {
+    expect(validateAskAnswer(result, { ...request, question })).toEqual(result);
+    expect(validateAskAnswer(result, { ...request, question: "میانگین تعداد رویداد در هر نشست چقدر بود؟" })).toEqual(result);
+  });
+  it("rejects invalid denominators and mismatched questions", () => {
+    expect(validateAskAnswer({ ...result, sessions: 0 }, { ...request, question })).toBeNull();
+    expect(validateAskAnswer({ ...result, sessions: -1 }, { ...request, question })).toBeNull();
+    expect(validateAskAnswer(result, request)).toBeNull();
+    expect(validateAskAnswer({ ...result, count: 0, sessions: 0 }, { ...request, question })).toEqual({ ...result, count: 0, sessions: 0 });
+  });
+});

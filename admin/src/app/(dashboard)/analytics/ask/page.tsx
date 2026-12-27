@@ -85,6 +85,7 @@ function QuestionEditor({ tenant, from, to }: { tenant: string; from: number; to
         <p>{t("Supported question examples")}</p>
         <div className="flex flex-wrap gap-2">
           {[
+            "What was the average number of events per session?",
             "How many events were recorded?",
             "How many sessions were active?",
             "How many identified users were active?",
@@ -138,10 +139,14 @@ function QuestionEditor({ tenant, from, to }: { tenant: string; from: number; to
         {error && <p role="alert">{t(error)}</p>}
         {answer && (
           <div role="status" className="space-y-2 rounded border border-border p-3">
-            <p className="text-xl font-semibold">{answer.count.toLocaleString(language)}</p>
+            <p className="text-xl font-semibold">{answer.kind === "events_per_session"
+              ? answer.sessions ? (answer.count / answer.sessions).toLocaleString(language, { maximumFractionDigits: 2 }) : t("Not available")
+              : answer.count.toLocaleString(language)}</p>
             <p>
               {t(
-                answer.kind === "users"
+                answer.kind === "events_per_session"
+                  ? "Average events per session"
+                  : answer.kind === "users"
                   ? "Distinct identified users"
                   : answer.kind === "sessions"
                     ? "Distinct sessions"
@@ -163,6 +168,9 @@ function QuestionEditor({ tenant, from, to }: { tenant: string; from: number; to
                   : "Counts include retained, nonaggregated events only. Session counts exclude empty session IDs.",
               )}
             </p>
+            {answer.kind === "events_per_session" && <p className="text-fg-muted">
+              {t("Events with session IDs")}: {answer.count.toLocaleString(language)} / {t("Distinct sessions")}: {(answer.sessions ?? 0).toLocaleString(language)}
+            </p>}
             {answer.kind === "users" && (
               <p className="text-fg-muted">
                 {t("User counts exclude empty user IDs and do not estimate distinct people.")}

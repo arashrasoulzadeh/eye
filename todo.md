@@ -31,7 +31,9 @@ The dashboard now supports a 12-column draggable and resizable grid, a searchabl
 - [ ] Verify tenant-scoped query credentials, optional mTLS, key rotation/audit and SDK distribution/bundle budgets; close confirmed gaps.
 - [ ] Verify Top Page Views end-to-end with real SDK payloads, privacy settings, tenant/time scopes and partial-result behavior; ensure labels are localized and grouping/count semantics are documented.
 
-Recent changes add bounded page-view drill-down and distinct counts, broader restricted Ask Analytics questions, and a single verified image publishing path with cached builds and release creation after publication. Local tests pass. Production payload validation, route templates and actual CI timing remain to be verified.
+The local SQLite page-view benchmark now covers one million events. Production database measurements remain open. Recent changes add bounded page-view drill-down and distinct counts, broader restricted Ask Analytics questions, and a single verified image publishing path with cached builds and release creation after publication. Local tests pass. Production payload validation, route templates and actual CI timing remain to be verified.
+
+Completed in the latest update: restricted Ask Analytics supports scoped events per session, including explicit undefined results. Operations panels show resource summaries, links and partial failures. Calculated metrics support distinct identified users. Schema review includes version comparison.
 
 ## P2
 
@@ -39,7 +41,6 @@ Recent changes add bounded page-view drill-down and distinct counts, broader res
 - [ ] Evaluate tenant-scoped saved report sharing and authorization against existing questions, graphs and customizable dashboards; implement verified missing capabilities.
 - [ ] Extend existing scheduled calculated-metric reports, CSV/JSON exports and PostgreSQL warehouse delivery only for unmet scheduling, format, destination, authorization, retry or retention needs.
 - [ ] Improve onboarding, SDK integration guides and setup diagnostics; maintain Persian/English parity.
-- [ ] Extend restricted Ask Analytics beyond event, session and identified-user counts as validated metrics become available. Scope-wide and event-filtered counts are implemented; keep unsupported requests explicit.
 - [ ] Extend anomaly evidence with explainable root-cause suggestions, uncertainty and evidence links; distinguish correlation from causation.
 - [ ] Evaluate predictive churn/retention models against held-out data and existing inference models before release.
 - [ ] Improve automated insights and existing model evaluation, drift monitoring, promotion/rollback and training-data privacy where measured gaps remain.
@@ -103,15 +104,14 @@ Earlier completed admin updates include shared UI primitives consolidated in Des
 ### Product
 
 - [ ] `/cohorts` — Basic creation now opens in a dialog. Verify advanced preview and saved cohorts, show snapshot freshness and materialization status.
-- [ ] `/schemas` — Registration now opens in a dialog. Provide schema validation and a readable compatibility comparison before registering a version.
+- [ ] `/schemas` — Registration opens in a dialog with JSON validation and a readable version compatibility comparison. Verify production schema validation and permission states.
 - [ ] `/test-event` — Keep payload preview and send result together. Verify tenant and event selection, validation and the bounded recent-event sample.
 - [ ] `/cdn-test` — Separate setup, test execution and results. Verify API-key masking, rotation confirmation and clear diagnostics for failed script or endpoint requests.
 
 ### Operations
 
-- [ ] `/operations` — Replace generic JSON rows with concise resource summaries and links. Keep global and tenant-scoped panels distinct and handle partial failures.
 - [ ] `/alerts` — Group metric, event, threshold and delivery settings in the editor. Verify test delivery feedback and confirmation for changes affecting active rules.
-- [ ] `/anomalies` — Make severity and evidence easy to scan; verify time scope and link investigations to relevant events.
+- [ ] `/anomalies` — Scoped investigation links are implemented. Verify severity and evidence with populated data and add evidence-based root-cause suggestions.
 - [ ] `/replay` — Show tenant, exact range and duplicate-event consequences in a confirmation dialog. Verify uncertain-operation recovery and retry/discard guidance.
 - [ ] `/compression` — Break the long inventory into assessment, storage and recommendations. Keep global diagnostics separate from tenant actions and verify owner-only prune confirmation.
 - [ ] `/aggregations` — Validate interval and filter JSON inline. Replace browser confirmations with a backfill impact summary and show refresh status per operation.

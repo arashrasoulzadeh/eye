@@ -427,7 +427,9 @@ func run(ctx context.Context) error {
 	// Phase 14: webhook delivery retries + dead-letter queue (see
 	// DispatchWithRetry, now used by RunAlertJob above) and a listing
 	// endpoint for deliveries that exhausted every retry.
-	mux.Handle("/webhooks/dead-letter", adminAuth(&handler.WebhookDeadLetterHandler{Svc: &service.WebhookDeadLetterService{DB: db}}))
+	deadLetters := adminAuth(&handler.WebhookDeadLetterHandler{Svc: &service.WebhookDeadLetterService{DB: db, EmailClient: alertSvc.EmailClient}})
+	mux.Handle("/webhooks/dead-letter", deadLetters)
+	mux.Handle("/webhooks/dead-letter/", deadLetters)
 
 	// Phase 14: event replay — re-ingests a tenant's historical events for a
 	// time range through the real ingest path (see service.ReplayService's

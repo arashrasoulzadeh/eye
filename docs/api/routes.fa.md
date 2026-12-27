@@ -73,6 +73,7 @@
 | `/alerts` | مدیر |
 | `/alerts/` | مدیر |
 | `/webhooks/dead-letter` | مدیر |
+| `/webhooks/dead-letter/` | مدیر؛ بازپخش نامه ناموفق با POST |
 | `/replay` | مدیر |
 | `/audit-log` | مدیر |
 | `/admin-users` | نشست مدیر |
