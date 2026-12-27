@@ -31,11 +31,13 @@ The dashboard now supports a 12-column draggable and resizable grid, a searchabl
 - [ ] Verify tenant-scoped query credentials, optional mTLS, key rotation/audit and SDK distribution/bundle budgets; close confirmed gaps.
 - [ ] Verify Top Page Views end-to-end with real SDK payloads, privacy settings, tenant/time scopes and partial-result behavior; ensure labels are localized and grouping/count semantics are documented.
 
-The local SQLite page-view benchmark now covers one million events. Production database measurements remain open. Recent changes add bounded page-view drill-down and distinct counts, broader restricted Ask Analytics questions, and a single verified image publishing path with cached builds and release creation after publication. Local tests pass. Production payload validation, route templates and actual CI timing remain to be verified.
+The local SQLite page-view benchmark now covers one million events. The analytics scale benchmark also covers dimensions, cohort previews, funnels and raw counts at one million events. Funnel streaming reduced allocations from approximately 2.45 GB to 152 MB in the measured run. Production database measurements remain open. Recent changes add bounded page-view drill-down and distinct counts, broader restricted Ask Analytics questions, and a single verified image publishing path with cached builds and release creation after publication. Local tests pass. Production payload validation, route templates and actual CI timing remain to be verified.
 
 Completed in the latest update: restricted Ask Analytics supports scoped events per session, including explicit undefined results. Operations panels show resource summaries, links and partial failures. Calculated metrics support distinct identified users. Schema review includes version comparison.
 
 ## P2
+
+Latest work adds bounded event-count cohort rules, tenant-scoped anomaly comparisons, Teams workflow delivery and explicit test notifications. Held-out model evaluation still needs representative data. Existing report links require authenticated workspace access; warehouse scheduling remains operator-managed. Web, Go, Node, Python and React Native SDK tests passed locally. Android, Swift and Flutter toolchains were unavailable locally.
 
 - [ ] Extend existing calculated metrics, advanced cohort rules and report filters where current contracts fall short; avoid duplicating implemented analytics.
 - [ ] Evaluate tenant-scoped saved report sharing and authorization against existing questions, graphs and customizable dashboards; implement verified missing capabilities.
@@ -60,6 +62,8 @@ Completed in the latest update: restricted Ask Analytics supports scoped events 
 Review date 2026-12-26. Findings are based on the current route components and their shared controls. These are proposed improvements and verification tasks. Route names refer to `admin/src/app`, with authenticated routes under `(dashboard)`. The route coverage includes detail clients and legacy redirects. Validate behavior with populated data and different permissions before marking work complete.
 
 Completed in the latest admin update: configurable page-view route templates with scoped drill-down and browser-local tenant settings, compact creation dialogs for schemas, cohorts, flags and tenants, and confirmed flag toggles. Route matching and tenant isolation are covered by tests. Production-data validation remains under P1.
+
+Team creation and rename now use separate dialogs, membership uses searchable user selection, and removal confirmations identify the target. Alert editing and admin-user invitation/editing use dialogs. Compression inventory is split into tabs.
 
 Earlier completed admin updates include shared UI primitives consolidated in DesignSystem.tsx, confirmation dialogs using the shared dialog, searchable shared selectors, grouped editable widget templates, live arrival highlighting, query result stale warnings, and retention percentage formatting and table descriptions. Remaining verification is tracked below.
 
@@ -103,24 +107,23 @@ Earlier completed admin updates include shared UI primitives consolidated in Des
 
 ### Product
 
-- [ ] `/cohorts` — Basic creation now opens in a dialog. Verify advanced preview and saved cohorts, show snapshot freshness and materialization status.
+- [ ] `/cohorts` — Basic creation opens in a dialog and advanced conditions support maximum counts. Verify saved cohorts and show persistent snapshot freshness and materialization status.
 - [ ] `/schemas` — Registration opens in a dialog with JSON validation and a readable version compatibility comparison. Verify production schema validation and permission states.
 - [ ] `/test-event` — Keep payload preview and send result together. Verify tenant and event selection, validation and the bounded recent-event sample.
 - [ ] `/cdn-test` — Separate setup, test execution and results. Verify API-key masking, rotation confirmation and clear diagnostics for failed script or endpoint requests.
 
 ### Operations
 
-- [ ] `/alerts` — Group metric, event, threshold and delivery settings in the editor. Verify test delivery feedback and confirmation for changes affecting active rules.
+- [ ] `/alerts` — The editor groups rule and delivery settings and supports confirmed test notifications. Verify live delivery and confirmation for changes affecting active rules.
 - [ ] `/anomalies` — Scoped investigation links are implemented. Verify severity and evidence with populated data and add evidence-based root-cause suggestions.
 - [ ] `/replay` — Show tenant, exact range and duplicate-event consequences in a confirmation dialog. Verify uncertain-operation recovery and retry/discard guidance.
-- [ ] `/compression` — Break the long inventory into assessment, storage and recommendations. Keep global diagnostics separate from tenant actions and verify owner-only prune confirmation.
+- [ ] `/compression` — Inventory now has storage, database, derived-record and recommendation tabs. Verify owner-only prune confirmation.
 - [ ] `/aggregations` — Validate interval and filter JSON inline. Replace browser confirmations with a backfill impact summary and show refresh status per operation.
 
 ### Administration
 
 - [ ] `/tenants` — Tenant creation now opens in a dialog. Verify deletion and credential actions identify the target and provide clear recovery feedback.
 - [ ] `/tenants/[id]` — Group identity, usage, quotas and destructive actions into distinct sections. Label the hourly chart as a sample and verify credential reveal/rotation and data deletion safeguards.
-- [ ] `/admin-users` — Separate invitation from editing, show role implications and verify server pagination after changes or removal.
-- [ ] `/admin-teams` — Separate team creation, membership and rename flows. Use named confirmation dialogs for team/member removal and searchable user selection for membership.
+- [ ] `/admin-users` — Invitation and editing now use dialogs with role guidance. Verify server pagination after changes or removal.
 
 #
