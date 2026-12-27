@@ -41,6 +41,18 @@ export function AnomalyInvestigation({ count, evidence, tenant, event }: { count
         ? "Check traffic changes and recently added or duplicated instrumentation."
         : "Check SDK delivery, collector health and disabled instrumentation.")}</p>
       <p className="mt-1 text-fg-muted">{t("Suggested checks are hypotheses, not confirmed causes or confidence probabilities.")}</p>
+      {tenant && result.peers && <div className="mt-3">
+        <p className="font-medium">{t("Other unusual events in the same snapshot")}</p>
+        <ul className="space-y-1">
+          {result.peers.filter(peer => peer.event_name !== event).map(peer => <li key={peer.event_name}>
+            <Link className="text-accent underline" href={"/events?" + new URLSearchParams({
+              tenant_id: tenant, event_name: peer.event_name,
+              from_ts: String(result.baseline[0].bucket * 1000), to_ts: String(result.latest.bucket * 1000),
+            })}><bdi>{peer.event_name}</bdi></Link>
+            {" · "}{t(peer.direction === "increase" ? "Increase" : "Decrease")} · {peer.z_score.toLocaleString(language, { maximumFractionDigits: 2 })}
+          </li>)}
+        </ul>
+      </div>}
       {eventLink && <Link className="mt-2 inline-block text-accent underline" href={eventLink}>{t("Browse matching events")}</Link>}
     </details>
   );

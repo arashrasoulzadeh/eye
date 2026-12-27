@@ -1,10 +1,11 @@
 "use client";
-import { Section, PageHeader, FormField, Button, ConfirmDialog, Input, Label, Select, Badge } from "@/components/DesignSystem";
+import { Section, PageHeader, FormField, Button, ConfirmDialog, Input, Label, Select, Badge, Dialog } from "@/components/DesignSystem";
 
 import { useCallback, useEffect, useState } from "react";
 import { api, AdminUser, ApiError } from "@/lib/api";
 
 import { DataTable, Column, TableQuery } from "@/components/DataTable";
+import { translate, useLanguage } from "@/components/LanguageContext";
 import { useToast } from "@/components/Toast";
 
 const empty = {
@@ -15,6 +16,9 @@ const empty = {
 };
 
 export default function AdminUsersPage() {
+  const { language } = useLanguage();
+  const t = (value: string) => translate(value, language);
+  const [formOpen, setFormOpen] = useState(false);
   const [users, setUsers] = useState<AdminUser[]>([]),
     [total, setTotal] = useState(0),
     [query, setQuery] = useState<TableQuery>({ filter: "", sortKey: "created", sortDir: "desc", page: 0 });
@@ -37,6 +41,11 @@ export default function AdminUsersPage() {
           limit: 10,
           offset: next.page * 10,
         });
+        if (next.page > 0 && result.items.length === 0 && result.total <= next.page * 10) {
+          const previous = { ...next, page: Math.max(0, Math.ceil(result.total / 10) - 1) };
+          setQuery(previous);
+          return;
+        }
         setUsers(result.items);
         setTotal(result.total);
         setError("");
@@ -52,10 +61,12 @@ export default function AdminUsersPage() {
     void load();
   }, [load]);
   function edit(user: AdminUser) {
+    setFormOpen(true);
     setEditing(user);
     setForm({ email: user.email, name: user.name, role: user.role, status: user.status });
   }
   function reset() {
+    setFormOpen(false);
     setEditing(null);
     setForm(empty);
   }
@@ -147,8 +158,11 @@ export default function AdminUsersPage() {
       {error && (
         <p className="mt-4 rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}</p>
       )}
-      <Section title={editing ? "Edit admin user" : "Invite admin user"} className="mt-6">
-        <div className="grid gap-3 p-5 md:grid-cols-4">
+      <div className="mt-4 flex justify-end">
+        <Button onClick={() => setFormOpen(true)}>{t("Invite admin user")}</Button>
+      </div>
+      {formOpen && <Dialog title={t(editing ? "Edit admin user" : "Invite admin user")} onClose={reset}>
+        <div className="grid gap-3 sm:grid-cols-2">
           <FormField label={<>Email</>}>
             <Input
               type="email"
@@ -188,17 +202,18 @@ export default function AdminUsersPage() {
             </Select>
           </div>
         </div>
-        <div className="flex gap-2 px-5 pb-5">
+        <p className="mt-3 text-xs text-fg-muted">{t("Owners manage workspace access. Admins manage operations, analysts explore data, and viewers have read-only access.")}</p>
+        <div className="mt-4 flex justify-end gap-2">
           <Button onClick={() => void save()} loading={saving} disabled={!form.email.trim()}>
             {editing ? "Save user" : "Create invitation"}
           </Button>
-          {editing && (
+          {(
             <Button variant="secondary" onClick={reset}>
               Cancel
             </Button>
           )}
         </div>
-      </Section>
+      </Dialog>}
       <Section title={`Users (${total})`} className="mt-6">
         <DataTable
           columns={columns}

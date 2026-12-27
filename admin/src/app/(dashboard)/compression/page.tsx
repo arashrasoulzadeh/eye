@@ -1,6 +1,7 @@
 "use client";
-import { Button, ControlInput, PageTitle, SmartSelect as ControlSelect } from "@/components/DesignSystem";
+import { Button, ControlInput, PageTitle, Tabs, SmartSelect as ControlSelect } from "@/components/DesignSystem";
 import { useState } from "react";
+import { translate, useLanguage } from "@/components/LanguageContext";
 import { useTenant } from "@/components/TenantContext";
 import { api } from "@/lib/api";
 
@@ -399,6 +400,9 @@ function StorageInventory({
   data: Inventory;
   onSelect: (name: string) => void;
 }) {
+  const { language } = useLanguage();
+  const t = (value: string) => translate(value, language);
+  const [tab, setTab] = useState("storage");
   const groups = (rows: Group[] | undefined, select: boolean) => (
     <table className="w-full text-sm">
       <thead>
@@ -434,6 +438,13 @@ function StorageInventory({
   const largest = data.events?.[0];
   return (
     <section className="space-y-4">
+      <Tabs label={t("Storage inventory")} value={tab} onChange={setTab} items={[
+        { value: "storage", label: t("Storage") },
+        { value: "database", label: t("Database diagnostics") },
+        { value: "derived", label: t("Derived records") },
+        { value: "actions", label: t("Recommended actions") },
+      ]} />
+      {tab === "storage" && <div className="space-y-4">
       <h2 className="text-lg font-semibold">Storage inventory — all ages</h2>
       {data.bounds && (
         <p>
@@ -446,6 +457,8 @@ function StorageInventory({
       {groups(data.events, true)}
       <h3 className="font-semibold">Storage by event age</h3>
       {groups(data.ages, false)}
+      </div>}
+      {tab === "database" && <div className="space-y-4">
       <h3 className="font-semibold">Physical database relations (global, top 100)</h3>
       <div className="overflow-auto">
         <table className="w-full text-sm">
@@ -517,6 +530,8 @@ function StorageInventory({
           uncompressed chunks older than seven days. Physical savings require a compression trial.
         </p>
       )}
+      </div>}
+      {tab === "derived" && <div className="space-y-4">
       <h3 className="font-semibold">Derived intelligence and bucket records</h3>
       {(data.derived_records ?? []).map((d) => (
         <p key={d.name}>
@@ -552,7 +567,9 @@ function StorageInventory({
           </p>
         </div>
       )}
-      <h3 className="font-semibold">Recommended actions</h3>
+      </div>}
+      {tab === "actions" && <div className="space-y-4">
+      <h3 className="font-semibold">{t("Recommended actions")}</h3>
       {largest && largest.savings > 0 && (
         <p>
           Review {largest.name} first: up to {bytes(largest.savings)} logical payload pruning potential. This
@@ -565,6 +582,7 @@ function StorageInventory({
       {data.bounds?.records === 0 && (
         <p>No raw events found for this tenant. Review global relation sizes or select another tenant.</p>
       )}
+      </div>}
       {(data.warnings ?? []).map((w) => (
         <p key={w} role="status">
           {w}

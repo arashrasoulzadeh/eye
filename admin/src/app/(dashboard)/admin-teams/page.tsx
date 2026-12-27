@@ -1,15 +1,19 @@
 "use client";
 import { useConfirm } from "@/components/useConfirm";
-import { Section, PageHeader, Button, Input, Label, Select } from "@/components/DesignSystem";
+import { Section, PageHeader, Button, Input, Label, Select, Dialog } from "@/components/DesignSystem";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, AdminTeam, AdminTeamMember, AdminUser, ApiError } from "@/lib/api";
 
+import { translate, useLanguage } from "@/components/LanguageContext";
 import { useToast } from "@/components/Toast";
 import { DataTable, Column, TableQuery } from "@/components/DataTable";
 
 export default function AdminTeamsPage() {
   const { confirm, confirmation } = useConfirm();
+  const { language } = useLanguage();
+  const t = (value: string) => translate(value, language);
+  const [dialog, setDialog] = useState<"create" | "rename" | null>(null);
   const [teams, setTeams] = useState<AdminTeam[]>([]),
     [total, setTotal] = useState(0),
     [users, setUsers] = useState<AdminUser[]>([]),
@@ -21,8 +25,14 @@ export default function AdminTeamsPage() {
     [loading, setLoading] = useState(true),
     [error, setError] = useState("");
   const { push } = useToast();
+  const selectedRef = useRef("");
+  const queryRef = useRef<TableQuery | undefined>(undefined);
+  const requestRef = useRef(0);
   const load = useCallback(
     async (query?: TableQuery) => {
+      if (query) queryRef.current = query;
+      query = queryRef.current;
+      const request = ++requestRef.current;
       setLoading(true);
       try {
         const [page, nextUsers] = await Promise.all([
@@ -34,29 +44,37 @@ export default function AdminTeamsPage() {
           }),
           api.adminUsers.list(),
         ]);
+        if (request !== requestRef.current) return;
         setTeams(page.items);
         setTotal(page.total);
         setUsers(nextUsers);
-        const teamID = page.items.some((team) => team.id === selected) ? selected : page.items[0]?.id || "";
+        const teamID = page.items.some((team) => team.id === selectedRef.current) ? selectedRef.current : page.items[0]?.id || "";
+        selectedRef.current = teamID;
         setSelected(teamID);
-        if (teamID) setMembers(await api.adminTeams.members(teamID));
-        else setMembers([]);
+        if (teamID) {
+          const rows = await api.adminTeams.members(teamID);
+          if (selectedRef.current === teamID && request === requestRef.current) setMembers(rows);
+        } else setMembers([]);
         setError("");
       } catch (e) {
         setError(e instanceof ApiError ? e.message : "Failed to load teams");
       } finally {
-        setLoading(false);
+        if (request === requestRef.current) setLoading(false);
       }
     },
-    [selected],
+    [],
   );
   useEffect(() => {
     void load();
   }, [load]);
   async function selectTeam(id: string) {
+    selectedRef.current = id;
     setSelected(id);
+    setMembers([]);
+    setUserID("");
     try {
-      setMembers(await api.adminTeams.members(id));
+      const rows = await api.adminTeams.members(id);
+      if (selectedRef.current === id) setMembers(rows);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Failed to load team members");
     }
@@ -66,7 +84,9 @@ export default function AdminTeamsPage() {
     try {
       const team = await api.adminTeams.create(name.trim());
       setName("");
+      setDialog(null);
       setTeams((items) => [team, ...items]);
+      selectedRef.current = team.id;
       setSelected(team.id);
       setMembers([]);
       push("success", "Team created");
@@ -90,16 +110,18 @@ export default function AdminTeamsPage() {
       const team = await api.adminTeams.update(selected, name.trim());
       setTeams((items) => items.map((item) => (item.id === team.id ? team : item)));
       setName("");
+      setDialog(null);
       push("success", "Team renamed");
     } catch (e) {
       push("error", e instanceof ApiError ? e.message : "Failed to rename team");
     }
   }
   async function deleteTeam() {
-    if (!selected || !await confirm({ title: "Delete this team and all memberships?", confirmLabel: "Delete", danger: true })) return;
+    if (!selected || !await confirm({ title: "Delete this team and all memberships?", description: teams.find(team => team.id === selected)?.name || selected, confirmLabel: "Delete", danger: true })) return;
     try {
       await api.adminTeams.delete(selected);
       setTeams((items) => items.filter((item) => item.id !== selected));
+      selectedRef.current = "";
       setSelected("");
       setMembers([]);
       push("success", "Team deleted");
@@ -108,7 +130,7 @@ export default function AdminTeamsPage() {
     }
   }
   async function removeMember(id: string) {
-    if (!selected || !await confirm({ title: "Remove this member from the team?", confirmLabel: "Remove", danger: true })) return;
+    if (!selected || !await confirm({ title: "Remove this member from the team?", description: (user(id)?.name || user(id)?.email || id) + " · " + (teams.find(team => team.id === selected)?.name || selected), confirmLabel: "Remove", danger: true })) return;
     try {
       await api.adminTeams.removeMember(selected, id);
       setMembers((items) => items.filter((item) => item.user_id !== id));
@@ -149,7 +171,7 @@ export default function AdminTeamsPage() {
           </Button>
           {selected === team.id && (
             <>
-              <Button variant="secondary" onClick={() => void renameTeam()} disabled={!name.trim()}>
+              <Button variant="secondary" onClick={() => { setName(team.name); setDialog("rename"); }}>
                 Rename
               </Button>
               <Button variant="danger" onClick={() => void deleteTeam()}>
@@ -176,14 +198,21 @@ export default function AdminTeamsPage() {
       {error && (
         <p className="mt-4 rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}</p>
       )}
-      <Section title="Create team" className="mt-6">
-        <div className="flex gap-2 p-4">
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Growth team" />
-          <Button onClick={() => void createTeam()} disabled={!name.trim()}>
-            Create
-          </Button>
+      <div className="mt-4 flex justify-end">
+        <Button onClick={() => { setName(""); setDialog("create"); }}>{t("Create team")}</Button>
+      </div>
+      {dialog && <Dialog title={t(dialog === "create" ? "Create team" : "Rename team")} onClose={() => setDialog(null)} compact>
+        <div className="space-y-3">
+          <Label>{t("Team name")}</Label>
+          <Input value={name} onChange={(e) => setName(e.target.value)} />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setDialog(null)}>{t("Cancel")}</Button>
+            <Button disabled={!name.trim()} onClick={() => void (dialog === "create" ? createTeam() : renameTeam())}>
+              {t(dialog === "create" ? "Create" : "Save changes")}
+            </Button>
+          </div>
         </div>
-      </Section>
+      </Dialog>}
       <Section title={`Teams (${total})`} className="mt-6">
         <DataTable
           columns={columns}

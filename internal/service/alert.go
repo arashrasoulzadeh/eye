@@ -135,7 +135,7 @@ func normalizeAlertDestination(destination string) (string, error) {
 		destination = "webhook"
 	}
 	switch destination {
-	case "webhook", "slack", "pagerduty", "email":
+	case "webhook", "slack", "teams", "pagerduty", "email":
 		return destination, nil
 	default:
 		return "", fmt.Errorf("unsupported alert destination %q", destination)
@@ -315,6 +315,26 @@ func (h *HTTPWebhookClient) PostJSON(url string, payload map[string]any) error {
 	return nil
 }
 
+// TestDelivery sends a clearly marked test without changing alert evaluation state.
+func (a *AlertService) TestDelivery(id string, client WebhookClient) error {
+	rule, err := a.Get(id)
+	if err != nil {
+		return err
+	}
+	if rule.Destination == "email" {
+		if a.EmailClient == nil {
+			return fmt.Errorf("SMTP email delivery is not configured")
+		}
+		client = a.EmailClient
+	}
+	if client == nil {
+		return fmt.Errorf("alert delivery is not configured")
+	}
+	payload := map[string]any{"test": true, "rule_id": rule.ID, "tenant_id": rule.TenantID,
+		"event_name": rule.EventName, "metric": rule.Metric, "threshold": rule.Threshold}
+	return client.PostJSON(rule.WebhookURL, alertDeliveryPayload(rule.Destination, payload))
+}
+
 // EvaluateAndFire checks every enabled AlertRule across all tenants and
 // fires client.PostJSON for each one whose threshold is currently met,
 // provided it has not already fired for the current level (LastFiredAt is
@@ -391,6 +411,14 @@ func alertDeliveryPayload(destination string, payload map[string]any) map[string
 	case "slack":
 		b, _ := json.Marshal(payload)
 		return map[string]any{"text": string(b), "eye": payload}
+	case "teams":
+		b, _ := json.Marshal(payload)
+		return map[string]any{"type": "message", "attachments": []any{map[string]any{
+			"contentType": "application/vnd.microsoft.card.adaptive",
+			"content": map[string]any{"type": "AdaptiveCard", "version": "1.2",
+				"body": []any{map[string]any{"type": "TextBlock", "text": "Eye alert", "weight": "Bolder"},
+					map[string]any{"type": "TextBlock", "text": string(b), "wrap": true}}},
+		}}}
 	case "pagerduty":
 		return map[string]any{"event_action": "trigger", "payload": map[string]any{
 			"summary": "Eye alert fired", "source": "eye", "severity": "error", "custom_details": payload,

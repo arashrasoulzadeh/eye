@@ -60,6 +60,9 @@ func validateAlertDestinationURL(raw, destination string) error {
 		return fmt.Errorf("email destination must be a mailto: URL")
 	}
 	u, err := url.Parse(strings.TrimSpace(raw))
+	if destination == "teams" && (err != nil || u.Scheme != "https" || u.Host == "") {
+		return fmt.Errorf("Teams workflow URL must use HTTPS")
+	}
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return fmt.Errorf("webhook_url must be an absolute http(s) URL")
 	}

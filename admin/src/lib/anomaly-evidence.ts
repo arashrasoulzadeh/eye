@@ -1,5 +1,7 @@
 export type AnomalyBucket = { bucket: number; count: number };
+export type AnomalyPeer = { event_name: string; z_score: number; direction: "increase" | "decrease" };
 export type AnomalyEvidence = {
+  peers?: AnomalyPeer[];
   latest: AnomalyBucket;
   baseline: AnomalyBucket[];
   threshold: number;
@@ -41,5 +43,18 @@ export function readAnomalyEvidence(value: unknown, observedCount: number): Anom
   }
   const mean = baseline.reduce((sum, sample) => sum + sample.count, 0) / baseline.length;
   if (direction === "increase" ? latest.count <= mean : latest.count >= mean) return null;
-  return { latest, baseline, threshold, direction };
+  const result: AnomalyEvidence = { latest, baseline, threshold, direction };
+  if (Array.isArray(source.peers) && source.peers.length > 0 && source.peers.length <= 3) {
+    const peers: AnomalyPeer[] = [];
+    for (const raw of source.peers) {
+      const peer = record(raw);
+      if (!peer || typeof peer.event_name !== "string" || !peer.event_name.trim() ||
+          typeof peer.z_score !== "number" || !Number.isFinite(peer.z_score) ||
+          (peer.direction !== "increase" && peer.direction !== "decrease") ||
+          peers.some(item => item.event_name === peer.event_name)) return result;
+      peers.push({ event_name: peer.event_name, z_score: peer.z_score, direction: peer.direction });
+    }
+    result.peers = peers;
+  }
+  return result;
 }

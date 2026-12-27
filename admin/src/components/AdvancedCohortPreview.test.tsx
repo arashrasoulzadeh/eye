@@ -4,7 +4,7 @@ import { AdvancedCohortPreview } from "./AdvancedCohortPreview";
 import { LanguageProvider } from "./LanguageContext";
 import { api } from "@/lib/api";
 
-vi.mock("@/lib/api",()=>({api:{cohorts:{preview:vi.fn(),createAdvanced:vi.fn()}}}));
+vi.mock("@/lib/api",()=>({api:{eventOptions:vi.fn().mockResolvedValue([]),cohorts:{preview:vi.fn(),createAdvanced:vi.fn()}}}));
 vi.mock("./TimeRangeContext",()=>({useTimeRange:()=>({from:100,to:200})}));
 
 describe("AdvancedCohortPreview",()=>{
@@ -49,5 +49,21 @@ describe("saved advanced cohorts",()=>{
     await screen.findByText("Advanced cohort saved.");
     expect(api.cohorts.createAdvanced).toHaveBeenCalledWith("tenant-a","Saved",{version:1,from_ts:100,to_ts:200,mode:"all",conditions:[{event:"view",min_count:1}]});
     expect(onSaved).toHaveBeenCalled();
+  });
+});
+
+it("saves bounded counts with a versioned rule and rejects inverted bounds", async () => {
+  vi.mocked(api.cohorts.createAdvanced).mockResolvedValue({ID:"c",TenantID:"t",Name:"Range",EventName:"",MinCount:1,CreatedAt:1,UpdatedAt:1});
+  render(<AdvancedCohortPreview tenantId="t"/>);
+  fireEvent.change(screen.getByLabelText("Event name"), {target:{value:"click"}});
+  fireEvent.change(screen.getByLabelText("Min count"), {target:{value:"3"}});
+  fireEvent.change(screen.getByLabelText("Maximum count (optional)"), {target:{value:"2"}});
+  expect(screen.getByRole("button",{name:"Preview matching sessions"})).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Maximum count (optional)"), {target:{value:"5"}});
+  fireEvent.change(screen.getByLabelText("Advanced cohort name"), {target:{value:"Range"}});
+  fireEvent.click(screen.getByRole("button",{name:"Save advanced cohort"}));
+  await screen.findByText("Advanced cohort saved.");
+  expect(api.cohorts.createAdvanced).toHaveBeenCalledWith("t","Range",{
+    version:2,from_ts:100,to_ts:200,mode:"all",conditions:[{event:"click",min_count:3,max_count:5}],
   });
 });

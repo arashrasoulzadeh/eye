@@ -53,3 +53,24 @@ A second one-million-event run during concurrent builds measured 7,952 ms
 for the stream, close to the eight-second deadline. The legacy scan was
 skipped after exceeding that deadline. The result is sensitive to contention;
 measure headroom on the target database before relying on this scale.
+
+## Analytics scale and funnel streaming
+
+On 2026-12-27, a single local SQLite run on AMD EPYC 9V74 used one million
+events, three ordered event names, 333,333 sessions and 10,000 users. The
+dimension scan, cohort preview, funnel and raw aggregate count took 1,307,
+568, 2,639 and 182 ms respectively. The funnel previously loaded full event
+records and took 10,964 ms with 2,446,085,824 bytes allocated per operation.
+Streaming three columns reduced this run to 151,915,320 bytes allocated.
+These are allocation totals, not peak resident memory. Results vary with
+hardware, cardinality, database engine and concurrent load.
+
+```bash
+EYE_BENCH_ANALYTICS_EVENTS=1000000 go test ./internal/service -run '^$' \
+  -bench '^BenchmarkAnalyticsScale$' -benchtime=1x -count=1
+```
+
+The benchmark defaults to 100,000 events and caps the fixture at one million.
+It checks result counts as well as timing. The aggregate count is a raw-event
+count, not a materialized refresh. Run PostgreSQL staging workloads and
+multi-hour soak tests before setting production targets.

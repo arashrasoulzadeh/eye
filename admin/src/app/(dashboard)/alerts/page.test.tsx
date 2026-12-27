@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import AlertsPage from "./page";
 import { ToastProvider } from "@/components/Toast";
 
@@ -10,7 +10,7 @@ vi.mock("@/lib/api", async () => {
     api: {
       tenants: { list: vi.fn() },
       events: { list: vi.fn() },
-      alerts: { list: vi.fn(), listPage: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(), setEnabled: vi.fn() },
+      alerts: { list: vi.fn(), listPage: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(), setEnabled: vi.fn(), test: vi.fn() },
     },
   };
 });
@@ -78,12 +78,13 @@ describe("AlertsPage", () => {
     renderPage();
     await waitFor(() => expect(screen.getByText("error")).toBeInTheDocument());
 
+    fireEvent.click(screen.getByRole("button", { name: "New rule" }));
     fireEvent.change(screen.getByPlaceholderText("error"), { target: { value: "purchase" } });
     fireEvent.change(screen.getByPlaceholderText("https://example.com/hook"), { target: { value: "https://example.com/wh" } });
     fireEvent.click(screen.getByText("Create rule"));
 
     await waitFor(() =>
-      expect(api.alerts.create).toHaveBeenCalledWith({ tenant_id: "t1", event_name: "purchase", threshold: 10, webhook_url: "https://example.com/wh" })
+      expect(api.alerts.create).toHaveBeenCalledWith({ tenant_id: "t1", event_name: "purchase", metric: "count", threshold: 10, webhook_url: "https://example.com/wh" })
     );
   });
 
@@ -94,6 +95,37 @@ describe("AlertsPage", () => {
     fireEvent.click(screen.getByText("Edit"));
     fireEvent.change(screen.getByDisplayValue("10"), { target: { value: "25" } });
     fireEvent.click(screen.getByText("Save rule"));
-    await waitFor(() => expect(api.alerts.update).toHaveBeenCalledWith("r1", { event_name: "error", dims_key: "", metric: "count", threshold: 25, webhook_url: "https://example.com/hook" }));
+    await waitFor(() => expect(api.alerts.update).toHaveBeenCalledWith("r1", { event_name: "error", dims_key: "", metric: "count", threshold: 25, webhook_url: "https://example.com/hook", destination: "webhook" }));
   });
+});
+
+it("sends the selected conversion metric and window", async () => {
+  vi.mocked(api.tenants.list).mockResolvedValue([{ ID: "t1", Name: "acme", APIKey: "", CreatedAt: "" }]);
+  vi.mocked(api.events.list).mockResolvedValue([]);
+  vi.mocked(api.alerts.listPage).mockResolvedValue({ items: [], total: 0, limit: 10, offset: 0 });
+  vi.mocked(api.alerts.create).mockResolvedValue(baseRule);
+  renderPage();
+  await waitFor(() => expect(screen.getByRole("button", { name: "New rule" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "New rule" }));
+  await waitFor(() => expect(screen.getByRole("dialog")).toBeInTheDocument());
+  fireEvent.change(screen.getByPlaceholderText("error"), { target: { value: "landing,purchase" } });
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.focus(dialog.getAllByRole("combobox").find(el => (el as HTMLInputElement).value === "Count")!);
+  fireEvent.click(screen.getByRole("option", { name: "Conversion" }));
+  fireEvent.change(screen.getByPlaceholderText("https://example.com/hook"), { target: { value: "https://example.com/wh" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create rule" }));
+  await waitFor(() => expect(api.alerts.create).toHaveBeenCalledWith(expect.objectContaining({ metric: "conversion", window_seconds: 300 })));
+});
+
+it("confirms before sending a test notification", async () => {
+  vi.mocked(api.tenants.list).mockResolvedValue([{ID:"t1",Name:"acme",APIKey:"",CreatedAt:""}]);
+  vi.mocked(api.events.list).mockResolvedValue([]);
+  vi.mocked(api.alerts.listPage).mockResolvedValue({items:[baseRule],total:1,limit:10,offset:0});
+  vi.mocked(api.alerts.test).mockResolvedValue(undefined);
+  renderPage();
+  await screen.findByText("error");
+  fireEvent.click(screen.getByRole("button",{name:"Send test"}));
+  expect(api.alerts.test).not.toHaveBeenCalled();
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button",{name:"Send test"}));
+  await waitFor(() => expect(api.alerts.test).toHaveBeenCalledWith("r1"));
 });

@@ -31,6 +31,9 @@ func TestAdvancedCohortPreview(t *testing.T) {
 	for _,tc:=range []struct{path,key string;status int;count int}{
 		{base+"&mode=all","",401,0},
 		{base+"&mode=all","fixture-admin",200,1},
+		{base+"&mode=all&max_count=2&max_count=1","fixture-admin",200,1},
+		{base+"&mode=all&max_count=1&max_count=1","fixture-admin",400,0},
+		{base+"&mode=all&max_count=2","fixture-admin",400,0},
 		{base+"&mode=any","fixture-admin",200,3},
 		{base+"&mode=unknown","fixture-admin",400,0},
 		{base+"&mode=all&tenant_id=t2","fixture-admin",400,0},
