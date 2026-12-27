@@ -61,7 +61,7 @@ export type DashboardCache = {
   cached_at: number;
 };
 export type RuntimeSettings = { ID: number; RetentionHours: number; RateLimitPerSecond: number; UpdatedAt: number };
-export type AdvancedCohortRule = { version: 1; from_ts: number; to_ts: number; mode: "all" | "any"; conditions: { event: string; min_count: number }[] };
+export type AdvancedCohortRule = { version: 1 | 2; from_ts: number; to_ts: number; mode: "all" | "any"; conditions: { event: string; min_count: number; max_count?: number }[] };
 export type Cohort = { RuleJSON?: string; ID: string; TenantID: string; Name: string; EventName: string; MinCount: number; CreatedAt: number; UpdatedAt: number };
 export type CohortPage = { items: Cohort[]; total: number; limit: number; offset: number };
 export type AlertRule = {
@@ -73,7 +73,7 @@ export type AlertRule = {
   Threshold: number;
   WindowSeconds: number;
   WebhookURL: string;
-  Destination: "webhook" | "slack" | "pagerduty" | "email";
+  Destination: "webhook" | "slack" | "teams" | "pagerduty" | "email";
   Enabled: boolean;
   LastFiredAt: number;
   LastFiredCount: number;
@@ -272,11 +272,12 @@ export const api = {
   },
 
   cohorts: {
-    preview: (tenantId: string, from: number, to: number, mode: "all" | "any", conditions: { event: string; min_count: number }[], signal?: AbortSignal) => {
+    preview: (tenantId: string, from: number, to: number, mode: "all" | "any", conditions: { event: string; min_count: number; max_count?: number }[], signal?: AbortSignal) => {
       const q = new URLSearchParams({ tenant_id: tenantId, from_ts: String(from), to_ts: String(to), mode });
       for (const condition of conditions) {
         q.append("event", condition.event);
         q.append("min_count", String(condition.min_count));
+        if (conditions.some(item => item.max_count !== undefined)) q.append("max_count", condition.max_count === undefined ? "" : String(condition.max_count));
       }
       return req<{ sessions: number }>(`cohorts/preview?${q}`, { signal });
     },
@@ -301,6 +302,7 @@ export const api = {
     update: (id: string, rule: { event_name: string; dims_key?: string; metric?: string; threshold: number; window_seconds?: number; webhook_url: string; destination?: string }) =>
       req<AlertRule>(`alerts/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(rule) }),
     remove: (id: string) => req<void>(`alerts/${id}`, { method: "DELETE" }),
+    test: (id: string) => req<void>(`alerts/${encodeURIComponent(id)}/test`, { method: "POST" }),
     setEnabled: (id: string, enabled: boolean) => req<AlertRule>(`alerts/${id}/${enabled ? "enable" : "disable"}`, { method: "POST" }),
   },
 

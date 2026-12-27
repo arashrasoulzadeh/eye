@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/arashrasoulzadeh/eye/internal/service"
 )
@@ -25,6 +26,19 @@ type alertRuleBody struct {
 func (h *AlertsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/alerts"), "/")
 
+	if r.Method == http.MethodPost && strings.HasSuffix(path, "/test") {
+		id := strings.TrimSuffix(path, "/test")
+		if _, err := h.Svc.Get(id); err != nil {
+			http.Error(w, "alert rule not found", http.StatusNotFound)
+			return
+		}
+		if err := h.Svc.TestDelivery(id, &service.HTTPWebhookClient{Client: &http.Client{Timeout: 10 * time.Second}}); err != nil {
+			http.Error(w, "test delivery failed; check the destination configuration", http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if r.Method == http.MethodPost && (strings.HasSuffix(path, "/enable") || strings.HasSuffix(path, "/disable")) {
 		enabled := strings.HasSuffix(path, "/enable")
 		id := strings.TrimSuffix(strings.TrimSuffix(path, "/enable"), "/disable")

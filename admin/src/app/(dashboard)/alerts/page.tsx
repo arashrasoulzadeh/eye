@@ -1,14 +1,19 @@
 "use client";
-import { PageHeader, Section, Button, Input, Label, Select, Combobox, ComboOption, Badge, ConfirmDialog } from "@/components/DesignSystem";
+import { PageHeader, Section, Button, Input, Label, Select, Combobox, ComboOption, Badge, ConfirmDialog, Dialog } from "@/components/DesignSystem";
 
 import { useCallback, useEffect, useState } from "react";
 import { api, AlertRule, Tenant, ApiError } from "@/lib/api";
 
 import { DataTable, Column, TableQuery } from "@/components/DataTable";
+import { useConfirm } from "@/components/useConfirm";
 import { useToast } from "@/components/Toast";
+import { translate, useLanguage } from "@/components/LanguageContext";
 import { useTenant } from "@/components/TenantContext";
 
 export default function AlertsPage() {
+  const { language } = useLanguage();
+  const t = (value: string) => translate(value, language);
+  const [formOpen, setFormOpen] = useState(false);
   const { tenantId: globalTenant } = useTenant();
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [tenantId, setTenantId] = useState("");
@@ -31,6 +36,7 @@ export default function AlertsPage() {
   const [loading, setLoading] = useState(true);
   const [toDelete, setToDelete] = useState<AlertRule | null>(null);
   const { push } = useToast();
+  const { confirm, confirmation } = useConfirm();
 
   useEffect(() => {
     api.tenants
@@ -87,7 +93,8 @@ export default function AlertsPage() {
         tenant_id: tenantId,
         event_name: eventName.trim(),
         ...(dimsKey.trim() ? { dims_key: dimsKey.trim() } : {}),
-        ...(metric === "absence" ? { metric, window_seconds: windowSeconds } : {}),
+        metric,
+        ...((metric === "absence" || metric === "conversion") ? { window_seconds: windowSeconds } : {}),
         threshold,
         webhook_url: webhookUrl.trim(),
         ...(destination !== "webhook" ? { destination } : {}),
@@ -99,6 +106,7 @@ export default function AlertsPage() {
       setThreshold(10);
       setWebhookUrl("");
       setDestination("webhook");
+      setFormOpen(false);
       push("success", "Alert rule created");
       await refresh();
     } catch (e) {
@@ -109,6 +117,7 @@ export default function AlertsPage() {
   }
 
   function beginEdit(rule: AlertRule) {
+    setFormOpen(true);
     setEditing(rule);
     setEventName(rule.EventName);
     setDimsKey(rule.DimsKey);
@@ -120,6 +129,7 @@ export default function AlertsPage() {
   }
 
   function cancelEdit() {
+    setFormOpen(false);
     setEditing(null);
     setEventName("");
     setDimsKey("");
@@ -138,10 +148,10 @@ export default function AlertsPage() {
         event_name: eventName.trim(),
         dims_key: dimsKey.trim(),
         metric,
-        ...(metric === "absence" ? { window_seconds: windowSeconds } : {}),
+        ...((metric === "absence" || metric === "conversion") ? { window_seconds: windowSeconds } : {}),
         threshold,
         webhook_url: webhookUrl.trim(),
-        ...(destination !== "webhook" ? { destination } : {}),
+        destination,
       });
       push("success", "Alert rule updated");
       cancelEdit();
@@ -150,6 +160,16 @@ export default function AlertsPage() {
       push("error", e instanceof ApiError ? e.message : "Failed to update alert rule");
     } finally {
       setCreating(false);
+    }
+  }
+
+  async function testDelivery(rule: AlertRule) {
+    if (!await confirm({ title: "Send test notification?", description: rule.EventName, confirmLabel: "Send test" })) return;
+    try {
+      await api.alerts.test(rule.ID);
+      push("success", t("Test notification sent"));
+    } catch {
+      push("error", t("Test delivery failed. Check the destination configuration."));
     }
   }
 
@@ -238,6 +258,7 @@ export default function AlertsPage() {
           <Button variant="secondary" onClick={() => beginEdit(r)}>
             Edit
           </Button>
+          <Button variant="secondary" onClick={() => void testDelivery(r)}>{t("Send test")}</Button>
           <Button variant="secondary" onClick={() => toggle(r)}>
             {r.Enabled ? "Disable" : "Enable"}
           </Button>
@@ -251,6 +272,7 @@ export default function AlertsPage() {
 
   return (
     <div>
+      {confirmation}
       <PageHeader
         title={<>Alerts</>}
         description={
@@ -261,8 +283,13 @@ export default function AlertsPage() {
         }
       />
 
-      <Section title="New rule" className="mt-6">
-        <div className="flex flex-wrap items-end gap-3 p-5">
+      <div className="mt-4 flex justify-end">
+        <Button onClick={() => setFormOpen(true)} disabled={!tenantId}>{t("New rule")}</Button>
+      </div>
+      {formOpen && <Dialog title={t(editing ? "Edit alert rule" : "New rule")} onClose={cancelEdit}>
+        <div className="space-y-4">
+        <fieldset className="grid gap-3 sm:grid-cols-2">
+          <legend className="mb-2 font-semibold">{t("Rule conditions")}</legend>
           <div className="min-w-[160px]">
             <Label>Tenant</Label>
             <Select searchable value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
@@ -321,11 +348,15 @@ export default function AlertsPage() {
             <Label>Dimensions key (optional)</Label>
             <Input value={dimsKey} onChange={(e) => setDimsKey(e.target.value)} placeholder="country=ir" />
           </div>
-          <div className="min-w-[220px] flex-1">
+        </fieldset>
+        <fieldset className="grid gap-3 sm:grid-cols-2 border-t border-border pt-3">
+          <legend className="mb-2 font-semibold">{t("Delivery settings")}</legend>
+          <div className="min-w-0">
             <Label>Destination</Label>
             <Select searchable value={destination} onChange={(e) => setDestination(e.target.value)}>
               <option value="webhook">Generic webhook</option>
               <option value="slack">Slack webhook</option>
+              <option value="teams">{t("Teams workflow")}</option>
               <option value="pagerduty">PagerDuty Events API</option>
               <option value="email">Email HTTP gateway</option>
             </Select>
@@ -338,6 +369,8 @@ export default function AlertsPage() {
               placeholder={destination === "email" ? "mailto:alerts@example.com" : "https://example.com/hook"}
             />
           </div>
+        </fieldset>
+        <div className="flex flex-wrap justify-end gap-2">
           {editing ? (
             <>
               <Button
@@ -361,7 +394,8 @@ export default function AlertsPage() {
             </Button>
           )}
         </div>
-      </Section>
+        </div>
+      </Dialog>}
 
       <Section title={`Alert rules (${rules.length})`} className="mt-6">
         <DataTable

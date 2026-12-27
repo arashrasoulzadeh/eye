@@ -8,6 +8,7 @@ vi.mock("@/lib/api", async () => {
   return {
     ...actual,
     api: {
+      eventOptions: vi.fn().mockResolvedValue([]),
       tenants: { list: vi.fn() },
       events: { list: vi.fn() },
       cohorts: { list: vi.fn(), listPage: vi.fn(), create: vi.fn(), materialize: vi.fn(), remove: vi.fn() },

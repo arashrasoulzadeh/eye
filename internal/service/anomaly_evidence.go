@@ -1,6 +1,9 @@
 package service
 
-import "math"
+import (
+	"math"
+	"sort"
+)
 
 // MetricSample is one periodic, per-bucket snapshot of how many events a
 // (tenant, event_name) pair received — the delta of the Phase 7
@@ -18,12 +21,12 @@ type MetricSample struct {
 // Anomaly describes one (tenant, event_name) pair whose latest sampled
 // bucket is statistically unusual relative to its own recent history.
 type Anomaly struct {
-	TenantID  string  `json:"tenant_id"`
-	EventName string  `json:"event_name"`
-	Count     int64   `json:"count"`
-	Mean      float64 `json:"mean"`
-	StdDev    float64 `json:"stddev"`
-	ZScore    float64 `json:"z_score"`
+	TenantID  string           `json:"tenant_id"`
+	EventName string           `json:"event_name"`
+	Count     int64            `json:"count"`
+	Mean      float64          `json:"mean"`
+	StdDev    float64          `json:"stddev"`
+	ZScore    float64          `json:"z_score"`
 	Evidence  *AnomalyEvidence `json:"evidence,omitempty"`
 }
 
@@ -69,14 +72,21 @@ func DetectZScore(history []int64, latest int64, threshold float64) (anomalous b
 // event timestamp. Only counts from the finding's tenant and event are used.
 type AnomalyBucket struct {
 	Bucket int64 `json:"bucket"`
-	Count int64 `json:"count"`
+	Count  int64 `json:"count"`
+}
+
+type AnomalyPeer struct {
+	EventName string  `json:"event_name"`
+	ZScore    float64 `json:"z_score"`
+	Direction string  `json:"direction"`
 }
 
 type AnomalyEvidence struct {
-	Latest AnomalyBucket `json:"latest"`
-	Baseline []AnomalyBucket `json:"baseline"`
-	Threshold float64 `json:"threshold"`
-	Direction string `json:"direction"`
+	Peers     []AnomalyPeer   `json:"peers,omitempty"`
+	Latest    AnomalyBucket   `json:"latest"`
+	Baseline  []AnomalyBucket `json:"baseline"`
+	Threshold float64         `json:"threshold"`
+	Direction string          `json:"direction"`
 }
 
 // anomalyFromSamples takes newest-first samples from one tenant/event pair.
@@ -93,16 +103,59 @@ func anomalyFromSamples(samples []MetricSample, window int, threshold float64) (
 	for i := window; i > 0; i-- {
 		sample := samples[i]
 		history = append(history, sample.Count)
-		baseline = append(baseline, AnomalyBucket{Bucket:sample.Bucket, Count:sample.Count})
+		baseline = append(baseline, AnomalyBucket{Bucket: sample.Bucket, Count: sample.Count})
 	}
 	flagged, mean, stddev, z := DetectZScore(history, latest.Count, threshold)
-	if !flagged { return Anomaly{}, false }
+	if !flagged {
+		return Anomaly{}, false
+	}
 	direction := "increase"
-	if float64(latest.Count) < mean { direction = "decrease" }
+	if float64(latest.Count) < mean {
+		direction = "decrease"
+	}
 	return Anomaly{
-		TenantID:latest.TenantID, EventName:latest.EventName, Count:latest.Count,
-		Mean:mean, StdDev:stddev, ZScore:z,
-		Evidence:&AnomalyEvidence{Latest:AnomalyBucket{Bucket:latest.Bucket, Count:latest.Count},
-			Baseline:baseline, Threshold:threshold, Direction:direction},
+		TenantID: latest.TenantID, EventName: latest.EventName, Count: latest.Count,
+		Mean: mean, StdDev: stddev, ZScore: z,
+		Evidence: &AnomalyEvidence{Latest: AnomalyBucket{Bucket: latest.Bucket, Count: latest.Count},
+			Baseline: baseline, Threshold: threshold, Direction: direction},
 	}, true
+}
+
+// attachAnomalyPeers adds bounded, contemporaneous findings from the same
+// tenant. Co-occurrence is evidence for investigation, not causal attribution.
+func attachAnomalyPeers(rows []Anomaly) {
+	type groupKey struct {
+		tenant string
+		bucket int64
+	}
+	groups := make(map[groupKey][]int)
+	for i, row := range rows {
+		if row.Evidence != nil && row.Evidence.Latest.Bucket > 0 {
+			key := groupKey{row.TenantID, row.Evidence.Latest.Bucket}
+			groups[key] = append(groups[key], i)
+		}
+	}
+	for _, indices := range groups {
+		sort.Slice(indices, func(i, j int) bool {
+			a, b := rows[indices[i]], rows[indices[j]]
+			if math.Abs(a.ZScore) == math.Abs(b.ZScore) {
+				return a.EventName < b.EventName
+			}
+			return math.Abs(a.ZScore) > math.Abs(b.ZScore)
+		})
+		for _, index := range indices {
+			evidence := rows[index].Evidence
+			evidence.Peers = nil
+			for _, other := range indices {
+				if other == index || rows[other].EventName == rows[index].EventName {
+					continue
+				}
+				peer := rows[other]
+				evidence.Peers = append(evidence.Peers, AnomalyPeer{peer.EventName, peer.ZScore, peer.Evidence.Direction})
+				if len(evidence.Peers) == 3 {
+					break
+				}
+			}
+		}
+	}
 }

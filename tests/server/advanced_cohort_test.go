@@ -53,7 +53,7 @@ func TestPersistentAdvancedCohort(t *testing.T) {
 	if err:=db.Where("event_id = ?","b1").Delete(&model.Event{}).Error;err!=nil{t.Fatal(err)}
 	if n,err:=svc.Materialize(c.ID);err!=nil||n!=0{t.Fatalf("refresh %d %v",n,err)}
 	if calls!=3{t.Fatalf("scope calls %d",calls)}
-	rule.Version=2
+	rule.Version=3
 	if _,err:=svc.CreateAdvanced("t1","invalid",rule);!errors.Is(err,service.ErrCohortPreviewInput){t.Fatal("unsupported version accepted")}
 }
 

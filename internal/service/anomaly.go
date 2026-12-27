@@ -99,7 +99,9 @@ func (a *AnomalyService) Sample(bucket time.Time) error {
 // sampled history and returns the ones whose latest bucket is currently
 // flagged.
 func (a *AnomalyService) CurrentAnomalies() ([]Anomaly, error) {
-	if a.WindowSize < 2 { return []Anomaly{}, nil }
+	if a.WindowSize < 2 {
+		return []Anomaly{}, nil
+	}
 	type pair struct {
 		TenantID  string
 		EventName string
@@ -112,13 +114,14 @@ func (a *AnomalyService) CurrentAnomalies() ([]Anomaly, error) {
 	for _, p := range pairs {
 		var samples []MetricSample
 		if err := a.DB.Where("tenant_id = ? AND event_name = ?", p.TenantID, p.EventName).
-			Order("bucket DESC").Limit(a.WindowSize+1).Find(&samples).Error; err != nil {
+			Order("bucket DESC").Limit(a.WindowSize + 1).Find(&samples).Error; err != nil {
 			return nil, err
 		}
 		if finding, flagged := anomalyFromSamples(samples, a.WindowSize, a.ZThreshold); flagged {
 			out = append(out, finding)
 		}
 	}
+	attachAnomalyPeers(out)
 	return out, nil
 }
 
@@ -140,10 +143,14 @@ func (a *AnomalyService) CurrentAnomaliesPage(filter, direction string, limit, o
 	sort.Slice(filtered, func(i, j int) bool {
 		left, right := filtered[i], filtered[j]
 		if left.ZScore == right.ZScore {
-			if left.TenantID == right.TenantID { return left.EventName < right.EventName }
+			if left.TenantID == right.TenantID {
+				return left.EventName < right.EventName
+			}
 			return left.TenantID < right.TenantID
 		}
-		if direction == "asc" { return left.ZScore < right.ZScore }
+		if direction == "asc" {
+			return left.ZScore < right.ZScore
+		}
 		return left.ZScore > right.ZScore
 	})
 	total := len(filtered)

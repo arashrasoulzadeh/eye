@@ -32,10 +32,10 @@ type analyticsSuggestedCacheEntry struct {
 type AnalyticsService struct {
 	// SetTenantContext applies transaction-local PostgreSQL row security.
 	SetTenantContext func(*gorm.DB, string) error
-	DB             *gorm.DB
-	cacheMu        sync.Mutex
-	funnelCache    map[string]analyticsFunnelCacheEntry
-	suggestedCache map[string]analyticsSuggestedCacheEntry
+	DB               *gorm.DB
+	cacheMu          sync.Mutex
+	funnelCache      map[string]analyticsFunnelCacheEntry
+	suggestedCache   map[string]analyticsSuggestedCacheEntry
 }
 
 type SessionEventCount struct {
@@ -195,7 +195,9 @@ func (a *AnalyticsService) SlidingWindowCounts(tenantID, eventName string, windo
 		Group("window_start").Order("window_start asc").Scan(&rows).Error; err != nil {
 		return nil, err
 	}
-	if rows == nil { rows = []WindowCount{} }
+	if rows == nil {
+		rows = []WindowCount{}
+	}
 	return rows, nil
 }
 
@@ -272,7 +274,10 @@ type SuggestedFunnelStep struct {
 // operator to guess event names. It chooses the most common first event, then
 // greedily follows the most common next distinct event across sessions.
 func (a *AnalyticsService) SuggestedFunnel(tenantID string, fromTS, toTS *int64) ([]SuggestedFunnelStep, error) {
-	keyBytes, _ := json.Marshal(struct { Tenant string; From, To *int64 }{tenantID, fromTS, toTS})
+	keyBytes, _ := json.Marshal(struct {
+		Tenant   string
+		From, To *int64
+	}{tenantID, fromTS, toTS})
 	key := string(keyBytes)
 	a.cacheMu.Lock()
 	if entry, ok := a.suggestedCache[key]; ok && time.Now().Before(entry.expires) {
@@ -410,7 +415,11 @@ func (a *AnalyticsService) Funnel(tenantID string, steps []string, fromTS, toTS 
 	if len(steps) == 0 {
 		return nil, nil
 	}
-	keyBytes, _ := json.Marshal(struct { Tenant string; Steps []string; From, To *int64 }{tenantID, steps, fromTS, toTS})
+	keyBytes, _ := json.Marshal(struct {
+		Tenant   string
+		Steps    []string
+		From, To *int64
+	}{tenantID, steps, fromTS, toTS})
 	key := string(keyBytes)
 	a.cacheMu.Lock()
 	if entry, ok := a.funnelCache[key]; ok && time.Now().Before(entry.expires) {
@@ -430,31 +439,40 @@ func (a *AnalyticsService) Funnel(tenantID string, steps []string, fromTS, toTS 
 	if toTS != nil {
 		query = query.Where("client_ts <= ?", *toTS)
 	}
-	var events []model.Event
-	if err := query.Order("client_ts asc").Find(&events).Error; err != nil {
+	// Only these three columns participate in funnel evaluation. Stream them
+	// instead of decoding every event payload into memory for large ranges.
+	rows, err := query.Select("event_name, session_id, client_ts").Order("client_ts asc").Rows()
+	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 
-	// sessionID -> timestamp at which it last advanced to this step index.
-	progress := map[string]int{} // sessionID -> index of furthest step reached + 1 (0 = none yet)
-	lastTS := map[string]int64{} // sessionID -> ClientTS of the event that satisfied `progress`
+	progress := map[string]int{}
+	lastTS := map[string]int64{}
 	stepIndex := map[string]int{}
-	for i, s := range steps {
-		stepIndex[s] = i
+	for i, step := range steps {
+		stepIndex[step] = i
 	}
-
 	counts := make([]int, len(steps))
-	for _, e := range events {
-		idx, ok := stepIndex[e.EventName]
+	for rows.Next() {
+		var eventName, sessionID string
+		var clientTS int64
+		if err := rows.Scan(&eventName, &sessionID, &clientTS); err != nil {
+			return nil, err
+		}
+		idx, ok := stepIndex[eventName]
 		if !ok {
 			continue
 		}
-		cur := progress[e.SessionID]
-		if idx == cur && e.ClientTS >= lastTS[e.SessionID] {
-			progress[e.SessionID] = cur + 1
-			lastTS[e.SessionID] = e.ClientTS
+		cur := progress[sessionID]
+		if idx == cur && clientTS >= lastTS[sessionID] {
+			progress[sessionID] = cur + 1
+			lastTS[sessionID] = clientTS
 			counts[idx]++
 		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 
 	results := make([]FunnelStepResult, len(steps))

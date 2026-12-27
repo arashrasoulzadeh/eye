@@ -29,3 +29,10 @@ describe("readAnomalyEvidence", () => {
     ]) expect(readAnomalyEvidence(value,90)).toBeNull();
   });
 });
+
+it("accepts only bounded valid peer evidence from newer servers", () => {
+  const peer = { event_name: "checkout", z_score: 4, direction: "increase" };
+  expect(readAnomalyEvidence({ ...good, peers: [peer] }, 90)?.peers).toEqual([peer]);
+  expect(readAnomalyEvidence({ ...good, peers: [peer, peer, peer, peer] }, 90)?.peers).toBeUndefined();
+  expect(readAnomalyEvidence({ ...good, peers: [{ ...peer, z_score: Infinity }] }, 90)?.peers).toBeUndefined();
+});

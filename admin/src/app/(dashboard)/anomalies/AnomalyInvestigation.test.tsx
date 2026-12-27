@@ -50,3 +50,13 @@ it("links evidence to the matching tenant and event over the snapshot interval",
     tenant_id: "tenant a", event_name: "checkout / paid", from_ts: "300000", to_ts: "900000",
   });
 });
+
+it("links contemporaneous peers within the selected tenant", () => {
+  render(<AnomalyInvestigation count={90} tenant="a" event="click" evidence={{
+    ...evidence, peers: [{ event_name: "checkout", z_score: 4, direction: "increase" }],
+  }} />);
+  const link = screen.getByRole("link", { name: "checkout", hidden: true });
+  const url = new URL(link.getAttribute("href")!, "https://example.test");
+  expect(url.searchParams.get("tenant_id")).toBe("a");
+  expect(url.searchParams.get("event_name")).toBe("checkout");
+});

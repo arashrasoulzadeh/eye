@@ -4,7 +4,7 @@
 
 `/alerts`
 
-Select tenant and event, rule type, window in seconds, count threshold, optional dimension key and destination. Create, edit, enable or disable, or delete rules. Verify webhook destination before enabling.
+Select tenant and event, rule type, window in seconds, count threshold, optional dimension key and destination. Create, edit, enable or disable, or delete rules. Verify the destination before enabling. Send test delivers a marked notification to the saved destination without changing the rule's last-fired state.
 
 [Page source](https://github.com/arashrasoulzadeh/eye/blob/main/admin/src/app/%28dashboard%29/alerts/page.tsx)
 
@@ -111,3 +111,9 @@ On the Cohorts page, add up to five distinct event names and minimum counts, sel
 Open `/anomalies` and expand **Investigation evidence** next to a flagged event. The panel shows the observed count, mean of the exact prior sampled buckets, detector threshold, UTC snapshot times and individual baseline counts. These are aggregate snapshot deltas for that tenant/event pair, not raw event timestamps or the global time-range selection. A flat baseline flags any deviation; the displayed z-score uses an epsilon in this special case, not a calibrated confidence.
 
 For increases, check traffic changes and recently added or duplicated instrumentation. For decreases flagged against a flat baseline, check SDK delivery, collector health and disabled instrumentation. These are suggested checks, not inferred or proven causes. Confirm the explanation against independent operational evidence. Re-sampling the same bucket now computes its full delta against the preceding bucket; this does not repair historical samples, remove all sampling artifacts or guarantee multi-replica sampling coordination. Older servers without evidence show an unavailable message.
+
+## Teams delivery
+
+Select Teams workflow in the alert editor and enter the HTTPS URL of a Teams webhook workflow configured to post the received Adaptive Card to the desired channel. Treat the URL as a secret. The service sends an Adaptive Card message envelope and uses the existing retry and dead-letter path. Test delivery in your tenant before relying on it. Microsoft retired connector-based Incoming Webhooks in May 2026. See [Microsoft’s Teams webhook guidance](https://learn.microsoft.com/en-us/microsoftteams/platform/webhooks-and-connectors/how-to/add-incoming-webhook).
+
+Advanced cohort conditions support an optional maximum event count. Rules with an upper bound use version 2 and require an updated server; preview and materialization use the same predicate.

@@ -1,13 +1,13 @@
 "use client";
 
-import { ControlInput, SmartSelect as ControlSelect } from "@/components/DesignSystem";
+import { ControlInput, Combobox, SmartSelect as ControlSelect } from "@/components/DesignSystem";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { Card, CardHeader } from "./DesignSystem";
 import { translate, useLanguage } from "./LanguageContext";
 import { useTimeRange } from "./TimeRangeContext";
 
-type Condition = { event: string; min_count: number };
+type Condition = { event: string; min_count: number; max_count?: number };
 
 type Props = { tenantId: string; onSaved?: () => void };
 export function AdvancedCohortPreview({ tenantId, onSaved }: Props) {
@@ -40,7 +40,8 @@ function Preview({ tenantId, onSaved }: Props) {
         new TextEncoder().encode(c.event).length <= 1024 &&
         Number.isInteger(c.min_count) &&
         c.min_count >= 1 &&
-        c.min_count <= 100000,
+        c.min_count <= 100000 &&
+        (c.max_count === undefined || (Number.isInteger(c.max_count) && c.max_count >= c.min_count && c.max_count <= 100000)),
     ) &&
     new Set(conditions.map((c) => c.event)).size === conditions.length;
   const current = state?.key === key ? state : undefined;
@@ -69,7 +70,7 @@ function Preview({ tenantId, onSaved }: Props) {
     setSaveStatus(undefined);
     try {
       await api.cohorts.createAdvanced(tenantId, name.trim(), {
-        version: 1,
+        version: conditions.some(condition => condition.max_count !== undefined) ? 2 : 1,
         from_ts: from,
         to_ts: to,
         mode,
@@ -117,12 +118,7 @@ function Preview({ tenantId, onSaved }: Props) {
             </legend>
             <label className="min-w-0">
               {t("Event name")}
-              <ControlInput
-                value={c.event}
-                onChange={(e) => edit(i, { event: e.target.value })}
-                maxLength={1024}
-                className="mt-1 block w-full rounded border border-border bg-surface px-3 py-2"
-              />
+              <CohortEventInput tenant={tenantId} value={c.event} onChange={event => edit(i, { event })} />
             </label>
             <label>
               {t("Min count")}
@@ -134,6 +130,13 @@ function Preview({ tenantId, onSaved }: Props) {
                 onChange={(e) => edit(i, { min_count: e.target.valueAsNumber })}
                 className="mt-1 block w-full rounded border border-border bg-surface px-3 py-2"
               />
+            </label>
+            <label>
+              {t("Maximum count (optional)")}
+              <ControlInput type="number" min={c.min_count} max={100000}
+                value={c.max_count === undefined || Number.isNaN(c.max_count) ? "" : c.max_count}
+                onChange={e => edit(i, { max_count: e.target.value === "" ? undefined : e.target.valueAsNumber })}
+                className="mt-1 block w-full rounded border border-border bg-surface px-3 py-2" />
             </label>
             {conditions.length > 1 && (
               <button
@@ -208,4 +211,18 @@ function Preview({ tenantId, onSaved }: Props) {
       </form>
     </Card>
   );
+}
+
+function CohortEventInput({ tenant, value, onChange }: { tenant: string; value: string; onChange: (value: string) => void }) {
+  const [options, setOptions] = useState<{ value: string }[]>([]);
+  useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(() => {
+      if (tenant) api.eventOptions(tenant, value).then(rows => {
+        if (active) setOptions(rows.map(row => ({ value: row.value })));
+      }, () => { if (active) setOptions([]); });
+    }, 200);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [tenant, value]);
+  return <Combobox value={value} onChange={onChange} options={options} />;
 }
