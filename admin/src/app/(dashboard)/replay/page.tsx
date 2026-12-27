@@ -7,9 +7,10 @@ import { api, Tenant, ApiError } from "@/lib/api";
 
 import { useTenant } from "@/components/TenantContext";
 import { formatTimeRange, useTimeRange } from "@/components/TimeRangeContext";
+import { readReplayRecovery, REPLAY_RECOVERY_KEY, type ReplayRecovery } from "@/lib/replay-recovery";
 import { translate, useLanguage } from "@/components/LanguageContext";
 
-type Operation = { tenant: string; from: number; to: number; id: string };
+type Operation = ReplayRecovery;
 type Result = Awaited<ReturnType<typeof api.operations.replay>>;
 
 function newOperationID() {
@@ -31,6 +32,27 @@ export default function ReplayPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const inFlight = useRef(false);
+  const [restored, setRestored] = useState(false);
+  const [storageUnavailable, setStorageUnavailable] = useState(false);
+
+  useEffect(() => {
+    try {
+      setPending(readReplayRecovery(window.sessionStorage.getItem(REPLAY_RECOVERY_KEY)));
+    } catch {
+      setStorageUnavailable(true);
+    }
+    setRestored(true);
+  }, []);
+
+  function remember(operation: Operation | null) {
+    setPending(operation);
+    try {
+      if (operation) window.sessionStorage.setItem(REPLAY_RECOVERY_KEY, JSON.stringify(operation));
+      else window.sessionStorage.removeItem(REPLAY_RECOVERY_KEY);
+    } catch {
+      setStorageUnavailable(true);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -56,7 +78,7 @@ export default function ReplayPage() {
     setLoading(true);
     setError("");
     setResult(null);
-    setPending(operation);
+    remember(operation);
     try {
       const response = await api.operations.replay(
         operation.tenant,
@@ -65,15 +87,17 @@ export default function ReplayPage() {
         operation.id,
       );
       setResult(response);
-      setPending(null);
       if (response.operation_id !== operation.id) {
+        remember({ ...operation, status: "unconfirmed" });
         setError(
           "Server did not confirm the replay operation ID. Do not retry until all replicas are upgraded.",
         );
+      } else {
+        remember(null);
       }
     } catch (e) {
       if (e instanceof ApiError && e.status === 422) {
-        setPending(null);
+        remember(null);
         setError("Replay range exceeds 500 events or 16 MiB. Choose a smaller range.");
       } else {
         setError("Replay result is uncertain. Retry the same operation instead of starting another.");
@@ -96,17 +120,17 @@ export default function ReplayPage() {
     }
     if (pending || inFlight.current) return;
     if (!await confirm({ title: "Replay creates additional events. Confirm this tenant and range?", description: selectedTenant + " · " + new Date(globalFrom).toLocaleString(language) + " – " + new Date(globalTo).toLocaleString(language), confirmLabel: "Replay" })) return;
-    void submit({ tenant: selectedTenant, from: globalFrom, to: globalTo, id: newOperationID() });
+    void submit({ tenant: selectedTenant, from: globalFrom, to: globalTo, id: newOperationID(), status: "uncertain" });
   }
 
   async function abandon() {
     if (!await confirm({ title: "Discard the uncertain operation?", description: "A new replay may create additional events.", confirmLabel: "Discard", danger: true }))
       return;
-    setPending(null);
+    remember(null);
     setError("");
   }
 
-  const retryAllowed = pending && (!globalTenant || globalTenant === pending.tenant);
+  const retryAllowed = pending?.status === "uncertain" && selectedTenant === pending.tenant;
   return (
     <div>
       {confirmation}
@@ -137,11 +161,12 @@ export default function ReplayPage() {
             {t("Global range")}:{" "}
             <span className="font-medium text-fg">{formatTimeRange(hours, language)}</span>.
           </p>
-          <Button onClick={start} loading={loading} disabled={!selectedTenant || Boolean(pending)}>
+          <Button onClick={start} loading={loading} disabled={!restored || !selectedTenant || Boolean(pending)}>
             {t("Replay events")}
           </Button>
         </div>
       </Section>
+      {storageUnavailable && <Notice tone="warning">{t("Replay recovery cannot be saved in this browser session. Keep this page open until the result is confirmed.")}</Notice>}
       {error && <Notice tone="danger">{t(error)}</Notice>}
       {pending && !loading && (
         <Section title={t("Uncertain replay operation")} className="mt-6">
@@ -156,7 +181,11 @@ export default function ReplayPage() {
               {new Date(pending.from).toLocaleString(language)} –{" "}
               {new Date(pending.to).toLocaleString(language)}
             </p>
-            {!retryAllowed && <p>{t("Select the original tenant before retrying.")}</p>}
+            {pending.status === "unconfirmed" ? (
+              <p>{t("Server did not confirm the replay operation ID. Do not retry until all replicas are upgraded.")}</p>
+            ) : selectedTenant !== pending.tenant ? (
+              <p>{t("Select the original tenant before retrying.")}</p>
+            ) : null}
             <div className="flex flex-wrap gap-3">
               <Button disabled={!retryAllowed} onClick={() => void submit(pending)}>
                 {t("Retry same operation")}

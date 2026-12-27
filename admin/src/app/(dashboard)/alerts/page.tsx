@@ -142,6 +142,11 @@ export default function AlertsPage() {
 
   async function saveEdit() {
     if (!editing || !eventName.trim() || !webhookUrl.trim()) return;
+    if (editing.Enabled && !await confirm({
+      title: "Update active alert rule?",
+      description: editing.EventName,
+      confirmLabel: "Save changes",
+    })) return;
     setCreating(true);
     try {
       await api.alerts.update(editing.ID, {
@@ -174,6 +179,12 @@ export default function AlertsPage() {
   }
 
   async function toggle(r: AlertRule) {
+    if (!await confirm({
+      title: r.Enabled ? "Disable alert rule?" : "Enable alert rule?",
+      description: r.EventName,
+      confirmLabel: r.Enabled ? "Disable" : "Enable",
+      danger: r.Enabled,
+    })) return;
     try {
       await api.alerts.setEnabled(r.ID, !r.Enabled);
       push("success", `Rule ${r.Enabled ? "disabled" : "enabled"}`);

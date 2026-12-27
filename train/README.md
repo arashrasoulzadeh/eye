@@ -20,3 +20,14 @@ Every GRU candidate reports sampled held-out transition count, known-target coun
 ### Opt-in target diagnostics
 
 For a regression investigation on privacy-reviewed data, manually dispatch the training workflow with `target_diagnostics` enabled, or add `--target-diagnostics` to the trainer command. Do not enable this on private or sensitive data unless the derived aggregates have been approved for the visibility of the workflow logs. Automatic runs and the CLI default omit these details. The diagnostic reports the candidate's per-normalized-target transition count, contributing input-row count, known-target count, and top-1/top-3 hit counts on the unchanged deterministic holdout sample; the previous schema-2 model is reported on the same sample when the existing release comparison reaches that model. Divide hits by transitions for per-target accuracy. Unknown targets count as misses, even if a different model knows them. Targets supported by fewer than 20 distinct sampled input rows are omitted; many transitions from a single row do not satisfy the threshold. This is a minimum-support rule, not anonymization or a count of distinct people. No sequences, row indices or per-target details are added to the released artifact. The release gates and training procedure are unchanged; use training-only validation and fresh independent test data for model selection rather than tuning to these final-holdout diagnostics.
+
+With `--target-diagnostics`, the trainer also prints aggregate outcome
+diagnostics on the final holdout. For conversion and seven-day return, these
+include the number of labeled rows, positive labels, fallback predictions,
+candidate Brier loss, constant-0.5 Brier loss and, when provided, the previous
+model's Brier loss on the same rows. Churn is the complement of seven-day
+return, so its Brier loss is identical for the same observations. Missing
+labels are excluded. Review sample size and fallback coverage alongside the
+score. These diagnostics do not change model selection or release gates.
+The same privacy review required for target diagnostics applies to these
+aggregates. Evaluate on independent, representative data before deployment.

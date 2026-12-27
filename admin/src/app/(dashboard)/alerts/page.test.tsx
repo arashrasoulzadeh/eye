@@ -61,6 +61,8 @@ describe("AlertsPage", () => {
     renderPage();
     await waitFor(() => expect(screen.getByText("error")).toBeInTheDocument());
     fireEvent.click(screen.getByText("Disable"));
+    expect(api.alerts.setEnabled).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Disable" }));
     await waitFor(() => expect(api.alerts.setEnabled).toHaveBeenCalledWith("r1", false));
   });
 
@@ -95,6 +97,8 @@ describe("AlertsPage", () => {
     fireEvent.click(screen.getByText("Edit"));
     fireEvent.change(screen.getByDisplayValue("10"), { target: { value: "25" } });
     fireEvent.click(screen.getByText("Save rule"));
+    expect(api.alerts.update).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Update active alert rule?" })).getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.alerts.update).toHaveBeenCalledWith("r1", { event_name: "error", dims_key: "", metric: "count", threshold: 25, webhook_url: "https://example.com/hook", destination: "webhook" }));
   });
 });
