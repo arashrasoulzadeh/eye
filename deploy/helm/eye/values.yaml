@@ -27,6 +27,8 @@ server:
   # Do not combine with inline database URLs or the bundled database.
   existingDatabaseSecret: ""
   databaseMigrationMode: startup
+  # Use legacy then dual only during a coordinated session-capability migration.
+  clientSessionMode: strict
   materializedQuotaUsage: false
   ingestDrainMinEvents: 0
   ingestDrainAdaptiveMaxEvents: 0

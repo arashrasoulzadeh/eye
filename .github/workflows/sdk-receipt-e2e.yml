@@ -81,6 +81,7 @@ jobs:
           EYE_SDK_E2E_TENANT="$(tenant sdk-primary "$EYE_SDK_E2E_KEY")"
           EYE_SDK_E2E_FOREIGN_TENANT="$(tenant sdk-foreign "$EYE_SDK_E2E_FOREIGN_KEY")"
           export EYE_SDK_E2E_TENANT EYE_SDK_E2E_FOREIGN_TENANT
+          python tests/sdk-e2e/client-credentials.py
           (cd sdk-go && go test -run '^TestReceiptAgainstActualAPIServer$' -v -count=1 -timeout=90s)
           (cd tests/web && npm test -- receipt-e2e.test.ts)
           for phase in first second; do

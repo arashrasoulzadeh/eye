@@ -148,11 +148,26 @@ func run(ctx context.Context) error {
 		verifyTenantKey = bootstrap.VerifyTenantKey
 	}
 	expSvc := &service.ExperimentService{DB: db}
-	// Phase 14: per-tenant rate tiers. Only the synchronous /ingest path
-	// (IngestService) is tier-limited; the async /ingest/stream path
-	// (StreamIngestPipeline) has its own separate ingestion logic and is
-	// not wired to this limiter yet — an honest, documented scope limit.
+	// Both ingestion pipelines share the per-tenant event admission budget.
 	tenantLimiter := service.NewTenantRateLimiter()
+	// Independent tenant-scoped request budgets for client endpoints. Event
+	// admission keeps its existing separate per-event and durable quotas.
+	allowLegacySessions := cfg.ClientSessionMode == "legacy" || cfg.ClientSessionMode == "dual"
+	if allowLegacySessions {
+		logger.Warn("temporary legacy client session authentication enabled", "mode", cfg.ClientSessionMode)
+	}
+	clientRequestBudget := func() func(string) (bool, error) {
+		limiter := service.NewTenantRateLimiter()
+		return func(id string) (bool, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			var tenant model.Tenant
+			if err := db.WithContext(ctx).Select("tier").First(&tenant, "id = ?", id).Error; err != nil {
+				return false, err
+			}
+			return limiter.Allow(id, tenant.Tier), nil
+		}
+	}
 	quotaLimiter := &service.TenantQuotaLimiter{DB: db}
 	// Phase 14: real-time per-tenant event counters, streamed live over
 	// gRPC (LiveCounters below). liveCounters is bumped synchronously by
@@ -193,7 +208,7 @@ func run(ctx context.Context) error {
 	if cfg.DBDriver != "postgres" && cfg.DBDriver != "postgresql" && cfg.DBDriver != "timescale" {
 		setTenantContext = nil
 	}
-	sessionsHandler := &handler.SessionsHandler{DB: db, SetTenantContext: setTenantContext, GeoIP: geoIP, Intelligence: intelligenceSvc, DisableIP: cfg.SessionDisableIP, DisableUserAgent: cfg.SessionDisableUserAgent, DisableDeviceInfo: cfg.SessionDisableDeviceInfo, PIIFields: piiFields, DetectPII: cfg.PIIDetection}
+	sessionsHandler := &handler.SessionsHandler{DB: db, AllowClient: clientRequestBudget(), IssueLegacyClientID: cfg.ClientSessionMode == "legacy", SetTenantContext: setTenantContext, GeoIP: geoIP, Intelligence: intelligenceSvc, DisableIP: cfg.SessionDisableIP, DisableUserAgent: cfg.SessionDisableUserAgent, DisableDeviceInfo: cfg.SessionDisableDeviceInfo, PIIFields: piiFields, DetectPII: cfg.PIIDetection}
 	adminSessions := adminAuth(sessionsHandler)
 	createSession := handler.TenantOrAdminAuth(cfg.AdminKey, verifyTenantKey, handler.Audit(db, sessionsHandler))
 	mux.HandleFunc("/sessions", func(w http.ResponseWriter, r *http.Request) {
@@ -279,22 +294,22 @@ func run(ctx context.Context) error {
 	}
 	ingestAuth := func(next http.Handler) http.Handler {
 		if bootstrap != nil {
-			return handler.TenantIngestAuthWithBatch(cfg.AdminKey, bootstrap.Authenticate, next)
+			return handler.ClientSessionIngestAuthWithLegacy(cfg.AdminKey, allowLegacySessions, handler.TenantIngestAuthWithBatch(cfg.AdminKey, bootstrap.Authenticate, next))
 		}
-		return handler.TenantIngestAuth(cfg.AdminKey, verifyTenantKey, lookupSessionTenant, next)
+		return handler.ClientSessionIngestAuthWithLegacy(cfg.AdminKey, allowLegacySessions, handler.TenantIngestAuth(cfg.AdminKey, verifyTenantKey, lookupSessionTenant, next))
 	}
 	mux.Handle("/ingest", ingestAuth(ih))
 	// Receipts expose identity membership only. Use a separate bounded
 	// limiter and the same credential/session bootstrap as ingestion, but
 	// never allow the admin-key bypass to create an unscoped lookup.
-	receiptLookup := &handler.IngestReceiptLookupHandler{DB: ingestDB, SetTenantContext: svc.SetTenantContext, Limiter: &service.LiveRateLimiter{Provider: settingsSvc}}
+	receiptLookup := &handler.IngestReceiptLookupHandler{DB: ingestDB, AllowClient: clientRequestBudget(), SetTenantContext: svc.SetTenantContext, Limiter: &service.LiveRateLimiter{Provider: settingsSvc}}
 	var receiptAuth http.Handler
 	if bootstrap != nil {
 		receiptAuth = handler.TenantIngestAuthWithBatch("", bootstrap.Authenticate, receiptLookup)
 	} else {
 		receiptAuth = handler.TenantIngestAuth("", verifyTenantKey, lookupSessionTenant, receiptLookup)
 	}
-	mux.Handle("/ingest/receipts", http.MaxBytesHandler(receiptAuth, handler.MaxReceiptLookupBytes))
+	mux.Handle("/ingest/receipts", http.MaxBytesHandler(handler.ClientSessionIngestAuthWithLegacy("", allowLegacySessions, receiptAuth), handler.MaxReceiptLookupBytes))
 
 	streamPipeline := &service.StreamIngestPipeline{Repo: repo, Queue: ingestQueue, TierLimiter: tenantLimiter, QuotaLimiter: quotaLimiter, PIIFields: piiFields, DetectPII: cfg.PIIDetection, SchemaMode: cfg.SchemaMode}
 	if ingestDB != db {
@@ -337,7 +352,7 @@ func run(ctx context.Context) error {
 	questionsHandler := adminAuth(&handler.QuestionsHandler{Svc: questionSvc})
 	mux.Handle("/questions", questionsHandler)
 	mux.Handle("/questions/", questionsHandler)
-	boards := rankings.Service{DB: db, Verify: verifyTenantKey, Scope: setTenantContext}
+	boards := rankings.Service{DB: db, Verify: verifyTenantKey, Scope: setTenantContext, AllowClient: clientRequestBudget(), AllowLegacySessionID: allowLegacySessions}
 	boardsReady := cfg.DBMigrationMode != "external" || db.Migrator().HasTable(&rankings.Board{})
 	var publicBoards, manageBoards http.Handler
 	if boardsReady {

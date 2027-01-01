@@ -1,6 +1,8 @@
 package main
 
 import (
+ "context"
+ "google.golang.org/grpc/metadata"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -67,4 +69,14 @@ func TestProxySessionRejectsMissingID(t *testing.T){
 	s:=newServer()
 	s.apiURL=upstream.URL
 	if _,err:=s.CreateSession(ctxWithKey("synthetic-fixture"),&eyev1.CreateSessionRequest{TenantId:"fixture"});status.Code(err)!=codes.Internal{t.Fatal("missing session ID accepted")}
+}
+
+func TestProxyRejectsRepeatedTenantCredentials(t *testing.T) {
+ called:=false
+ upstream:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){called=true;w.Write([]byte(`{"ID":"unexpected"}`))}))
+ defer upstream.Close()
+ s:=newServer();s.apiURL=upstream.URL
+ ctx:=metadata.NewIncomingContext(context.Background(),metadata.Pairs("x-api-key","key","x-api-key","other"))
+ if _,err:=s.CreateSession(ctx,&eyev1.CreateSessionRequest{TenantId:"fixture"});status.Code(err)!=codes.Unauthenticated||called{t.Fatal("duplicate credential was forwarded")}
+ if _,err:=s.Ingest(ctx,&eyev1.IngestRequest{Events:[]*eyev1.Event{{EventId:"event"}}});status.Code(err)!=codes.Unauthenticated||called{t.Fatal("duplicate ingest credential was forwarded")}
 }

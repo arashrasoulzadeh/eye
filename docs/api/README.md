@@ -48,7 +48,8 @@ x-api-key: <tenant_api_key>
 **Response:**
 ```json
 {
-  "ID": "a1b2c3d4e5f6...",
+  "ID": "es1_...",
+  "SessionID": "a1b2c3d4e5f6...",
   "TenantID": "my-tenant",
   "StartedAt": "2024-01-15T10:30:00Z",
   "LastSeen": "2024-01-15T10:30:00Z",
@@ -91,7 +92,7 @@ x-api-key: <tenant_api_key>
 {
   "events": [
     {
-      "session_id": "a1b2c3d4e5f6...",
+      "session_id": "es1_...",
       "event_id": "evt-001",
       "event_name": "button_click",
       "client_ts": 1705315800000,
@@ -389,13 +390,17 @@ For the `LiveCounters` RPC, send `eye-live-counter-mode: committed` in addition 
 
 Invitation acceptance is single-use and atomic across replicas. Changing the email, role or status of an invited administrator invalidates the previous token. An update that leaves the account invited issues a replacement when its identity or authorization changes, or the existing invitation has expired or is missing; the response includes `invitation_token` only when a new token is issued. Changing status away from invited clears the token. Treat invitation responses as sensitive and deliver replacements securely. Invitations do not bypass the configured identity provider or authorize tenant-scoped access.
 
+## Client credentials
+
+Tenant keys can be exposed in SDKs but are not admin credentials. Tenant-authenticated session creation returns an opaque capability in `ID` and a non-secret `SessionID` for administrative correlation. Use `ID` for event, receipt and player requests. For existing deployments, read the [client credential contract and staged rollout](core.md#publishable-client-credentials-and-rollout) before enabling strict mode.
+
 ## Event leaderboards
 
-Select a tenant in the admin sidebar and open Leaderboards. Choose a fixed value or a numeric dimension from the last 250 samples per event. All matching rules apply. Preview before activating. Weeks start Monday in the selected timezone. Time windows use server ingestion time, with an exclusive end. Ties use ascending opaque player ID. A public board still requires the tenant API key.
+Select a tenant in the admin sidebar and open Leaderboards. Choose a fixed value or a numeric dimension from the last 250 samples per event. All matching rules apply. Preview before activating. Weeks start Monday in the selected timezone. Time windows use server ingestion time, with an exclusive end. Ties use ascending opaque player ID. A public board still requires the tenant API key. Non-public boards additionally require a player linked to a verified identity; anonymous players can access only public boards.
 
 All routes require a single `tenant_id` query parameter. Use the existing admin credentials for management and `x-api-key` for player routes. Never ship admin credentials to clients. Send the player key in `Authorization: Bearer PLAYER_KEY`, never in dimensions or URLs.
 
-1. Call `POST /players/resolve` with `{"session_id":"s"}` before tracking. Persist the returned player_key and send it again when resolving a new session. A session binds to one player. Events before binding are excluded. Use a fresh session after changing accounts. A lost guest key cannot be recovered from a session ID.
+1. Call `POST /players/resolve` with the opaque `ID` returned by session creation, e.g. `{"session_id":"es1_..."}` before tracking. Persist the returned player_key and send it again when resolving a new session. A session binds to one player. Events before binding are excluded. Use a fresh session after changing accounts. A lost guest key cannot be recovered from a session ID.
 2. For Bazaar or another provider, the tenant backend must verify the login independently. It sends `{"Provider":"bazaar","Subject":"verified-id"}` to `POST /admin/leaderboards/ticket`. Exchange the single-use, two-minute identity_token alongside session_id at resolve or at `POST /players/link` with the guest bearer key. Save the returned key even after merging. Use GET or DELETE on `/players/me` to inspect the player or revoke this key.
 3. Track normally. For prize boards enable Trusted and have the admin backend independently validate the saved event before POSTing `{"EventID":"evt"}` to `/admin/leaderboards/attest`. A client-supplied source cannot attest an event.
 4. GET `/leaderboards/game/standings?tenant_id=t&limit=10` returns top and me even outside the first page. Unranked players have null rank. Use a board ID or slug. Other suffixes are around-me, periods and history. Pass period from periods to read a snapshot. Rank change compares the last distinct position. The worker starts a refresh cycle every 15 seconds. Flush acknowledges ingestion, not ranking completion.

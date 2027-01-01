@@ -9,6 +9,9 @@
 {{- end -}}
 
 {{- define "eye.validateDatabase" -}}
+{{- if not (has .Values.server.clientSessionMode (list "legacy" "dual" "strict")) -}}
+{{- fail "server.clientSessionMode must be legacy, dual or strict" -}}
+{{- end -}}
 {{- if not (has .Values.server.databaseMigrationMode (list "startup" "external")) -}}
 {{- fail "server.databaseMigrationMode must be startup or external; run migration-only separately" -}}
 {{- end -}}
