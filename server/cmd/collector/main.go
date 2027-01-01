@@ -91,11 +91,10 @@ func (s *server) proxy(ctx context.Context, path string, body any) ([]byte, int,
 	if err != nil {
 		return nil, 0, err
 	}
-	if md, ok := metadata.FromIncomingContext(ctx); ok {
-		if keys := md.Get("x-api-key"); len(keys) > 0 {
-			req.Header.Set("x-api-key", keys[0])
-		}
-	}
+	md, _ := metadata.FromIncomingContext(ctx)
+	keys := md.Get("x-api-key")
+	if len(keys) != 1 || keys[0] == "" { return nil, http.StatusUnauthorized, nil }
+	req.Header.Set("x-api-key", keys[0])
 	req.Header.Set("content-type", "application/json")
 	resp, err := proxyClient.Do(req)
 	if err != nil {
@@ -117,7 +116,7 @@ func (s *server) authenticate(ctx context.Context) (string, error) {
 		return "", status.Error(codes.Unauthenticated, "missing metadata")
 	}
 	keys := md.Get("x-api-key")
-	if len(keys) == 0 || keys[0] == "" {
+	if len(keys) != 1 || keys[0] == "" {
 		return "", status.Error(codes.Unauthenticated, "missing api key")
 	}
 	h := sha256.Sum256([]byte(keys[0]))

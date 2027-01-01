@@ -1,6 +1,7 @@
 package main
 
 import (
+ "github.com/arashrasoulzadeh/eye/internal/sessionauth"
 	"bufio"
 	"bytes"
 	"context"
@@ -338,7 +339,8 @@ backend query_nodes
 	if session.ID == "" {
 		t.Fatal("session creation failed")
 	}
-	now := time.Now().UnixMilli()
+	canonicalSessionID,ok:=sessionauth.Canonical(session.ID);if !ok{t.Fatal("expected session capability")}
+ now := time.Now().UnixMilli()
 	event := func(i int) map[string]any {
 		return map[string]any{"event_id": fmt.Sprintf("%s-%d", suffix, i), "session_id": session.ID, "event_name": "replica_failover", "client_ts": now+int64(i), "dims": map[string]any{}, "payload": map[string]any{}}
 	}
@@ -364,7 +366,7 @@ backend query_nodes
 			c = metadata.AppendToOutgoingContext(c, service.QueryResumeTimestampKey, strconv.FormatInt(after.GetClientTs(), 10), service.QueryResumeEventIDKey, after.GetEventId())
 		}
 		stream, err := eyev1.NewCollectorClient(conn).QueryStream(c, &eyev1.QueryStreamRequest{
-			TenantId: tenant.ID, SessionId: session.ID, EventName: "replica_failover", PageSize: 1,
+			TenantId: tenant.ID, SessionId: canonicalSessionID, EventName: "replica_failover", PageSize: 1,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -395,7 +397,7 @@ backend query_nodes
 				t.Fatalf("expected one event per page, got %d", len(page.GetEvents()))
 			}
 			for _, e := range page.GetEvents() {
-				if !expected[e.GetEventId()] || e.GetSessionId() != session.ID || e.GetEventName() != "replica_failover" {
+				if !expected[e.GetEventId()] || e.GetSessionId() != canonicalSessionID || e.GetEventName() != "replica_failover" {
 					t.Fatalf("unexpected or duplicate streamed event: %s", e.GetEventId())
 				}
 				delete(expected, e.GetEventId())
@@ -438,7 +440,7 @@ backend query_nodes
 	}
 	liveClient := &http.Client{Timeout: 12*time.Second}
 	defer liveClient.CloseIdleConnections()
-	liveScope := "tenant_id="+url.QueryEscape(tenant.ID)+"&session_id="+url.QueryEscape(session.ID)
+	liveScope := "tenant_id="+url.QueryEscape(tenant.ID)+"&session_id="+url.QueryEscape(canonicalSessionID)
 	livePath := "/live-events?mode=durable&"+liveScope
 	openLive := func(r replica,path,mode,cursor string)(*http.Response,*bufio.Scanner) {
 		t.Helper()
@@ -485,7 +487,7 @@ backend query_nodes
 		res,scanner:=openLive(r,livePath,"durable-events-v1",cursor)
 		defer res.Body.Close()
 		var persisted []model.Event
-		if err:=db.Where("tenant_id = ? AND session_id = ? AND event_id IN ?",tenant.ID,session.ID,func() []string {
+		if err:=db.Where("tenant_id = ? AND session_id = ? AND event_id IN ?",tenant.ID,canonicalSessionID,func() []string {
 			ids:=make([]string,0,len(wanted))
 			for _,i:=range wanted { ids=append(ids,fmt.Sprintf("%s-%d",suffix,i)) }
 			return ids
@@ -496,7 +498,7 @@ backend query_nodes
 			frame:=nextLive(scanner)
 			if frame.kind!="" || frame.id=="" || len(frame.events)==0 || frame.id==cursor { t.Fatalf("invalid replay page: %+v",frame) }
 			for _,row:=range frame.events {
-				if read>=len(persisted) || row.TenantID!=tenant.ID || row.SessionID!=session.ID || row.EventID!=persisted[read].EventID || persisted[read].LiveSequence<=0 ||
+				if read>=len(persisted) || row.TenantID!=tenant.ID || row.SessionID!=canonicalSessionID || row.EventID!=persisted[read].EventID || persisted[read].LiveSequence<=0 ||
 					(read>0 && persisted[read].LiveSequence!=persisted[read-1].LiveSequence+1) {
 					t.Fatalf("unexpected replay event %s at position %d",row.EventID,read)
 				}
@@ -619,7 +621,7 @@ backend query_nodes
 		t.Fatalf("pending: %d %v", queued, err)
 	}
 	var persisted model.Session
-	if err := db.First(&persisted, "id = ?", session.ID).Error; err != nil || persisted.EventCount != 4 {
+	if err := db.First(&persisted, "id = ?", canonicalSessionID).Error; err != nil || persisted.EventCount != 4 {
 		t.Fatalf("session count: %d %v", persisted.EventCount, err)
 	}
 	for _, table := range []any{&model.AggregateCount{}, &model.EventBucket{}} {
@@ -712,7 +714,7 @@ backend query_nodes
 		lookupReceipts(secondary, []int{0,1,2,3,4}, []int{0,1,2,3,4})
 		send(secondary, "/ingest", 4, 0)
 		if count(&model.Event{}) != 5 || count(&model.IngestReceipt{}) != 5 { t.Fatal("duplicate or missing data after proxy loss") }
-		if err := db.First(&persisted,"id = ?",session.ID).Error; err != nil || persisted.EventCount != 5 { t.Fatalf("session count: %d %v", persisted.EventCount,err) }
+		if err := db.First(&persisted,"id = ?",canonicalSessionID).Error; err != nil || persisted.EventCount != 5 { t.Fatalf("session count: %d %v", persisted.EventCount,err) }
 		for _, table := range []any{&model.AggregateCount{},&model.EventBucket{}} {
 			q := db.Model(table).Where("tenant_id = ?",tenant.ID)
 			want := int64(3)
@@ -725,7 +727,7 @@ backend query_nodes
 		// Commit actual compliance erasure on one replica and verify
 		// the disconnected checkpoint and both snapshot types on another.
 		var erased struct { EventsDeleted int64 `json:"events_deleted"` }
-		request(b,"DELETE","/compliance/erase","x-admin-key",admin,map[string]string{"session_id":session.ID},&erased)
+		request(b,"DELETE","/compliance/erase","x-admin-key",admin,map[string]string{"session_id":canonicalSessionID},&erased)
 		if erased.EventsDeleted!=5 { t.Fatalf("erased events=%d want=5",erased.EventsDeleted) }
 		erasedStream,erasedScanner:=openLive(replacement,livePath,"durable-events-v1",liveCheckpoint)
 		if frame:=nextLive(erasedScanner);frame.kind!="reset-required" || frame.reason!="session_unavailable" || len(frame.events)!=0 { t.Fatalf("erased resume: %+v",frame) }
@@ -1107,7 +1109,7 @@ backend query_nodes
 	if err := db.Model(&model.PendingStreamEvent{}).Where("event_id LIKE ?", suffix+"-%").Count(&queued).Error; err != nil || queued != 0 {
 		t.Fatalf("load pending: %d %v", queued, err)
 	}
-	if err := db.First(&persisted, "id = ?", session.ID).Error; err != nil || int64(persisted.EventCount) != int64(finalEvents) {
+	if err := db.First(&persisted, "id = ?", canonicalSessionID).Error; err != nil || int64(persisted.EventCount) != int64(finalEvents) {
 		t.Fatalf("load session count: %d %v", persisted.EventCount, err)
 	}
 	// Count alone is insufficient: compare the full expected identity set.

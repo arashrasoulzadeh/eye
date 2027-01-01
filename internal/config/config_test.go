@@ -361,3 +361,14 @@ func TestIngestSamplingThresholdConfiguration(t *testing.T) {
 		})
 	}
 }
+
+func TestClientSessionModeConfiguration(t *testing.T) {
+ for _,mode:=range []string{"strict","legacy","dual","invalid"} {
+  t.Run(mode,func(t *testing.T){
+   t.Setenv("CLIENT_SESSION_MODE",mode)
+   cfg,err:=Load()
+   if mode=="invalid" {if err==nil{t.Fatal("unsafe configuration accepted")};return}
+   if err!=nil || cfg.ClientSessionMode!=mode{t.Fatalf("mode %q not loaded: %v",mode,err)}
+  })
+ }
+}

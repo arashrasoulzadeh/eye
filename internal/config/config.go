@@ -21,6 +21,7 @@ type Config struct {
 	IngestDatabaseURL string `mapstructure:"ingest_database_url"`
 	RequireScopedIngest bool `mapstructure:"require_scoped_ingest"`
 	DBMigrationMode string `mapstructure:"db_migration_mode"`
+	ClientSessionMode string `mapstructure:"client_session_mode"`
 	MaterializedQuotaUsage bool `mapstructure:"materialized_quota_usage"`
 	CORSOrigins         string `mapstructure:"cors_origins"`
 	APIKeyTTLHours      int    `mapstructure:"api_key_ttl_hours"`
@@ -83,6 +84,7 @@ func Load() (*Config, error) {
 		"ingest_database_url",
 		"require_scoped_ingest",
 		"db_migration_mode",
+		"client_session_mode",
 		"materialized_quota_usage",
 		"cors_origins",
 		"api_key_ttl_hours",
@@ -124,6 +126,7 @@ func Load() (*Config, error) {
 	viper.SetDefault("db_path", "eye.db")
 	viper.SetDefault("db_driver", "sqlite")
 	viper.SetDefault("db_migration_mode", "startup")
+	viper.SetDefault("client_session_mode", "strict")
 	viper.SetDefault("require_scoped_ingest", false)
 	viper.SetDefault("materialized_quota_usage", false)
 	viper.SetDefault("api_key_salt", "dev-insecure-salt")
@@ -153,6 +156,12 @@ func Load() (*Config, error) {
 	case "off", "warn", "reject", "reject_versioned":
 	default:
 		return nil, fmt.Errorf("schema_mode must be off, warn, reject or reject_versioned")
+	}
+	c.ClientSessionMode = strings.ToLower(strings.TrimSpace(c.ClientSessionMode))
+	switch c.ClientSessionMode {
+	case "legacy", "dual", "strict":
+	default:
+		return nil, fmt.Errorf("client_session_mode must be legacy, dual or strict")
 	}
 	c.DBMigrationMode = strings.ToLower(strings.TrimSpace(c.DBMigrationMode))
 	switch c.DBMigrationMode {

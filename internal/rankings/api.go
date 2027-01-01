@@ -14,6 +14,7 @@ import (
  "time"
 
  "github.com/arashrasoulzadeh/eye/internal/model"
+ "github.com/arashrasoulzadeh/eye/internal/sessionauth"
  "gorm.io/gorm"
 )
 
@@ -29,7 +30,12 @@ func (s Service) Handler(admin bool)http.Handler{
   w.Header().Set("Cache-Control","private, no-store")
   r.Body=http.MaxBytesReader(w,r.Body,65536)
   t:=r.URL.Query().Get("tenant_id")
-  if t=="" || len(r.URL.Query()["tenant_id"])!=1 || !admin && !s.Verify(t,r.Header.Get("x-api-key")) {http.Error(w,"unauthorized",401);return}
+  if t=="" || len(r.URL.Query()["tenant_id"])!=1 || !admin && (len(r.Header.Values("x-api-key"))!=1 || len(r.Header.Values("Authorization"))>1 || !s.Verify(t,r.Header.Get("x-api-key"))) {http.Error(w,"unauthorized",401);return}
+  if !admin && s.AllowClient!=nil {
+   allowed,err:=s.AllowClient(t)
+   if err!=nil {http.Error(w,"leaderboard unavailable",503);return}
+   if !allowed {w.Header().Set("Retry-After","1");http.Error(w,"rate limit exceeded",429);return}
+  }
   var data any
   err:=s.transaction(r.Context(),t,func(tx *gorm.DB)error{
    var err error
@@ -38,7 +44,7 @@ func (s Service) Handler(admin bool)http.Handler{
     if err:=tx.Model(&model.Tenant{}).Where("id=?",t).Count(&count).Error;err!=nil{return err}
     if count!=1{return missing}
     data,err=manage(tx,t,r)
-   } else {data,err=public(tx,t,r)}
+   } else {data,err=public(tx,t,r,s.AllowLegacySessionID)}
    return err
   })
   if err!=nil {
@@ -165,11 +171,14 @@ func view(s Snapshot,id string,limit int,around bool)result{
  }
  return result{"top":s.Rows[start:end],"me":me,"total_players":len(s.Rows),"period":s.PeriodKey,"updated":s.Updated}
 }
-func public(tx *gorm.DB,t string,r *http.Request)(any,error){
+func public(tx *gorm.DB,t string,r *http.Request,allowLegacy bool)(any,error){
  key:=bearer(r)
  if r.Method=="POST" && (r.URL.Path=="/players/resolve" || r.URL.Path=="/players/link"){
   var in resolution
   if decode(r,&in)!=nil{return nil,invalid}
+  id,ok:=sessionauth.ClientID(in.Session,allowLegacy)
+  if !ok {return nil,denied}
+  in.Session=id
   return resolve(tx,t,key,in,r.URL.Path=="/players/link")
  }
  var p Player
@@ -185,7 +194,7 @@ func public(tx *gorm.DB,t string,r *http.Request)(any,error){
  }
  if r.Method!="GET" {return nil,invalid}
  q:=tx.Model(&Board{}).Where("tenant_id=? AND active=?",t,true)
- if p.ID=="" {q=q.Where("public=?",true)}
+ if p.ID=="" || p.External==nil {q=q.Where("public=?",true)}
  if r.URL.Path=="/leaderboards" {
   boards:=[]struct{ID,Slug,Name,Period string}{}
   err:=q.Select("id,slug,name,period").Find(&boards).Error

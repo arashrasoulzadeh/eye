@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import { EyeClient } from "../../web-sdk/src/index";
 
@@ -59,7 +60,7 @@ it.skipIf(!endpoint)("reconciles real partial admission and post-commit disconne
       expect(await isolation.json()).toEqual({admitted_event_ids:[]});
     }
 
-    const query = base+"/query?"+new URLSearchParams({tenant_id:tenant,session_id:session,limit:"100"});
+    const query = base+"/query?"+new URLSearchParams({tenant_id:tenant,session_id:session.startsWith("es1_")?createHash("sha256").update(session).digest("hex"):session,limit:"100"});
     const expected = new Set(ids.map(e=>e.event_id));
     let materialized = false;
     const deadline = Date.now()+30000;

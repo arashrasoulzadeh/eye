@@ -17,10 +17,13 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/arashrasoulzadeh/eye/internal/model"
+	"github.com/arashrasoulzadeh/eye/internal/sessionauth"
 	"github.com/arashrasoulzadeh/eye/internal/service"
 )
 
 type SessionsHandler struct {
+	AllowClient func(string) (bool, error)
+	IssueLegacyClientID bool
 	Intelligence     *service.UserIntelligenceService
 	DB               *gorm.DB
 	SetTenantContext func(*gorm.DB, string) error
@@ -87,10 +90,38 @@ func (h *SessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		idBytes := make([]byte, 16)
 		_, _ = rand.Read(idBytes)
+		id := hex.EncodeToString(idBytes)
+		capability := ""
+		if tenant, _ := r.Context().Value(authenticatedSessionTenantKey{}).(string); tenant != "" {
+			if tenant != b.TenantID {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			if h.AllowClient != nil {
+				allowed, err := h.AllowClient(tenant)
+				if err != nil {
+					http.Error(w, "session creation unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				if !allowed {
+					w.Header().Set("Retry-After", "1")
+					http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+					return
+				}
+			}
+			var err error
+			if !h.IssueLegacyClientID {
+				capability, id, err = sessionauth.Issue()
+			}
+			if err != nil {
+				http.Error(w, "session creation failed", http.StatusInternalServerError)
+				return
+			}
+		}
 		now := time.Now()
 		deviceJSON, _ := json.Marshal(service.ApplyPIIPolicy(b.Device,h.PIIFields,h.DetectPII))
 		s := &model.Session{
-			ID:         hex.EncodeToString(idBytes),
+			ID:         id,
 			TenantID:   b.TenantID,
 			UserID:     service.UserIDWithPIIPolicy(b.UserID, h.PIIFields),
 			StartedAt:  now,
@@ -120,7 +151,17 @@ func (h *SessionsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "session creation failed", http.StatusInternalServerError)
 			return
 		}
-		json.NewEncoder(w).Encode(s)
+		if capability != "" {
+			// SDKs already treat ID as an opaque value. Never persist or log it.
+			response := *s
+			response.ID = capability
+			json.NewEncoder(w).Encode(struct {
+				model.Session
+				SessionID string
+			}{response, s.ID})
+		} else {
+			json.NewEncoder(w).Encode(s)
+		}
 	case http.MethodGet:
 		readDB := h.DB.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}).WithContext(r.Context())
 		if sessionID := r.URL.Query().Get("session_id"); sessionID != "" {

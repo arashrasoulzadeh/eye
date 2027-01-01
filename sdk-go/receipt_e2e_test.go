@@ -1,6 +1,9 @@
 package eyesdk
 
 import (
+ "crypto/sha256"
+ "encoding/hex"
+ "strings"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -116,7 +119,9 @@ func TestReceiptAgainstActualAPIServer(t *testing.T) {
 
 	expected := map[string]bool{}
 	for _,e := range original { expected[e.EventID]=true }
-	q := url.Values{"tenant_id":{tenant},"session_id":{sid},"limit":{"100"}}
+	canonical:=sid
+ if strings.HasPrefix(sid,"es1_"){sum:=sha256.Sum256([]byte(sid));canonical=hex.EncodeToString(sum[:])}
+ q := url.Values{"tenant_id":{tenant},"session_id":{canonical},"limit":{"100"}}
 	for {
 		req,err := http.NewRequestWithContext(ctx,http.MethodGet,endpoint+"/query?"+q.Encode(),nil)
 		if err != nil { t.Fatal(err) }

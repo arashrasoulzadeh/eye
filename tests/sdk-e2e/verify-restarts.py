@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,9 @@ tenant = os.environ["EYE_SDK_E2E_TENANT"]
 foreign_key = os.environ["EYE_SDK_E2E_FOREIGN_KEY"]
 foreign_tenant = os.environ["EYE_SDK_E2E_FOREIGN_TENANT"]
 admin = os.environ["EYE_SDK_E2E_ADMIN"]
+
+def canonical(value):
+    return hashlib.sha256(value.encode()).hexdigest() if value.startswith("es1_") else value
 
 def post(route, token, body):
     req = request.Request(base + route, data=json.dumps(body).encode(),
@@ -42,7 +46,7 @@ for path in map(Path, sys.argv[1:]):
         assert status == 200 and response == {"admitted_event_ids":[]}
     deadline = time.monotonic() + 30
     while True:
-        query = urlencode({"tenant_id":tenant,"session_id":session,"limit":100})
+        query = urlencode({"tenant_id":tenant,"session_id":canonical(session),"limit":100})
         req = request.Request(base + "/query?" + query,headers={"x-admin-key":admin})
         with request.urlopen(req,timeout=10) as response:
             rows = json.loads(response.read()) or []
@@ -57,7 +61,7 @@ for path in map(Path, sys.argv[1:]):
     by_id = {row["EventID"]: row for row in rows if row["EventID"] in expected}
     for event in original:
         row = by_id[event["event_id"]]
-        assert row["TenantID"] == tenant and row["SessionID"] == event["session_id"]
+        assert row["TenantID"] == tenant and row["SessionID"] == canonical(event["session_id"])
         assert row["EventName"] == event["event_name"] and row["ClientTS"] == event["client_ts"]
         assert json.loads(row["Payload"]) == event.get("payload"), (path, "payload changed")
         assert json.loads(row["Dims"]) == event.get("dims"), (path, "dimensions changed")
@@ -85,7 +89,7 @@ if os.environ.get("EYE_TEST_SDK_RECEIPT_EXPIRY") == "1":
             ).fetchone()[0] == 0, "events must be fully materialized before expiry"
             assert db.execute(
                 f"UPDATE ingest_receipts SET accepted_at = ? WHERE tenant_id = ? AND session_id = ? AND event_id IN ({placeholders})",
-                ("2000-01-01 00:00:00+00:00", tenant, session, *expected)
+                ("2000-01-01 00:00:00+00:00", tenant, canonical(session), *expected)
             ).rowcount == len(expected), "fixture receipt aging failed"
     # The retention worker runs every ten seconds. Observe the actual HTTP
     # response rather than sleeping for a guessed cleanup duration.
@@ -106,7 +110,7 @@ if os.environ.get("EYE_TEST_SDK_RECEIPT_EXPIRY") == "1":
             placeholders = ",".join("?" for _ in expected)
             assert db.execute(
                 f"SELECT count(*) FROM events WHERE tenant_id = ? AND session_id = ? AND event_id IN ({placeholders})",
-                (tenant, session, *expected)
+                (tenant, canonical(session), *expected)
             ).fetchone()[0] == len(expected), "duplicate or missing retained event after receipt expiry"
             assert db.execute(
                 f"SELECT count(*) FROM pending_stream_events WHERE event_id IN ({placeholders})", expected
@@ -129,7 +133,7 @@ if os.environ.get("EYE_TEST_SDK_RECEIPT_EXPIRY") == "1":
                 return error.code, None
 
     def wait_materialized(owner, sid, expected_ids):
-        query = urlencode({"tenant_id":owner,"session_id":sid,"limit":100,"fresh":"true"})
+        query = urlencode({"tenant_id":owner,"session_id":canonical(sid),"limit":100,"fresh":"true"})
         until = time.monotonic() + 30
         while True:
             status, rows = admin_call("/query?" + query)
@@ -160,26 +164,26 @@ if os.environ.get("EYE_TEST_SDK_RECEIPT_EXPIRY") == "1":
         all_ids = expected + [extra["event_id"]]
         wait_materialized(tenant,session,all_ids)
         # Use a distinct cache key from the initial restart verification.
-        cached_query = "/query?" + urlencode({"tenant_id":tenant,"session_id":session,"limit":100,"sort":"desc"})
+        cached_query = "/query?" + urlencode({"tenant_id":tenant,"session_id":canonical(session),"limit":100,"sort":"desc"})
         status, rows = admin_call(cached_query)
         assert status == 200 and {row["EventID"] for row in rows or []} == set(all_ids)
         # Tenant write keys must not grant administrative erasure authority.
-        status, _ = admin_call("/compliance/erase","DELETE",{"session_id":session},{"x-api-key":key})
+        status, _ = admin_call("/compliance/erase","DELETE",{"session_id":canonical(session)},{"x-api-key":key})
         assert status in (401,403), "tenant credential authorized erasure"
-        status, result = admin_call("/compliance/erase","DELETE",{"session_id":session})
-        assert status == 200 and result == {"session_id":session,"events_deleted":len(all_ids)}, (path,status,result)
-        status, rows = admin_call("/query?" + urlencode({"tenant_id":tenant,"session_id":session,"fresh":"true"}))
+        status, result = admin_call("/compliance/erase","DELETE",{"session_id":canonical(session)})
+        assert status == 200 and result == {"session_id":canonical(session),"events_deleted":len(all_ids)}, (path,status,result)
+        status, rows = admin_call("/query?" + urlencode({"tenant_id":tenant,"session_id":canonical(session),"fresh":"true"}))
         assert status == 200 and not rows, "erased history remains visible"
         status, rows = admin_call(cached_query)
         assert status == 200 and not rows, "normal query returned erased cached history"
-        assert admin_call("/sessions?" + urlencode({"tenant_id":tenant,"session_id":session}))[0] == 404
+        assert admin_call("/sessions?" + urlencode({"tenant_id":tenant,"session_id":canonical(session)}))[0] == 404
         # Both lookup and ingestion require an existing owned session.
         assert post("/ingest/receipts",key,{"events":ids+[extra_identity]})[0] == 401
         assert post("/ingest",key,{"events":original+[extra]})[0] == 401
         with sqlite3.connect(db_path, timeout=10) as db:
-            assert db.execute("SELECT count(*) FROM sessions WHERE id = ?",(session,)).fetchone()[0] == 0
-            assert db.execute("SELECT count(*) FROM events WHERE session_id = ?",(session,)).fetchone()[0] == 0
-            assert db.execute("SELECT count(*) FROM ingest_receipts WHERE session_id = ?",(session,)).fetchone()[0] == 0
+            assert db.execute("SELECT count(*) FROM sessions WHERE id = ?",(canonical(session),)).fetchone()[0] == 0
+            assert db.execute("SELECT count(*) FROM events WHERE session_id = ?",(canonical(session),)).fetchone()[0] == 0
+            assert db.execute("SELECT count(*) FROM ingest_receipts WHERE session_id = ?",(canonical(session),)).fetchone()[0] == 0
             placeholders = ",".join("?" for _ in all_ids)
             assert db.execute(f"SELECT count(*) FROM pending_stream_events WHERE event_id IN ({placeholders})",all_ids).fetchone()[0] == 0
         assert post("/ingest/receipts",foreign_key,{"events":[foreign_identity]}) == (200,{"admitted_event_ids":[foreign_event["event_id"]]})

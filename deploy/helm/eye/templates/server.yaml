@@ -63,6 +63,8 @@ spec:
               valueFrom: { secretKeyRef: { name: {{ include "eye.databaseSecret" . | quote }}, key: INGEST_DATABASE_URL, optional: {{ le (int .Values.server.replicas) 1 }} } }
             - name: DB_DRIVER
               value: {{ include "eye.databaseDriver" . | quote }}
+            - name: CLIENT_SESSION_MODE
+              value: {{ .Values.server.clientSessionMode | quote }}
             - name: DB_MIGRATION_MODE
               value: {{ .Values.server.databaseMigrationMode | quote }}
             - name: INGEST_DRAIN_MIN_EVENTS

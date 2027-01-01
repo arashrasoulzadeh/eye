@@ -15,6 +15,8 @@ import (
 type Service struct {
  DB *gorm.DB
  Verify func(string,string)bool
+ AllowClient func(string)(bool,error)
+ AllowLegacySessionID bool
  Scope func(*gorm.DB,string)error
 }
 func (s Service) transaction(ctx context.Context,t string,fn func(*gorm.DB)error)error {

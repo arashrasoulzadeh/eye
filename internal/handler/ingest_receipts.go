@@ -25,6 +25,7 @@ type IngestReceiptLookupHandler struct {
 	DB *gorm.DB
 	SetTenantContext func(*gorm.DB, string) error
 	Limiter Limiter
+	AllowClient func(string) (bool, error)
 }
 
 func (h *IngestReceiptLookupHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -39,7 +40,16 @@ func (h *IngestReceiptLookupHandler) ServeHTTP(w http.ResponseWriter, r *http.Re
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if h.Limiter != nil && !h.Limiter.Allow() {
+	allowed := true
+	if h.AllowClient != nil {
+		var err error
+		allowed, err = h.AllowClient(tenant)
+		if err != nil {
+			http.Error(w, "receipt lookup unavailable", http.StatusServiceUnavailable)
+			return
+		}
+	}
+	if !allowed || (h.Limiter != nil && !h.Limiter.Allow()) {
 		// Advisory minimum delay; token availability is not guaranteed.
 		w.Header().Set("Retry-After", "1")
 		http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)

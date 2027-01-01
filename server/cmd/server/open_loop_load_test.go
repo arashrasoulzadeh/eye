@@ -1,6 +1,7 @@
 package main
 
 import (
+ "github.com/arashrasoulzadeh/eye/internal/sessionauth"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -372,7 +373,7 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 		status,_,err:=post(method,path,header,key,body,dst)
 		if err!=nil||status<200||status>=300{t.Fatalf("fixture %s %s status=%d err=%v",method,path,status,err)}
 	}
-	type scope struct{id,session,key string}
+	type scope struct{id,session,key,canonical string}
 	scopes:=make([]scope,tenantCount)
 	prefix:=uuid.NewString()
 	for i:=range scopes{
@@ -384,7 +385,8 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 		must("PUT","/tenants/"+tenant.ID+"/quota","x-admin-key",admin,map[string]int{"event_limit":tenantOffered[i],"storage_limit":tenantOffered[i]*2048},nil)
 		must("POST","/sessions","x-api-key",key,map[string]string{"tenant_id":tenant.ID},&session)
 		if session.ID==""{t.Fatal("missing session")}
-		scopes[i]=scope{tenant.ID,session.ID,key}
+		canonical,ok:=sessionauth.Canonical(session.ID);if !ok{t.Fatal("expected session capability")}
+ scopes[i]=scope{tenant.ID,session.ID,key,canonical}
 	}
 	// Use the stream route for all offered events and retries: unlike /ingest,
 	// it maintains AggregateCount as well as the shared minute buckets.
@@ -481,7 +483,7 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 					defer readers.Done()
 					for b:=range readJobs {
 						s:=scopes[b.tenant]
-						values:=url.Values{"tenant_id":{s.id},"session_id":{s.session},"fresh":{"true"},"limit":{strconv.Itoa(readLimit)},"sort":{"desc"}}
+						values:=url.Values{"tenant_id":{s.id},"session_id":{s.canonical},"fresh":{"true"},"limit":{strconv.Itoa(readLimit)},"sort":{"desc"}}
 						result:=openLoopReadResult{tenant:b.tenant}
 						readStart:=time.Now()
 						readCtx,readCancel:=context.WithTimeout(ctx,2*time.Second)
@@ -498,7 +500,7 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 							raw,err:=io.ReadAll(io.LimitReader(res.Body,65537))
 							if err!=nil || len(raw)>65536 { result.err=fmt.Errorf("query response unreadable or oversized");return }
 							if err=json.Unmarshal(raw,&result.rows);err!=nil { result.err=fmt.Errorf("invalid query response");return }
-							result.err=validateOpenLoopQueryRows(result.rows,s.id,s.session,readLimit)
+							result.err=validateOpenLoopQueryRows(result.rows,s.id,s.canonical,readLimit)
 						}()
 						result.latency=time.Since(readStart)
 						readResults<-result
@@ -610,7 +612,7 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	seen:=map[string]bool{}
 	for _,r:=range rows{
 		s,ok:=expectedScope[r.EventID]
-		if !ok||!final[r.EventID]||seen[r.EventID]||r.TenantID!=s.id||r.SessionID!=s.session{t.Fatal("unexpected, duplicate or wrong-scope materialized event")}
+		if !ok||!final[r.EventID]||seen[r.EventID]||r.TenantID!=s.id||r.SessionID!=s.canonical{t.Fatal("unexpected, duplicate or wrong-scope materialized event")}
 		seen[r.EventID]=true
 	}
 	if len(seen)!=len(final){t.Fatal("receipt-confirmed events missing")}
@@ -626,7 +628,7 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 				if len(result.rows)>0 { nonempty[result.tenant]=true }
 				for _,row:=range result.rows {
 					scope,known:=expectedScope[row.EventID]
-					if !known || scope.id!=row.TenantID || scope.session!=row.SessionID || !final[row.EventID] || !seen[row.EventID] { t.Fatal("query returned event absent from scoped durable reconciliation") }
+					if !known || scope.id!=row.TenantID || scope.canonical!=row.SessionID || !final[row.EventID] || !seen[row.EventID] { t.Fatal("query returned event absent from scoped durable reconciliation") }
 					returned++
 				}
 			} else {
@@ -642,12 +644,12 @@ func TestPostgresOpenLoopAPI(t *testing.T) {
 	var receipts []struct{EventID,TenantID,SessionID string}
 	if err:=db.Model(&model.IngestReceipt{}).Select("event_id,tenant_id,session_id").Find(&receipts).Error;err!=nil{t.Fatal(err)}
 	if len(receipts)!=len(final){t.Fatal("receipt total mismatch")}
-	for _,r:=range receipts{s:=expectedScope[r.EventID];if !final[r.EventID]||r.TenantID!=s.id||r.SessionID!=s.session{t.Fatal("receipt identity mismatch")}}
+	for _,r:=range receipts{s:=expectedScope[r.EventID];if !final[r.EventID]||r.TenantID!=s.id||r.SessionID!=s.canonical{t.Fatal("receipt identity mismatch")}}
 	for i,s:=range scopes{
 		n:=perTenant[i]
 		if n == 0 { t.Fatalf("no confirmed events for tenant=%d",i) }
 		var session model.Session
-		if err:=db.First(&session,"id = ?",s.session).Error;err!=nil||session.EventCount!=n{t.Fatalf("session count mismatch tenant=%d",i)}
+		if err:=db.First(&session,"id = ?",s.canonical).Error;err!=nil||session.EventCount!=n{t.Fatalf("session count mismatch tenant=%d",i)}
 		for _,table:=range []any{&model.AggregateCount{},&model.EventBucket{}}{
 			q:=db.Model(table).Where("tenant_id = ?",s.id)
 			if _,ok:=table.(*model.EventBucket);ok{q=q.Where("bucket = ?","minute")}

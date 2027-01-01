@@ -1,4 +1,5 @@
 """Disposable kind integration test. Never targets a real cluster or database."""
+import hashlib
 import json
 import os
 import select
@@ -232,6 +233,7 @@ def main():
         "--set", "server.enablePostgresRLS=true", "--set", "server.materializedQuotaUsage=true",
         "--set", "server.ingestDrainMinEvents=50",
         "--set", "server.schemaMode=off",
+        "--set", "server.clientSessionMode=" + ("legacy" if mixed else "strict"),
         "--set", "server.ingestSamplingLowDepth=50",
         "--set", "server.ingestSamplingHighDepth=200",
     ]
@@ -245,9 +247,10 @@ def main():
     tenant = request("POST", "/tenants", body={"Name": "kind-fixture", "APIKey": TENANT_KEY})["ID"]
     session = request("POST", "/sessions", "tenant", {"tenant_id": tenant})["ID"]
     uuid.UUID(tenant)
-    uuid.UUID(session)
+    canonical_session = hashlib.sha256(session.encode()).hexdigest() if session.startswith("es1_") else session
+    assert len(canonical_session) in (32,64) and all(c in "0123456789abcdef" for c in canonical_session)
     request("PUT", "/tenants/" + tenant + "/quota", body={"event_limit": 10, "storage_limit": 10000})
-    scope = urlencode({"tenant_id": tenant, "session_id": session})
+    scope = urlencode({"tenant_id": tenant, "session_id": canonical_session})
     live_path = "/live-events?mode=durable&" + scope
     baseline = probe("live", live_path)
     assert baseline["id"] and not baseline["kind"] and not baseline["data"]["events"]
@@ -334,7 +337,7 @@ def main():
     assert probe("grpc-count", tenant)["count"] == count
     assert sql(f"SELECT count(*) FROM events WHERE tenant_id='{tenant}'") == str(count)
     assert sql(f"SELECT count(*) FROM ingest_receipts WHERE tenant_id='{tenant}'") == str(count)
-    assert sql(f"SELECT event_count FROM sessions WHERE id='{session}'") == str(count)
+    assert sql(f"SELECT event_count FROM sessions WHERE id='{canonical_session}'") == str(count)
     assert sql(f"SELECT COALESCE(SUM(event_count),0) FROM eye_monthly_event_usage WHERE tenant_id='{tenant}'") == str(count)
     assert sql("SELECT count(*) FROM pending_stream_events") == "0"
     assert sql(f"SELECT string_agg(live_sequence::text, ',' ORDER BY live_sequence) FROM events WHERE tenant_id='{tenant}'") == ",".join(str(i) for i in range(1, count + 1))

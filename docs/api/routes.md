@@ -4,9 +4,9 @@ Extracted from server route registrations. Consult handlers for HTTP methods, re
 
 | Route | Authentication wrapper |
 |---|---|
-| `/leaderboards` | Tenant key and player credentials where required |
-| `/leaderboards/` | Tenant key and player credentials where required |
-| `/players/` | Tenant key and player credentials where required |
+| `/leaderboards` | Tenant key; verified player for non-public boards |
+| `/leaderboards/` | Tenant key; verified player for non-public boards; player key where required |
+| `/players/` | Tenant key; session capability for resolve/link; player credentials where required |
 | `/admin/leaderboards` | Admin or owner |
 | `/admin/leaderboards/` | Admin or owner |
 | `/healthz` | Public |
@@ -18,7 +18,7 @@ Extracted from server route registrations. Consult handlers for HTTP methods, re
 | `/tenant-usage/` | Admin |
 | `/schemas` | Admin |
 | `/schemas/` | Admin |
-| `/sessions` | See handler |
+| `/sessions` | Tenant key for POST; otherwise admin |
 | `/intelligence/users` | Admin |
 | `/compliance/erase` | Admin |
 | `/events` | Admin |
@@ -53,9 +53,9 @@ Extracted from server route registrations. Consult handlers for HTTP methods, re
 | `/experiments/` | Admin |
 | `/feature-flags` | Admin |
 | `/settings` | Admin |
-| `/ingest` | Tenant ingestion |
-| `/ingest/stream` | Tenant ingestion |
-| `/ingest/receipts` | Tenant-scoped durable receipt lookup (POST, tenant API key) |
+| `/ingest` | Tenant key and session capability, or admin |
+| `/ingest/stream` | Tenant key and session capability, or admin |
+| `/ingest/receipts` | Tenant-scoped durable receipt lookup (POST, tenant key and session capability) |
 | `/aggregate-counts` | Admin |
 | `/compression/assessment` | Admin session |
 | `/compression/prune` | Owner role |

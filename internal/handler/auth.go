@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"slices"
+
+	"github.com/arashrasoulzadeh/eye/internal/sessionauth"
 )
 
 // Credential headers are single-valued. Reject repeated fields before
@@ -190,5 +192,72 @@ func TenantIngestAuthWithBatch(adminKey string, authenticate func(context.Contex
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		ctx := context.WithValue(r.Context(), authenticatedIngestTenantKey{}, tenantID)
 		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+// ClientSessionIngestAuth verifies proof of session possession before tenant
+// authentication or receipt lookup. JSON RawMessage preserves payload number
+// precision and event content. Internal/admin callers keep canonical IDs.
+func ClientSessionIngestAuth(adminKey string, next http.Handler) http.Handler {
+	return ClientSessionIngestAuthWithLegacy(adminKey, false, next)
+}
+
+// ClientSessionIngestAuthWithLegacy supports the explicitly staged rollout.
+func ClientSessionIngestAuthWithLegacy(adminKey string, allowLegacy bool, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rejectRepeatedCredentials(w, r, "x-admin-key", "x-api-key") {
+			return
+		}
+		if secureKeyEqual(adminKey, r.Header.Get("x-admin-key")) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if r.Method != http.MethodPost || r.Header.Get("x-api-key") == "" {
+			http.Error(w, "unauthorized", 401)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxIngestRequestBytes)
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			var large *http.MaxBytesError
+			if errors.As(err, &large) {
+				http.Error(w, "ingest body too large", 413)
+			} else {
+				http.Error(w, "unauthorized", 401)
+			}
+			return
+		}
+		var envelope map[string]json.RawMessage
+		var events []map[string]json.RawMessage
+		if json.Unmarshal(raw, &envelope) != nil || json.Unmarshal(envelope["events"], &events) != nil || len(events) == 0 {
+			http.Error(w, "unauthorized", 401)
+			return
+		}
+		for _, event := range events {
+			var cap string
+			if json.Unmarshal(event["session_id"], &cap) != nil {
+				http.Error(w, "unauthorized", 401)
+				return
+			}
+			id, ok := sessionauth.ClientID(cap, allowLegacy)
+			if !ok {
+				http.Error(w, "unauthorized", 401)
+				return
+			}
+			event["session_id"], _ = json.Marshal(id)
+		}
+		envelope["events"], err = json.Marshal(events)
+		if err != nil {
+			http.Error(w, "unauthorized", 401)
+			return
+		}
+		raw, err = json.Marshal(envelope)
+		if err != nil {
+			http.Error(w, "unauthorized", 401)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		r.ContentLength = int64(len(raw))
+		next.ServeHTTP(w, r)
 	})
 }

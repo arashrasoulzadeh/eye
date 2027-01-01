@@ -4,9 +4,9 @@
 
 | مسیر | احراز هویت |
 |---|---|
-| `/leaderboards` | کلید تنانت و در صورت نیاز کلید بازیکن |
-| `/leaderboards/` | کلید تنانت و در صورت نیاز کلید بازیکن |
-| `/players/` | کلید تنانت و در صورت نیاز کلید بازیکن |
+| `/leaderboards` | کلید مستأجر؛ برای لیدربورد غیرعمومی، بازیکن تأییدشده |
+| `/leaderboards/` | کلید مستأجر؛ برای لیدربورد غیرعمومی، بازیکن تأییدشده |
+| `/players/` | کلید مستأجر؛ اعتبارنامهٔ نشست برای resolve/link و کلید بازیکن در صورت نیاز |
 | `/admin/leaderboards` | مدیر یا مالک |
 | `/admin/leaderboards/` | مدیر یا مالک |
 | `/healthz` | عمومی |
@@ -18,7 +18,7 @@
 | `/tenant-usage/` | مدیر |
 | `/schemas` | مدیر |
 | `/schemas/` | مدیر |
-| `/sessions` | طبق پیاده‌سازی |
+| `/sessions` | کلید مستأجر برای POST، در غیر این صورت مدیر |
 | `/intelligence/users` | مدیر |
 | `/compliance/erase` | مدیر |
 | `/events` | مدیر |
@@ -53,9 +53,9 @@
 | `/experiments/` | مدیر |
 | `/feature-flags` | مدیر |
 | `/settings` | مدیر |
-| `/ingest` | دریافت مستأجر |
-| `/ingest/stream` | دریافت مستأجر |
-| `/ingest/receipts` | بررسی رسید پایدار مستأجر (POST، کلید API مستأجر) |
+| `/ingest` | کلید مستأجر و اعتبارنامهٔ نشست، یا مدیر |
+| `/ingest/stream` | کلید مستأجر و اعتبارنامهٔ نشست، یا مدیر |
+| `/ingest/receipts` | بررسی رسید پایدار مستأجر (POST، کلید مستأجر و اعتبارنامهٔ نشست) |
 | `/aggregate-counts` | مدیر |
 | `/compression/assessment` | نشست مدیر |
 | `/compression/prune` | نقش مالک |
